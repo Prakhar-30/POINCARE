@@ -12,7 +12,7 @@ import type { Explained } from "@/hooks/useExplain";
  */
 export function AiNote({
   explained,
-  title = "What the detector is doing",
+  title = "What the pool is doing",
   skeletonLines = 0,
 }: {
   explained: Explained;
@@ -74,7 +74,7 @@ export function AiNote({
             }}
             title={
               source === "model"
-                ? "Generated from the pool's on-chain detector state"
+                ? "Generated from the pool's on-chain state"
                 : stalled && reason
                   ? `Summary service error: ${reason}`
                   : localTitle

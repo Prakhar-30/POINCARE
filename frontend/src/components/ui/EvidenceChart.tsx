@@ -4,10 +4,10 @@ import { useIsMobile } from "@/hooks/useMediaQuery";
 import { useWidth } from "@/hooks/useWidth";
 
 /**
- * Both one-sided CUSUM statistics against the firing threshold h; kappa > 0 stretches
- * shaded, a dashed drift projection right of the seam. Series are labelled in chart
- * orientation (hook s_pos = chart down evidence, price is inverted). Geometry is in
- * real pixels from the measured width; legend/captions sit in flow so nothing overlaps.
+ * How close the pool is to confirming an up-trend or a down-trend, against the line where a
+ * trend is confirmed; stretches where a spread was charged are shaded. Labels stay plain on
+ * purpose: the chart shows what happened, not how it is computed. Series are in chart
+ * orientation (hook s_pos = chart down, price is inverted). Geometry is in real pixels.
  */
 export function EvidenceChart({
   points,
@@ -25,7 +25,7 @@ export function EvidenceChart({
   const W = measuredW || 640;
   const H = mobile ? Math.min(height, 150) : height;
   const PAD = { top: 10, right: 8, bottom: 10, left: 8 };
-  const PROJ = mobile ? 12 : 20; // projected steps appended after the last real sample
+  const PROJ = 0; // no projection is drawn: the chart shows only what happened
 
   const model = useMemo(() => {
     const n = points.length;
@@ -96,12 +96,12 @@ export function EvidenceChart({
       {/* legend in normal flow so it can never collide with the plot on narrow screens */}
       <div className="flex items-center justify-between gap-x-3 gap-y-1 flex-wrap mb-1.5">
         <span style={{ fontSize: 12, fontWeight: 600, color: "var(--muted)" }}>
-          CUSUM evidence · per sampled block
+          Trend signal · up and down
         </span>
         <span className="flex items-center gap-3 flex-wrap" style={{ fontSize: 12, fontWeight: 600 }}>
           <span style={{ color: "var(--up-ink)" }}>▬ up</span>
           <span style={{ color: "var(--down-ink)" }}>▬ down</span>
-          <span style={{ color: "var(--honey-ink)" }}>┅ threshold h</span>
+          <span style={{ color: "var(--honey-ink)" }}>┅ trend confirmed</span>
         </span>
       </div>
 
@@ -113,26 +113,20 @@ export function EvidenceChart({
           <div className="flex items-center justify-center gap-2 px-4 text-center" style={{ height: "100%" }}>
             {loading && <span className="anim-pulse-dot" aria-hidden="true" style={{ width: 7, height: 7, borderRadius: 99, background: "var(--lav)", flexShrink: 0 }} />}
             <span style={{ fontSize: 12, fontWeight: 600, color: "var(--muted)" }}>
-              {loading ? "Loading detector history…" : "Waiting for detector samples (one is recorded per traded block)."}
+              {loading ? "Loading pool history…" : "Waiting for the first readings from the pool."}
             </span>
           </div>
         ) : (
-          <svg width={W} height={H} style={{ display: "block" }} role="img" aria-label="CUSUM evidence for an up-trend and a down-trend against the detection threshold h, per sampled block. Shaded bands mark blocks where the pool was charging a spread.">
+          <svg width={W} height={H} style={{ display: "block" }} role="img" aria-label="How close the pool is to confirming an up-trend or a down-trend over time. Shaded bands mark times when the pool was charging a spread.">
             {/* blocks where the curve was actually leaning */}
             {model.leanBands.map((b, i) => (
               <rect key={i} x={b.x0} y={PAD.top} width={Math.max(b.x1 - b.x0, 2)} height={H - PAD.top - PAD.bottom} fill="var(--honey)" opacity={0.1} />
             ))}
-            {/* projected region tint + seam */}
-            <rect x={model.seamX} y={PAD.top} width={Math.max(0, W - PAD.right - model.seamX)} height={H - PAD.top - PAD.bottom} fill="var(--lav)" opacity={0.045} />
-            <line x1={model.seamX} x2={model.seamX} y1={PAD.top} y2={H - PAD.bottom} stroke="var(--lav)" strokeWidth={1} strokeDasharray="2 4" opacity={0.55} />
-            {/* firing threshold h */}
+            {/* the line a trend is confirmed at */}
             <line x1={PAD.left} x2={W - PAD.right} y1={model.yOfH} y2={model.yOfH} stroke="var(--honey)" strokeWidth={1.4} strokeDasharray="5 4" opacity={0.85} />
             {/* real evidence trajectories */}
             <path d={model.upReal} fill="none" stroke="var(--up)" strokeWidth={1.8} strokeLinejoin="round" />
             <path d={model.downReal} fill="none" stroke="var(--down)" strokeWidth={1.8} strokeLinejoin="round" />
-            {/* projected continuations (dashed, faded) */}
-            <path d={model.upProj} fill="none" stroke="var(--up)" strokeWidth={1.5} strokeDasharray="3 4" opacity={0.45} />
-            <path d={model.downProj} fill="none" stroke="var(--down)" strokeWidth={1.5} strokeDasharray="3 4" opacity={0.45} />
             {/* live-edge markers */}
             <circle {...model.dotUp} r={3} fill="var(--up)">
               <animate attributeName="opacity" values="1;.35;1" dur="1.6s" repeatCount="indefinite" />
@@ -149,7 +143,7 @@ export function EvidenceChart({
           <span>
             blocks {points[0].block_number} → {points[points.length - 1].block_number}
           </span>
-          <span>shaded: spread active · dashed: projected</span>
+          <span>shaded: spread active</span>
         </div>
       )}
     </div>

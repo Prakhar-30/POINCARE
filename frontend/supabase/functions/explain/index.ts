@@ -70,8 +70,9 @@ const TRY_NEXT_MODEL = new Set([404, 429, 500, 502, 503, 504]);
  * Gemini 3.x thought tokens counting against it.
  * v3: the length rule moved out of SYSTEM into each task, so the existing `regime` answers
  * were written under a different instruction than the one that produces them now.
+ * v4: plain-language prompt that keeps the internals out of every answer.
  */
-const CACHE_VERSION = "v3";
+const CACHE_VERSION = "v4";
 
 /** Minimum seconds between live generations per (hook, kind). Cache hits ignore it. */
 const COOLDOWN_S = 20;
@@ -131,59 +132,50 @@ function sanitize(value: unknown, depth = 0): unknown {
   return null;
 }
 
-const SYSTEM = `You explain the internal state of Poincaré, a Uniswap v4 pool that runs a
-two-sided CUSUM quickest-change detector on its own price and charges a directional spread
-(kappa) on the side of a swap that pushes WITH a detected trend. Counter-trend and calm-market
-flow pay no spread.
+const SYSTEM = `You explain, in plain words, what Poincare is doing right now. Poincare is a Uniswap v4
+pool that notices when its market is trending. Once its trend logic confirms a real trend, swaps that
+push with the trend pay a spread (capped), and liquidity providers keep it. Swaps against the trend,
+and every swap in a calm market, pay the plain pool price.
 
 How to read the numbers you are given:
-- s_pos / s_neg are the two one-sided CUSUM statistics: accumulated evidence of a sustained
-  move. A trend is declared only when one crosses the threshold h.
-- D is directional efficiency in [0,1]: net displacement over total variation. Near 1 the price
-  marched one way; near 0 it moved a lot and went nowhere. If D is below dFloor, evidence is
-  gated to zero no matter how high the statistic is.
-- kappa is the spread currently charged to with-trend flow. Zero means the pool is quoting a
-  symmetric constant-product curve.
-- sigma is the pool's live volatility estimate; the base fee is derived from it.
+- trend is none, up or down. riskLevel is calm, watching (a trend may be forming) or engaged
+  (a confirmed trend, one side pays).
+- progressToTrendPct is how close the pool is to confirming a trend, from 0 to 100.
+- choppy is true when the market is moving but not in one clear direction, so nothing is charged.
+- spreadNowPct is the spread charged right now; spreadCapPct is the most it can ever be.
+- The other fields are history (how often a spread applied) and flow (volume, what LPs kept).
 
 Rules:
-- Explain what the detector is doing and WHY, referring to the actual numbers.
+- Stay at the level of what is happening and what it means for traders and LPs. Never explain how
+  the trend logic or the pricing works internally, and never name statistical methods, internal
+  parameters, formulas or symbols. Say "the pool's trend logic", not the name of any test.
 - Never predict a price, never suggest a trade, never give financial advice.
 - No preamble, no headings, no markdown. Plain prose.
-- Be specific and concrete over general: cite the actual numbers you were given.
+- Be specific: cite the actual numbers you were given.
 - Length and shape are set by the task below, which overrides any default.`;
 
 const TASK: Record<string, string> = {
   regime:
-    "Describe the pool's CURRENT regime: what the detector sees right now, whether it is " +
-    "engaged or holding back, and which side (if any) is paying a spread. " +
-    "At most 3 sentences.",
+    "Describe the pool's CURRENT state: calm, a trend forming, or a confirmed trend, and which " +
+    "side (if any) is paying a spread. At most 3 sentences.",
 
-  // The Analytics page's standing report. Longer and structured, because it is the page a
-  // liquidity provider reads to decide whether this pool is doing anything for them.
-  // A template literal, deliberately: the earlier version built this by concatenating quoted
-  // strings and ended up with real newlines inside the quotes, which is a syntax error Deno
-  // only reports at bundle time ("Expected ',', got 'string literal'"). Backticks take the
-  // line breaks literally, so there is nothing left to escape wrongly.
+  // The Analytics page's standing report, for a liquidity provider deciding whether this pool
+  // is doing anything for them. A template literal, so line breaks need no escaping.
   report: `Write a short standing report on this pool for a liquidity provider who is deciding
-whether it is worth leaving money here. Cover, in this order and as four separate paragraphs
+whether it is worth leaving money here. Cover, in this order and as three separate paragraphs
 separated by a blank line:
 
-1. WHAT IS HAPPENING NOW. The live regime, how close the detector is to firing, and whether the
-efficiency gate is holding it back.
+1. WHAT IS HAPPENING NOW. Calm, a trend forming, or a confirmed trend, and who pays a spread.
 
-2. WHAT IT HAS DONE. Over the samples and swaps given: how often it engaged, what share of
-volume actually paid a spread, and what the LP kept as a result. If nothing has traded yet, say
-exactly that rather than describing an empty pool as calm.
+2. WHAT IT HAS DONE. Over the samples and swaps given: how often a spread applied, what share of
+volume actually paid it, and what LPs kept as a result. If nothing has traded yet, say exactly
+that rather than describing an empty pool as calm.
 
-3. WHERE THE RISK IS. Name the condition that would be bad for an LP here - a sustained one-way
-move the detector is slow to confirm, or chop that keeps the gate shut - and say which of those
-the current numbers look like.
+3. WHAT TO WATCH. In plain words, the kind of market that is good for an LP here (clear trends,
+where the spread is charged) and the kind that is not (choppy markets that go nowhere), and which
+one the current numbers look like.
 
-4. WHAT THE SETTINGS MEAN. Explain in plain words what this pool's dFloor and kappa_max imply
-about how eagerly it leans and how hard it can lean at most.
-
-Around 4 to 6 sentences per paragraph at most. Do not invent figures that are not in the data.
+Around 3 to 5 sentences per paragraph at most. Do not invent figures that are not in the data.
 Do not tell anyone to deposit or withdraw.`,
 };
 

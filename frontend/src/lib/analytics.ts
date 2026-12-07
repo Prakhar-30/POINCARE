@@ -156,10 +156,10 @@ export function riskOf(args: {
       gated,
       engaged,
       level: "watching",
-      label: gated ? "Building, but gated" : "Building",
+      label: gated ? "Building, but choppy" : "Building",
       detail: gated
-        ? "Evidence is climbing, but directional efficiency is below the floor, so the move is being read as chop and nothing is charged."
-        : "Evidence is climbing toward the threshold. If it crosses, the pool starts charging the side pushing into the move.",
+        ? "The market is moving, but not in one clear direction, so nothing is charged."
+        : "A trend may be forming. If it is confirmed, the side pushing with it starts paying the spread.",
     };
   }
   return {
@@ -168,7 +168,7 @@ export function riskOf(args: {
     engaged,
     level: "calm",
     label: "Calm",
-    detail: "No sustained direction. Both sides trade at the plain constant-product price.",
+    detail: "No trend. Both sides trade at the plain pool price.",
   };
 }
 

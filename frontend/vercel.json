@@ -1,5 +1,11 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
+  "redirects": [
+    { "source": "/docs/detector", "destination": "/docs/how-it-works", "permanent": true },
+    { "source": "/docs/pricing", "destination": "/docs/how-it-works", "permanent": true },
+    { "source": "/docs/swap-lifecycle", "destination": "/docs/how-it-works", "permanent": true },
+    { "source": "/docs/design-choices", "destination": "/docs/trust", "permanent": true }
+  ],
   "rewrites": [{ "source": "/((?!_vercel/).*)", "destination": "/index.html" }],
   "headers": [
     {

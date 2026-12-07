@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
-import { Link, NavLink, useNavigate, useParams } from "react-router-dom";
+import { Link, Navigate, NavLink, useNavigate, useParams } from "react-router-dom";
 import { Mark } from "@/components/brand/Logo";
 import { ThemeToggle } from "@/components/ui/ThemeToggle";
 import { Icon, type IconName } from "@/components/ui/Icon";
@@ -8,6 +8,7 @@ import { track } from "@/lib/telemetry";
 import { MOD, scrollBehavior } from "@/lib/platform";
 import { GROUPS, PAGES, REPO, API_BASE, SKILL_INSTALL, pageBySlug, type DocPage } from "./devdocs/pages";
 import { CodeTabs } from "./devdocs/ui";
+import { UNDERSTAND_MOVED } from "./devdocs/understand";
 
 /**
  * The docs, at /docs (home) and /docs/<page>. Built after the two docs sites our users already
@@ -66,6 +67,9 @@ export function Docs() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
+
+  // pages folded into others keep their old links working (the server also redirects them)
+  if (slug && UNDERSTAND_MOVED[slug]) return <Navigate to={`/docs/${UNDERSTAND_MOVED[slug]}`} replace />;
 
   return (
     <div className="lx min-h-screen">

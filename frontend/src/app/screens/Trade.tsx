@@ -572,7 +572,7 @@ function TickerBar({ s, risk, ready, spreadCap }: { s: PoolState; risk: RiskStat
   const sell = sideCost(s.spreadOneForZero);
 
   return (
-    <section className="card" aria-label="Market and detector" style={{ padding: "10px 16px" }}>
+    <section className="card" aria-label="Market and pool state" style={{ padding: "10px 16px" }}>
       <div className="ticker ticker-lg">
         <div className="ticker-lead">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -591,13 +591,13 @@ function TickerBar({ s, risk, ready, spreadCap }: { s: PoolState; risk: RiskStat
           </div>
         </div>
         <Divider />
-        <Cell label="Detector">
+        <Cell label="Pool state">
           <span className="rounded-full px-2 py-0.5" style={{ fontSize: 12, fontWeight: 650, color: tone.ink, background: tone.bg }} role="status"
             title={risk.detail}>
             {ready ? risk.label : "Reading…"}
           </span>
         </Cell>
-        <Cell label={risk.gated ? "Evidence · gated" : "Evidence"}>
+        <Cell label={risk.gated ? "Trend progress · choppy" : "Trend progress"}>
           <span className="flex items-center gap-2">
             <span style={{ fontSize: 13, fontWeight: 650, color: "var(--text)" }}>{ready ? `${Math.round(risk.progress * 100)}%` : "—"}</span>
             <span style={{ width: 40, height: 5, borderRadius: 3, background: "var(--track)", overflow: "hidden", display: "inline-block" }} aria-hidden="true">
@@ -609,7 +609,6 @@ function TickerBar({ s, risk, ready, spreadCap }: { s: PoolState; risk: RiskStat
         <Cell label="Sell side"><b style={{ fontSize: 13, color: sell.c }}>{sell.v}</b></Cell>
         <Divider />
         <Cell label="Base fee"><b style={{ fontSize: 13, color: "var(--text)" }}>{fmtPct(s.fee)}</b></Cell>
-        <Cell label="Volatility σ̂"><b style={{ fontSize: 13, color: "var(--text)" }}>{fmtPct(s.sigma)}</b></Cell>
         <Cell label="Spread cap"><b style={{ fontSize: 13, color: "var(--text)" }}>{fmtPct(spreadCap)}</b></Cell>
       </div>
     </section>
