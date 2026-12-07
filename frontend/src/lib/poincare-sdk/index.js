@@ -2389,7 +2389,7 @@ function calmBefore(next) {
   };
 }
 function alertsBetween(prev, next, rules) {
-  if (!prev) return [];
+  if (!prev || next.blockNumber <= prev.blockNumber) return [];
   return collect(prev, next, rules, false);
 }
 function currentAlerts(next, rules) {
@@ -2425,7 +2425,7 @@ function collect(prev, next, rules, fromCalm) {
     const side = chargedSide(next);
     out.push({ type: "spread-above", snapshot: next, side, threshold: rules.spreadAbove, summary: `Poincar\xE9: the trend spread reached ${pct(rules.spreadAbove)} or more: ${who(side)} pay ${pct(next.spread[side])}. ${mid}` });
   }
-  if (rules.priceBelow !== void 0 && next.price > 0 && next.price < rules.priceBelow && (fromCalm || prev.price >= rules.priceBelow)) {
+  if (rules.priceBelow !== void 0 && next.price > 0 && next.price < rules.priceBelow && (fromCalm || prev.price <= 0 || prev.price >= rules.priceBelow)) {
     out.push({ type: "price-below", snapshot: next, threshold: rules.priceBelow, summary: `Poincar\xE9: the price is below ${usd(rules.priceBelow)} USDC per WETH (now ${usd(next.price)}).` });
   }
   if (rules.priceAbove !== void 0 && next.price > rules.priceAbove && (fromCalm || prev.price <= rules.priceAbove)) {

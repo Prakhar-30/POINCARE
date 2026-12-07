@@ -1,7 +1,7 @@
 import { readFile, rename, writeFile } from "node:fs/promises";
-import { type AlertsConfig, HELP, UsageError, describeDestination, parseConfig } from "./config.js";
+import { type AlertsConfig, type Destination, HELP, UsageError, describeDestination, parseConfig } from "./config.js";
 import { deliver } from "./deliver.js";
-import { type Alert, type RegimeSnapshot, alertPayload, alertsBetween, currentAlerts, parseSnapshot, serializeSnapshot, toSnapshot } from "../alerts.js";
+import { type Alert, type AlertPayload, type RegimeSnapshot, alertPayload, alertsBetween, currentAlerts, parseSnapshot, serializeSnapshot, toSnapshot } from "../alerts.js";
 import { createPoincareClient } from "../client.js";
 
 /**
@@ -9,29 +9,39 @@ import { createPoincareClient } from "../client.js";
  * Runs on the user's own machine (or their CI); nothing is stored anywhere else.
  */
 
+const MAX_PENDING = 100;
+const RETRY_PENDING_MS = 60_000;
+
 const log = (msg: string) => console.log(`${new Date().toISOString()}  ${msg}`);
 const warn = (msg: string) => console.error(`${new Date().toISOString()}  ${msg}`);
 
-/** Send every alert to every destination. Returns false if any delivery failed. */
-async function send(cfg: AlertsConfig, alerts: Alert[], chainId: number): Promise<boolean> {
-  let allOk = true;
+/** One alert that did not reach one destination. */
+type Failed = { d: Destination; payload: AlertPayload; retryable: boolean };
+
+/** Send each payload to its destinations. Returns what did not get through. */
+async function deliverAll(cfg: AlertsConfig, jobs: { d: Destination; payload: AlertPayload }[]): Promise<Failed[]> {
+  const results = await Promise.all(jobs.map((j) => deliver(j.d, j.payload, { secret: cfg.secret })));
+  const failed: Failed[] = [];
+  results.forEach((r, i) => {
+    if (r.ok) log(`  sent ${jobs[i].payload.event} to ${r.destination}`);
+    else {
+      warn(`  could not send ${jobs[i].payload.event} to ${r.destination}: ${r.error}${r.retryable ? "" : " (not retrying)"}`);
+      failed.push({ ...jobs[i], retryable: r.retryable });
+    }
+  });
+  return failed;
+}
+
+/** Log every alert and send it to every destination (or print it, with --dry-run). */
+async function send(cfg: AlertsConfig, alerts: Alert[], chainId: number): Promise<Failed[]> {
+  const jobs: { d: Destination; payload: AlertPayload }[] = [];
   for (const a of alerts) {
     const payload = alertPayload(a, chainId);
     log(`ALERT ${a.type}: ${a.summary}`);
-    if (cfg.dryRun) {
-      console.log(JSON.stringify(payload, null, 2));
-      continue;
-    }
-    const results = await Promise.all(cfg.destinations.map((d) => deliver(d, payload, { secret: cfg.secret })));
-    for (const r of results) {
-      if (r.ok) log(`  sent to ${r.destination}`);
-      else {
-        allOk = false;
-        warn(`  could not send to ${r.destination}: ${r.error}`);
-      }
-    }
+    if (cfg.dryRun) console.log(JSON.stringify(payload, null, 2));
+    else for (const d of cfg.destinations) jobs.push({ d, payload });
   }
-  return allOk;
+  return jobs.length ? deliverAll(cfg, jobs) : [];
 }
 
 async function runOnce(cfg: AlertsConfig): Promise<number> {
@@ -48,17 +58,26 @@ async function runOnce(cfg: AlertsConfig): Promise<number> {
     prev = parseSnapshot(text);
     if (text && !prev) warn(`ignoring ${cfg.statePath}: not a state file this version can read; starting a new baseline`);
   }
+  if (prev && next.blockNumber < prev.blockNumber) {
+    // a lagging RPC node: keep the newer saved reading rather than step back and re-alert
+    log(`the RPC returned block ${next.blockNumber}, older than the saved ${prev.blockNumber}; nothing to do`);
+    return 0;
+  }
   const alerts = prev ? alertsBetween(prev, next, cfg.rules) : cfg.notifyCurrent ? currentAlerts(next, cfg.rules) : [];
   if (!prev && !cfg.notifyCurrent) log(`first reading saved as the baseline (block ${next.blockNumber}); alerts start from the next run`);
   else if (alerts.length === 0) log(`no change worth an alert (block ${next.blockNumber})`);
-  const ok = await send(cfg, alerts, poincare.deployment.chainId);
-  // Save only after every alert went out: a failed delivery is retried on the next run instead of lost.
-  if (cfg.statePath && ok) {
+  const failed = await send(cfg, alerts, poincare.deployment.chainId);
+  // Keep the old reading while a destination may come back (timeout, 429, 5xx), so the next run
+  // sends again instead of losing the alert. A destination that refuses outright (other 4xx) will
+  // not come back on its own; holding the reading for it would resend to the others forever.
+  // A dry run saves nothing, so it never uses up a change before the real run sees it.
+  const hold = failed.some((f) => f.retryable);
+  if (cfg.statePath && !cfg.dryRun && !hold) {
     const tmp = `${cfg.statePath}.tmp`;
     await writeFile(tmp, serializeSnapshot(next));
     await rename(tmp, cfg.statePath);
   }
-  return ok ? 0 : 1;
+  return failed.length ? 1 : 0;
 }
 
 async function watch(cfg: AlertsConfig): Promise<number> {
@@ -77,19 +96,38 @@ async function watch(cfg: AlertsConfig): Promise<number> {
 
   let prev: RegimeSnapshot | null = null;
   let failures = 0;
+  // Alerts a destination could not take yet (timeout, 429, 5xx), retried about once a minute.
+  let pending: Failed[] = [];
+  let lastRetry = Date.now();
+  const queue = (f: Failed[]) => {
+    if (!pending.length) lastRetry = Date.now(); // the first wait starts when something is queued
+    pending.push(...f.filter((x) => x.retryable));
+    if (pending.length > MAX_PENDING) {
+      warn(`  dropping ${pending.length - MAX_PENDING} undelivered alert(s): too many waiting`);
+      pending = pending.slice(-MAX_PENDING);
+    }
+  };
   while (!stopped) {
+    if (pending.length && Date.now() - lastRetry >= RETRY_PENDING_MS) {
+      lastRetry = Date.now();
+      log(`retrying ${pending.length} undelivered alert(s)`);
+      const again = pending;
+      pending = [];
+      queue(await deliverAll(cfg, again));
+    }
     try {
       const r = await poincare.regime();
       failures = 0;
-      if (!prev || r.blockNumber !== prev.blockNumber) {
+      if (!prev || r.blockNumber > prev.blockNumber) {
         const next = toSnapshot(r);
         if (!prev) {
           log(`baseline at block ${next.blockNumber}: trend ${next.trend}, spread buy ${(next.spread.buy * 100).toFixed(2)}% / sell ${(next.spread.sell * 100).toFixed(2)}%, mid ${next.price.toFixed(2)}`);
-          if (cfg.notifyCurrent) await send(cfg, currentAlerts(next, cfg.rules), chainId);
+          if (cfg.notifyCurrent) queue(await send(cfg, currentAlerts(next, cfg.rules), chainId));
+          prev = next;
         } else {
-          await send(cfg, alertsBetween(prev, next, cfg.rules), chainId);
+          queue(await send(cfg, alertsBetween(prev, next, cfg.rules), chainId));
+          prev = next;
         }
-        prev = next;
       }
     } catch (e) {
       failures++;

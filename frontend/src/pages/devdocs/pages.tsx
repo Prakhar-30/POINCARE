@@ -448,7 +448,7 @@ Poincaré: buyers now pay a 4.83% trend spread, kept by LPs. Mid 2,296.80 USDC p
 
         <H2>Ways to run it</H2>
         <H3>Watch from a terminal</H3>
-        <P>Without {mono("--once")} it keeps watching, reading the pool every 6 seconds ({mono("--interval")} changes that), until you press Ctrl+C. Add {mono("--notify-current")} to hear the state as it is right away, and {mono("--dry-run")} to print instead of sending.</P>
+        <P>Without {mono("--once")} it keeps watching, reading the pool every 6 seconds ({mono("--interval")} changes that), until you press Ctrl+C. Add {mono("--notify-current")} to hear the state as it is right away, and {mono("--dry-run")} to print instead of sending. If a destination is briefly down, its alerts are tried again about once a minute.</P>
         <H3>GitHub Actions, no server</H3>
         <P>
           The GitHub Actions tab in the builder gives a workflow that runs every 5 minutes with {mono("--once")}. Each run
@@ -460,7 +460,7 @@ Poincaré: buyers now pay a 4.83% trend spread, kept by LPs. Mid 2,296.80 USDC p
         <CodeBlock lang="sh" title="crontab -e" code={`*/2 * * * * DISCORD_WEBHOOK_URL=… ${ALERTS_NPX} --once --state $HOME/.poincare-alerts.json`} />
         <Table head={["Exit code", "Meaning"]} rows={[
           ["0", "Done: alerts sent, or nothing worth an alert"],
-          ["1", "A delivery failed after retries. The saved reading is not moved on, so the next run tries again"],
+          ["1", "The pool could not be read, or a delivery failed. If the destination may come back (a timeout, 429 or 5xx), the saved reading is not moved on and the next run sends again; if it refused outright (another 4xx, such as a deleted webhook), the run moves on so other destinations are not sent the same alert forever"],
           ["2", "An option is wrong; the message says which"],
         ]} />
 

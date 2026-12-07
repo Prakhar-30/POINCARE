@@ -47,8 +47,8 @@
   "sideEffects": false,
   "scripts": {
     "gen:abi": "node scripts/gen-abi.mjs",
-    "build": "tsup",
-    "sync:frontend": "tsup && node scripts/sync-frontend.mjs",
+    "build": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && tsup",
+    "sync:frontend": "pnpm run build && node scripts/sync-frontend.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:live": "vitest run --mode live test/live.test.ts",
@@ -66,7 +66,7 @@
     "vitest": "4.1.12"
   },
   "engines": {
-    "node": ">=18"
+    "node": ">=18.3"
   },
   "publishConfig": {
     "access": "public"

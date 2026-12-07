@@ -57,8 +57,8 @@ export function buildAlerts(o: { events: string[]; spread: string; below: string
   const terminal = `# 1. secrets go in your shell, never in the command
 ${exports}
 
-# 2. try it without sending anything
-${join(ALERTS_NPX, [...flags, "--notify-current --dry-run"])}
+# 2. one reading, printed instead of sent
+${join(ALERTS_NPX, [...flags, "--once --notify-current --dry-run"])}
 
 # 3. watch and send (Ctrl+C to stop)
 ${join(ALERTS_NPX, flags)}`;

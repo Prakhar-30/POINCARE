@@ -54,12 +54,14 @@ export function buildRequest(d: Destination, payload: AlertPayload, opts: { secr
   }
 }
 
-export type DeliveryResult = { ok: true; destination: string } | { ok: false; destination: string; error: string };
+/** `retryable`: a timeout, network error, 429 or 5xx, which may work later. Any other 4xx will not. */
+export type DeliveryResult = { ok: true; destination: string } | { ok: false; destination: string; error: string; retryable: boolean };
 
 /** Retry on a timeout, a network error, 429 or 5xx; never on other 4xx (the request itself is wrong). */
 export async function deliver(d: Destination, payload: AlertPayload, opts: { secret?: string }, deps: DeliverDeps = defaultDeps): Promise<DeliveryResult> {
   const destination = describeDestination(d);
   let lastError = "";
+  let retryable = true;
   for (let attempt = 0; attempt <= RETRY_DELAYS_MS.length; attempt++) {
     if (attempt > 0) await deps.sleep(RETRY_DELAYS_MS[attempt - 1]);
     // Re-sign on every attempt so the timestamp stays fresh.
@@ -68,12 +70,15 @@ export async function deliver(d: Destination, payload: AlertPayload, opts: { sec
       const res = await deps.fetch(req.url, { method: "POST", headers: req.headers, body: req.body, redirect: "error", signal: AbortSignal.timeout(TIMEOUT_MS) });
       if (res.ok) return { ok: true, destination };
       lastError = `HTTP ${res.status}`;
-      if (res.status !== 429 && res.status < 500) break;
+      if (res.status !== 429 && res.status < 500) {
+        retryable = false;
+        break;
+      }
     } catch (e) {
       // Only the error's kind and message: a fetch error can echo the URL, which may carry a token.
       const name = e instanceof Error ? e.name : "Error";
       lastError = name === "TimeoutError" ? "timed out" : `${name}: request failed`;
     }
   }
-  return { ok: false, destination, error: lastError };
+  return { ok: false, destination, error: lastError, retryable };
 }

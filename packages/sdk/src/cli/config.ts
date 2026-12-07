@@ -36,7 +36,7 @@ trend starts, ends or flips, when a trend spread engages or is released, or when
 crossed. It runs on your machine and keeps nothing on any server.
 
 Usage
-  npx -y -p @poincaretrade/sdk -p viem poincare-alerts [options]
+  npx -y -p @poincaretrade/sdk -p viem@2 poincare-alerts [options]
 
 What to alert on (default: trend-started,trend-ended,trend-flipped,spread-engaged,spread-released)
   --on <events>          Comma-separated: ${ALERT_EVENTS.join(", ")}
@@ -55,6 +55,8 @@ How to run
   --interval <sec>       Seconds between reads while watching (default 6, 2 to 300)
   --once --state <file>  Read once, compare with the last reading saved in <file>, alert, save,
                          exit. For cron jobs and GitHub Actions. The first run only saves.
+                         If a destination is down (timeout, 429, 5xx), the reading is not saved
+                         and the next run tries again; with --dry-run nothing is saved.
   --notify-current       Also alert on the state as it is at the first reading
   --dry-run              Print alerts instead of sending them
   --rpc <url>            RPC endpoint (or env POINCARE_RPC_URL; default: public Unichain Sepolia)

@@ -60,10 +60,21 @@ describe("alertsBetween", () => {
 
   it("price thresholds fire on crossing only", () => {
     const r: AlertRules = { events: [], priceBelow: 2200, priceAbove: 2400 };
-    expect(alertsBetween(calm, { ...calm, price: 2199 }, r).map((x) => x.type)).toEqual(["price-below"]);
-    expect(alertsBetween({ ...calm, price: 2199 }, { ...calm, price: 2150 }, r)).toEqual([]);
-    expect(alertsBetween(calm, { ...calm, price: 2401 }, r).map((x) => x.type)).toEqual(["price-above"]);
-    expect(alertsBetween(calm, { ...calm, price: 2300 }, r)).toEqual([]);
+    const at = (price: number) => ({ ...calm, blockNumber: 101n, price });
+    expect(alertsBetween(calm, at(2199), r).map((x) => x.type)).toEqual(["price-below"]);
+    expect(alertsBetween({ ...calm, price: 2199 }, at(2150), r)).toEqual([]);
+    expect(alertsBetween(calm, at(2401), r).map((x) => x.type)).toEqual(["price-above"]);
+    expect(alertsBetween(calm, at(2300), r)).toEqual([]);
+  });
+
+  it("treats a zero price before as unknown, so a real drop still alerts", () => {
+    const r: AlertRules = { events: [], priceBelow: 2200 };
+    expect(alertsBetween({ ...calm, price: 0 }, { ...calm, blockNumber: 101n, price: 2100 }, r).map((x) => x.type)).toEqual(["price-below"]);
+  });
+
+  it("says nothing about a reading that is not newer (a lagging RPC node)", () => {
+    expect(alertsBetween(upTrend, { ...calm, blockNumber: 99n }, rules)).toEqual([]);
+    expect(alertsBetween(upTrend, { ...calm, blockNumber: 101n }, rules)).toEqual([]);
   });
 });
 
@@ -205,14 +216,19 @@ describe("delivery", () => {
 
   it("does not retry a request the receiver rejected", async () => {
     const d = deps([400, 200]);
-    expect(await deliver(hook, payload, {}, d)).toEqual({ ok: false, destination: "webhook https://example.com", error: "HTTP 400" });
+    expect(await deliver(hook, payload, {}, d)).toEqual({ ok: false, destination: "webhook https://example.com", error: "HTTP 400", retryable: false });
     expect(d.calls).toHaveLength(1);
+  });
+
+  it("marks rate limits and server errors as worth trying later", async () => {
+    expect(await deliver(hook, payload, {}, deps([429, 502, 500]))).toMatchObject({ ok: false, error: "HTTP 500", retryable: true });
+    expect(await deliver(hook, payload, {}, deps([404]))).toMatchObject({ ok: false, error: "HTTP 404", retryable: false });
   });
 
   it("gives up after three attempts, without echoing the URL or token", async () => {
     const d = deps([new TypeError("fetch failed: https://api.telegram.org/bot123:abc"), new TypeError("x"), new TypeError("x")]);
     const r = await deliver({ kind: "telegram", token: "123:abc", chatId: "1" }, payload, {}, d);
-    expect(r).toEqual({ ok: false, destination: "Telegram", error: "TypeError: request failed" });
+    expect(r).toEqual({ ok: false, destination: "Telegram", error: "TypeError: request failed", retryable: true });
     expect(JSON.stringify(r)).not.toContain("123:abc");
   });
 });

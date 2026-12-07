@@ -5,7 +5,9 @@ export default defineConfig([
     entry: ["src/index.ts"],
     format: ["esm"],
     dts: true,
-    clean: true,
+    // both builds run at once, so neither cleans (one could delete the other's output);
+    // the build script empties dist first
+    clean: false,
     target: "es2022",
     sourcemap: false,
     // one self-contained file: the website copies dist/index.js on its own (scripts/sync-frontend.mjs)

@@ -121,10 +121,12 @@ function calmBefore(next: RegimeSnapshot): RegimeSnapshot {
 /**
  * The alerts between two readings. With no previous reading there is nothing to compare, so this
  * returns none: the first reading is a baseline (use `currentAlerts` to report the state as it is).
+ * A reading that is not newer than `prev` gives none.
  * Every alert is edge-triggered: it fires when a condition starts, not on every reading while it holds.
  */
 export function alertsBetween(prev: RegimeSnapshot | null, next: RegimeSnapshot, rules: AlertRules): Alert[] {
-  if (!prev) return [];
+  // an older reading (a lagging RPC node) is not news: nothing to say until the pool moves past prev
+  if (!prev || next.blockNumber <= prev.blockNumber) return [];
   return collect(prev, next, rules, false);
 }
 
@@ -163,7 +165,7 @@ function collect(prev: RegimeSnapshot, next: RegimeSnapshot, rules: AlertRules, 
     const side = chargedSide(next);
     out.push({ type: "spread-above", snapshot: next, side, threshold: rules.spreadAbove, summary: `Poincaré: the trend spread reached ${pct(rules.spreadAbove)} or more: ${who(side)} pay ${pct(next.spread[side])}. ${mid}` });
   }
-  if (rules.priceBelow !== undefined && next.price > 0 && next.price < rules.priceBelow && (fromCalm || prev.price >= rules.priceBelow)) {
+  if (rules.priceBelow !== undefined && next.price > 0 && next.price < rules.priceBelow && (fromCalm || prev.price <= 0 || prev.price >= rules.priceBelow)) {
     out.push({ type: "price-below", snapshot: next, threshold: rules.priceBelow, summary: `Poincaré: the price is below ${usd(rules.priceBelow)} USDC per WETH (now ${usd(next.price)}).` });
   }
   if (rules.priceAbove !== undefined && next.price > rules.priceAbove && (fromCalm || prev.price <= rules.priceAbove)) {

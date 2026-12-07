@@ -2279,6 +2279,7 @@ declare function parseSnapshot(text: string | null | undefined): RegimeSnapshot 
 /**
  * The alerts between two readings. With no previous reading there is nothing to compare, so this
  * returns none: the first reading is a baseline (use `currentAlerts` to report the state as it is).
+ * A reading that is not newer than `prev` gives none.
  * Every alert is edge-triggered: it fires when a condition starts, not on every reading while it holds.
  */
 declare function alertsBetween(prev: RegimeSnapshot | null, next: RegimeSnapshot, rules: AlertRules): Alert[];
