@@ -145,9 +145,32 @@ export function CodeTabs({ tabs }: { tabs: { label: string; lang: string; code: 
   );
 }
 
+/** A reference table. On phones (under 640px) each row becomes a card, with the column names as
+ *  labels, so nothing is squeezed into a narrow column or cut off at the edge. */
 export function Table({ head, rows }: { head: string[]; rows: ReactNode[][] }) {
   return (
-    <div className="relative overflow-x-auto" tabIndex={0} role="region" aria-label={`${head.join(", ")} table`}
+    <>
+      <ul className="sm:hidden flex flex-col" aria-label={`${head.join(", ")} table`} style={{ marginTop: 16, gap: 8 }}>
+        {rows.map((r, i) => (
+          <li key={i} style={{ padding: "12px 16px", borderRadius: 14, background: "var(--lx-card)", boxShadow: "inset 0 0 0 1px var(--lx-card-line)" }}>
+            <div style={{ fontSize: 15, fontWeight: 600, color: "var(--lx-ink)", lineHeight: 1.45 }}>{r[0]}</div>
+            {r.slice(1).map((c, j) => (
+              <div key={j} style={{ marginTop: 8 }}>
+                <div style={{ fontSize: 12, fontWeight: 600, color: "var(--lx-sub)", textTransform: "uppercase", letterSpacing: "0.04em" }}>{head[j + 1]}</div>
+                <div style={{ fontSize: 14.5, lineHeight: 1.55, color: "var(--lx-sub)", marginTop: 2 }}>{c}</div>
+              </div>
+            ))}
+          </li>
+        ))}
+      </ul>
+      <TableWide head={head} rows={rows} />
+    </>
+  );
+}
+
+function TableWide({ head, rows }: { head: string[]; rows: ReactNode[][] }) {
+  return (
+    <div className="relative overflow-x-auto hidden sm:block" tabIndex={0} role="region" aria-label={`${head.join(", ")} table`}
       style={{ marginTop: 16, borderRadius: 14, background: "var(--lx-card)", boxShadow: "inset 0 0 0 1px var(--lx-card-line)" }}>
       <table className="w-full" style={{ borderCollapse: "collapse", fontSize: 14.5 }}>
         <thead>
@@ -161,7 +184,7 @@ export function Table({ head, rows }: { head: string[]; rows: ReactNode[][] }) {
           {rows.map((r, i) => (
             <tr key={i} style={{ borderTop: i ? "1px solid var(--lx-line)" : undefined }}>
               {r.map((c, j) => (
-                <td key={j} style={{ padding: "11px 16px", verticalAlign: "top", lineHeight: 1.55, color: j === 0 ? "var(--lx-ink)" : "var(--lx-sub)", fontWeight: j === 0 ? 550 : 400, minWidth: j === 0 ? 120 : undefined }}>{c}</td>
+                <td key={j} className="[&_code]:whitespace-nowrap" style={{ padding: "11px 16px", verticalAlign: "top", lineHeight: 1.55, color: j === 0 ? "var(--lx-ink)" : "var(--lx-sub)", fontWeight: j === 0 ? 550 : 400, minWidth: j === 0 ? 120 : undefined }}>{c}</td>
               ))}
             </tr>
           ))}
