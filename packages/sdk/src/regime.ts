@@ -174,7 +174,10 @@ export type RegimeEvent =
  * the detector confirms one (data-dependent CUSUM crossing, not a fixed block count); the spread
  * "engages" when kappa has ramped enough that the with-trend side actually pays.
  */
-export function diffRegime(prev: Regime | null, next: Regime): RegimeEvent[] {
+/** The fields diffRegime reads: a full Regime, or a stored snapshot of one. */
+export type RegimeDiffInput = Pick<Regime, "blockNumber" | "trend" | "level" | "gated" | "withTrendSide" | "evidence" | "spread">;
+
+export function diffRegime(prev: RegimeDiffInput | null, next: RegimeDiffInput): RegimeEvent[] {
   const ev: RegimeEvent[] = [];
   const at = next.blockNumber;
   const before = prev?.trend ?? "none";

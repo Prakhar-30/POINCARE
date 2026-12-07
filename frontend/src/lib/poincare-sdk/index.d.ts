@@ -1739,7 +1739,9 @@ type RegimeEvent = {
  * the detector confirms one (data-dependent CUSUM crossing, not a fixed block count); the spread
  * "engages" when kappa has ramped enough that the with-trend side actually pays.
  */
-declare function diffRegime(prev: Regime | null, next: Regime): RegimeEvent[];
+/** The fields diffRegime reads: a full Regime, or a stored snapshot of one. */
+type RegimeDiffInput = Pick<Regime, "blockNumber" | "trend" | "level" | "gated" | "withTrendSide" | "evidence" | "spread">;
+declare function diffRegime(prev: RegimeDiffInput | null, next: RegimeDiffInput): RegimeEvent[];
 /**
  * Poll the regime every new block and report changes. Returns an unsubscribe function.
  * The first snapshot is reported through `onRegime` and diffed against nothing, so a trend
@@ -2219,6 +2221,89 @@ declare function planRemoveLiquidity(client: PublicClient, dep: PoincareDeployme
     percent?: number;
     shares?: bigint;
 }, opts?: LpOptions): Promise<RemoveLiquidityPlan>;
+
+/**
+ * Regime alerts: decide, from two readings of the pool, what is worth telling someone about.
+ * Pure functions only (no network, no Node APIs), so they run anywhere and are fully testable.
+ * The `poincare-alerts` command (src/cli) is a thin loop around these.
+ */
+/** Detector events an alert can follow (the same names as wait_for_regime_change). */
+declare const ALERT_EVENTS: readonly ["trend-started", "trend-ended", "trend-flipped", "evidence-building", "spread-engaged", "spread-released"];
+type AlertEvent = (typeof ALERT_EVENTS)[number];
+/** What `poincare-alerts` follows when no events are named. */
+declare const DEFAULT_ALERT_EVENTS: readonly AlertEvent[];
+type AlertType = AlertEvent | "spread-above" | "price-below" | "price-above";
+type AlertRules = {
+    /** Detector events to alert on. */
+    events: readonly AlertEvent[];
+    /** Alert when the larger side's trend spread rises to this fraction or more (0.03 = 3%). */
+    spreadAbove?: number;
+    /** Alert when the mid price falls below this many USDC per WETH. */
+    priceBelow?: number;
+    /** Alert when the mid price rises above this many USDC per WETH. */
+    priceAbove?: number;
+};
+/** The part of a regime reading that alerts need, small enough to keep between runs. */
+type RegimeSnapshot = {
+    blockNumber: bigint;
+    price: number;
+    trend: Regime["trend"];
+    level: RegimeLevel;
+    gated: boolean;
+    withTrendSide: Side | null;
+    evidence: {
+        up: number;
+        down: number;
+        threshold: number;
+        progress: number;
+    };
+    spread: {
+        buy: number;
+        sell: number;
+    };
+};
+type Alert = {
+    type: AlertType;
+    /** One plain-English line, ready for a chat message. */
+    summary: string;
+    side?: Side;
+    /** The rule's threshold, for threshold alerts. */
+    threshold?: number;
+    snapshot: RegimeSnapshot;
+};
+declare function toSnapshot(r: Regime): RegimeSnapshot;
+/** Snapshot -> JSON for a state file (blockNumber as a string). */
+declare function serializeSnapshot(s: RegimeSnapshot): string;
+/** A state file back into a snapshot; null when it is missing, from another version, or malformed. */
+declare function parseSnapshot(text: string | null | undefined): RegimeSnapshot | null;
+/**
+ * The alerts between two readings. With no previous reading there is nothing to compare, so this
+ * returns none: the first reading is a baseline (use `currentAlerts` to report the state as it is).
+ * Every alert is edge-triggered: it fires when a condition starts, not on every reading while it holds.
+ */
+declare function alertsBetween(prev: RegimeSnapshot | null, next: RegimeSnapshot, rules: AlertRules): Alert[];
+/** Alerts for the state right now, as if the pool had just been calm (for a first reading). */
+declare function currentAlerts(next: RegimeSnapshot, rules: AlertRules): Alert[];
+type AlertPayload = {
+    source: "poincare-alerts";
+    version: 1;
+    event: AlertType;
+    summary: string;
+    chainId: number;
+    blockNumber: string;
+    price: number;
+    trend: Regime["trend"];
+    spread: {
+        buy: number;
+        sell: number;
+    };
+    side?: Side;
+    threshold?: number;
+    /** ISO time the alert was raised. */
+    at: string;
+};
+/** The JSON body a webhook receives. Documented on the Regime alerts docs page. */
+declare function alertPayload(a: Alert, chainId: number, now?: Date): AlertPayload;
 
 /**
  * Exchange-style plan builders. Centralised exchanges describe DCA in two ways, and users arrive
@@ -4150,4 +4235,4 @@ declare function createPoincareClient(opts?: PoincareClientOptions): {
 };
 type PoincareClient = ReturnType<typeof createPoincareClient>;
 
-export { type AddLiquidityPlan, BPS, DCA_GAS, DCA_STATUS, DCA_STATUS_TEXT, DEFAULT_SWAP_DEADLINE_SEC, DEFAULT_SWAP_SLIPPAGE_BPS, type DcaEditInput, type DcaEditParams, DcaNotDeployedError, type DcaOrder, type DcaOrderInput, type DcaOrderParams, DcaParamError, type DcaStatus, type DetectorSample, FREQUENCIES, FREQUENCY_LABEL, type Frequency, type HookTrend, LP_GAS, type LpOptions, LpParamError, MAX_SLICES, MAX_SWAP_DEADLINE_SEC, MAX_SWAP_SLIPPAGE_BPS, MIN_INTERVAL, type MarketTrend, PROTECTIONS, PROTECTION_TEXT, type PoincareClient, type PoincareClientOptions, type PoincareDeployment, type PoolKey, type Position, type Protection, type Quote, type Regime, type RegimeEvent, type RegimeLevel, type RemoveLiquidityPlan, SWAP_GAS, type Side, type SlicePlan, type SlicePreview, type SwapOptions, SwapParamError, type SwapPlan, TOKEN_DECIMALS, type TrendOnset, type TxRequest, TxRevertedError, UNICHAIN_SEPOLIA, WAD, allowanceFor, buildApproveTx, buildCancelTx, buildCloseExpiredTx, buildCreateOrderTx, buildEditParams, buildEditTx, buildExecuteSliceTx, buildOrderParams, buildPauseTx, buildResumeTx, buildSwapApproveTx, buildSwapTx, classify, createPoincareClient, dcaAbi, decimalToWad, depositTaken, diffRegime, erc20Abi, formatAmount, fromWad, getOpenOrderIds, getOrder, getOrdersOf, hookAbi, lensAbi, limitToMinPriceWad, liquidityAbi, marketTrend, minOutFor, minPriceWadToLimit, orderIdFromReceipt, planAddLiquidity, planCreateOrder, planRemoveLiquidity, planSlice, planSliceQuoted, planSwap, previewSlice, progressOf, quoteExactInput, readPoolKey, readPosition, readRegime, recurringOrder, regimeHistory, requireDca, routerAbi, sendTx, sideToZeroForOne, sliceAmount, slotInfo, spentOf, statusOf, swapTokens, toAmount, toDcaOrder, toRegime, trendOnsets, twapOrder, twapSlices, validateOrderParams, wadToBpsUp, watchRegime, withDca, withTrendSide, withdrawalOut, zeroForOneToSide };
+export { ALERT_EVENTS, type AddLiquidityPlan, type Alert, type AlertEvent, type AlertPayload, type AlertRules, type AlertType, BPS, DCA_GAS, DCA_STATUS, DCA_STATUS_TEXT, DEFAULT_ALERT_EVENTS, DEFAULT_SWAP_DEADLINE_SEC, DEFAULT_SWAP_SLIPPAGE_BPS, type DcaEditInput, type DcaEditParams, DcaNotDeployedError, type DcaOrder, type DcaOrderInput, type DcaOrderParams, DcaParamError, type DcaStatus, type DetectorSample, FREQUENCIES, FREQUENCY_LABEL, type Frequency, type HookTrend, LP_GAS, type LpOptions, LpParamError, MAX_SLICES, MAX_SWAP_DEADLINE_SEC, MAX_SWAP_SLIPPAGE_BPS, MIN_INTERVAL, type MarketTrend, PROTECTIONS, PROTECTION_TEXT, type PoincareClient, type PoincareClientOptions, type PoincareDeployment, type PoolKey, type Position, type Protection, type Quote, type Regime, type RegimeDiffInput, type RegimeEvent, type RegimeLevel, type RegimeSnapshot, type RemoveLiquidityPlan, SWAP_GAS, type Side, type SlicePlan, type SlicePreview, type SwapOptions, SwapParamError, type SwapPlan, TOKEN_DECIMALS, type TrendOnset, type TxRequest, TxRevertedError, UNICHAIN_SEPOLIA, WAD, alertPayload, alertsBetween, allowanceFor, buildApproveTx, buildCancelTx, buildCloseExpiredTx, buildCreateOrderTx, buildEditParams, buildEditTx, buildExecuteSliceTx, buildOrderParams, buildPauseTx, buildResumeTx, buildSwapApproveTx, buildSwapTx, classify, createPoincareClient, currentAlerts, dcaAbi, decimalToWad, depositTaken, diffRegime, erc20Abi, formatAmount, fromWad, getOpenOrderIds, getOrder, getOrdersOf, hookAbi, lensAbi, limitToMinPriceWad, liquidityAbi, marketTrend, minOutFor, minPriceWadToLimit, orderIdFromReceipt, parseSnapshot, planAddLiquidity, planCreateOrder, planRemoveLiquidity, planSlice, planSliceQuoted, planSwap, previewSlice, progressOf, quoteExactInput, readPoolKey, readPosition, readRegime, recurringOrder, regimeHistory, requireDca, routerAbi, sendTx, serializeSnapshot, sideToZeroForOne, sliceAmount, slotInfo, spentOf, statusOf, swapTokens, toAmount, toDcaOrder, toRegime, toSnapshot, trendOnsets, twapOrder, twapSlices, validateOrderParams, wadToBpsUp, watchRegime, withDca, withTrendSide, withdrawalOut, zeroForOneToSide };

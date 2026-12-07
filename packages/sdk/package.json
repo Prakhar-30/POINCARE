@@ -1,7 +1,7 @@
 {
   "name": "@poincaretrade/sdk",
-  "version": "0.1.3",
-  "description": "TypeScript SDK for the Poincaré Uniswap v4 hook: regime and trend-onset signals, quotes, and spread-aware DCA orders.",
+  "version": "0.1.4",
+  "description": "TypeScript SDK for the Poincar\u00e9 Uniswap v4 hook: regime and trend-onset signals, quotes, swaps, liquidity, spread-aware DCA orders, and the poincare-alerts command.",
   "license": "MIT",
   "author": "Prakhar Srivastava",
   "homepage": "https://www.poincaretrade.in/docs",
@@ -23,11 +23,16 @@
     "amm",
     "viem",
     "unichain",
-    "poincare"
+    "poincare",
+    "alerts",
+    "webhook"
   ],
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
+  "bin": {
+    "poincare-alerts": "./dist/cli/alerts.js"
+  },
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
