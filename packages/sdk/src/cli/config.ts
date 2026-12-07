@@ -49,6 +49,8 @@ Where to send it (at least one, unless --dry-run)
   --discord <url>        A Discord channel webhook (or env DISCORD_WEBHOOK_URL)
   --slack <url>          A Slack incoming webhook (or env SLACK_WEBHOOK_URL)
   --telegram             Telegram, using env TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID
+                         The chat id is a user id, or -100… for a channel or group;
+                         in a channel or group, add the bot as an admin first.
   Discord and Slack webhook URLs are secrets: prefer the environment variables.
 
 How to run
@@ -60,6 +62,8 @@ How to run
   --notify-current       Also alert on the state as it is at the first reading
   --dry-run              Print alerts instead of sending them
   --rpc <url>            RPC endpoint (or env POINCARE_RPC_URL; default: public Unichain Sepolia)
+                         The public endpoint can be slow or rate limited: use your own for
+                         anything long-running.
   -h, --help             Show this help
 
 Webhook signatures
@@ -156,8 +160,12 @@ export function parseConfig(argv: string[], env: Record<string, string | undefin
   if (v.telegram) {
     const token = env.TELEGRAM_BOT_TOKEN?.trim(), chatId = env.TELEGRAM_CHAT_ID?.trim();
     if (!token || !chatId) throw new UsageError("--telegram needs TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in the environment");
-    if (!/^\d+:[A-Za-z0-9_-]+$/.test(token)) throw new UsageError("TELEGRAM_BOT_TOKEN does not look like a bot token (digits:letters)");
-    if (!/^-?\d+$|^@[A-Za-z0-9_]{5,}$/.test(chatId)) throw new UsageError("TELEGRAM_CHAT_ID must be a numeric chat id or an @channel name");
+    if (!/^\d+:[A-Za-z0-9_-]+$/.test(token)) {
+      throw new UsageError("TELEGRAM_BOT_TOKEN does not look like a bot token. Copy the whole token @BotFather gave you: digits, a colon, then letters, digits, - and _ (no spaces or quotes)");
+    }
+    if (!/^-?\d+$|^@[A-Za-z0-9_]{5,}$/.test(chatId)) {
+      throw new UsageError("TELEGRAM_CHAT_ID must be a numeric chat id (a user id, or -100… for a channel or group) or an @channel name");
+    }
     destinations.push({ kind: "telegram", token, chatId });
   }
   const dryRun = Boolean(v["dry-run"]);
@@ -187,6 +195,20 @@ export function parseConfig(argv: string[], env: Record<string, string | undefin
     notifyCurrent,
     dryRun,
   };
+}
+
+/** Why the pool could not be read, and what to do about it. Names the RPC by host only: a URL
+ *  path or query can carry an API key. */
+export function rpcFailure(e: unknown, rpcUrl: string | undefined): string {
+  const kind = e instanceof Error ? e.name : "Error";
+  if (rpcUrl) {
+    let host = "your RPC";
+    try {
+      host = new URL(rpcUrl).host;
+    } catch {}
+    return `could not read the pool from ${host} (${kind}). Check that the RPC URL is right and serves Unichain Sepolia (chain 1301), or try another one with --rpc or POINCARE_RPC_URL.`;
+  }
+  return `could not read the pool from the public Unichain Sepolia RPC (${kind}). It may be down or rate limiting you: use your own RPC with --rpc <url> or POINCARE_RPC_URL.`;
 }
 
 /** Where an alert goes, for logs: never the full URL or a token, which can be secrets. */

@@ -4,7 +4,7 @@ import { CodeTabs } from "./ui";
 /** The command builder on the Regime alerts page. It only turns choices into text to copy: nothing
  *  is submitted or stored, and secrets are never typed here (they go in env vars or repo secrets). */
 
-export const ALERTS_VERSION = "0.1.4";
+export const ALERTS_VERSION = "0.1.5";
 export const ALERTS_NPX = `npx -y -p @poincaretrade/sdk@${ALERTS_VERSION} -p viem@2 poincare-alerts`;
 
 const EVENTS = [
@@ -18,11 +18,21 @@ const EVENTS = [
 const DEFAULT_EVENTS = EVENTS.filter((e) => e.id !== "evidence-building").map((e) => e.id as string);
 
 type Dest = "discord" | "slack" | "telegram" | "webhook";
-const DESTS: { id: Dest; label: string; env: { name: string; hint: string }[]; flag?: string }[] = [
-  { id: "discord", label: "Discord", env: [{ name: "DISCORD_WEBHOOK_URL", hint: "https://discord.com/api/webhooks/…" }] },
-  { id: "slack", label: "Slack", env: [{ name: "SLACK_WEBHOOK_URL", hint: "https://hooks.slack.com/services/…" }] },
-  { id: "telegram", label: "Telegram", flag: "--telegram", env: [{ name: "TELEGRAM_BOT_TOKEN", hint: "123456:ABC…" }, { name: "TELEGRAM_CHAT_ID", hint: "-1001234567890" }] },
-  { id: "webhook", label: "My webhook", env: [{ name: "POINCARE_WEBHOOK_URL", hint: "https://example.com/poincare" }, { name: "POINCARE_ALERT_SECRET", hint: "a long random string (optional, signs requests)" }] },
+/** secret: read without echo (kept out of shell history and off the screen); otherwise a plain export. */
+type Env = { name: string; hint: string; prompt?: string; optional?: boolean };
+const DESTS: { id: Dest; label: string; env: Env[]; flag?: string; notes?: string[] }[] = [
+  { id: "discord", label: "Discord", env: [{ name: "DISCORD_WEBHOOK_URL", hint: "https://discord.com/api/webhooks/<id>/<token>", prompt: "Discord webhook URL" }] },
+  { id: "slack", label: "Slack", env: [{ name: "SLACK_WEBHOOK_URL", hint: "https://hooks.slack.com/services/<id>", prompt: "Slack webhook URL" }] },
+  {
+    id: "telegram", label: "Telegram", flag: "--telegram",
+    env: [{ name: "TELEGRAM_BOT_TOKEN", hint: "<your-bot-token>", prompt: "Telegram bot token" }, { name: "TELEGRAM_CHAT_ID", hint: "-1001234567890" }],
+    notes: ["TELEGRAM_CHAT_ID is a user ID, or a -100… ID for a channel or group.", "In a channel or group, add the bot as an admin first."],
+  },
+  {
+    id: "webhook", label: "My webhook",
+    env: [{ name: "POINCARE_WEBHOOK_URL", hint: "https://example.com/poincare" }, { name: "POINCARE_ALERT_SECRET", hint: "<a long random string>", prompt: "Signing secret (Enter to skip)", optional: true }],
+    notes: ["POINCARE_ALERT_SECRET is optional. When set, every request is signed."],
+  },
 ];
 
 /** A positive decimal, or undefined when empty; NaN when it is not a number. */
@@ -53,19 +63,39 @@ export function buildAlerts(o: { events: string[]; spread: string; below: string
   if (d.flag) flags.push(d.flag);
 
   const join = (base: string, extra: string[]) => [base, ...extra].join(" \\\n  ");
-  const exports = d.env.map((e) => `export ${e.name}="${e.hint}"`).join("\n");
-  const terminal = `# 1. secrets go in your shell, never in the command
-${exports}
+  const setEnv = d.env.map((e) => e.prompt
+    ? `printf "${e.prompt}: " && read -rs ${e.name} && echo && export ${e.name}`
+    : `export ${e.name}="${e.hint}"`).join("\n");
+  const why: string[] = [];
+  if (flags.some((f) => f.startsWith("--on "))) {
+    why.push(ordered.length === 0 ? "#    --on \"\": no trend events, only the thresholds below"
+      : ordered.includes("evidence-building") && DEFAULT_EVENTS.every((id) => ordered.includes(id)) ? "#    --on: the default events plus evidence-building"
+      : "#    --on: only the events you picked");
+  }
+  if (spread !== undefined && !Number.isNaN(spread)) why.push(`#    --spread-above: a percent, so ${o.spread.trim()} means ${o.spread.trim()}%`);
+  if ((below !== undefined && !Number.isNaN(below)) || (above !== undefined && !Number.isNaN(above))) why.push("#    --price-below / --price-above: ETH price in USDC");
+  const terminal = `# 1. Put your secrets in the environment, not on the command line.
+#    \`read -s\` keeps them out of your shell history and off the screen\n#    (works in bash and zsh).
+${(d.notes ?? []).map((n) => `#    ${n}`).join("\n")}${d.notes?.length ? "\n" : ""}${setEnv}
 
-# 2. one reading, printed instead of sent
-${join(ALERTS_NPX, [...flags, "--once --notify-current --dry-run"])}
+# Optional: use your own RPC. The public Unichain Sepolia endpoint is the default,
+# and the first thing to fail or hit rate limits.
+# export POINCARE_RPC_URL="https://your-unichain-sepolia-rpc"
 
-# 3. watch and send (Ctrl+C to stop)
-${join(ALERTS_NPX, flags)}`;
+# 2. Test: take one reading and print the alerts instead of sending them
+${why.join("\n")}${why.length ? "\n" : ""}${join(ALERTS_NPX, [...flags, "--once --notify-current --dry-run"])}
+
+# 3. Watch the pool and send alerts (one reading every 6s by default; Ctrl+C to stop)
+${join(ALERTS_NPX, flags)}
+
+# 4. Or run it from cron: one reading each run, with state kept in a file.
+#    The first run only saves a reading. Alerts start on the second run.
+#    The env vars from step 1 must also be set where cron runs it.
+${join(ALERTS_NPX, [...flags, "--once --state ./poincare-alerts.json"])}`;
 
   const envYaml = d.env.map((e) => `          ${e.name}: \${{ secrets.${e.name} }}`).join("\n");
   const actions = `# .github/workflows/poincare-alerts.yml
-# Add ${d.env.map((e) => e.name).join(" and ")} under Settings → Secrets and variables → Actions.
+# Add ${d.env.filter((e) => !e.optional).map((e) => e.name).join(" and ")}${d.env.some((e) => e.optional) ? ` (and ${d.env.filter((e) => e.optional).map((e) => e.name).join(", ")} if you use it)` : ""} under Settings → Secrets and variables → Actions.
 name: Poincaré alerts
 on:
   schedule:
