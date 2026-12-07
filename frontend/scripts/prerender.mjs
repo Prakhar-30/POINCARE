@@ -67,7 +67,7 @@ async function main() {
       `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls
         .map((u) => `  <url>\n    <loc>${SITE}${u}</loc>\n    <lastmod>${today}</lastmod>\n  </url>`).join("\n")}\n</urlset>\n`);
 
-    const intro = `# Poincaré\n\n> Poincaré is a Uniswap v4 hook that detects real price trends on the pool's own price with a CUSUM change detector, and charges a capped spread only to swaps pushing with a confirmed trend. Liquidity providers keep the spread. No oracle, no keeper. Live on Unichain Sepolia (testnet).\n\nThe docs below are also available as one plain-text file: ${SITE}/llms-full.txt\n`;
+    const intro = `# Poincaré\n\n> Poincaré is a Uniswap v4 hook that detects real price trends on the pool's own price and charges a capped spread only to swaps pushing with a confirmed trend. Liquidity providers keep the spread. No oracle, no keeper. Live on Unichain Sepolia (testnet).\n\nThe docs below are also available as one plain-text file: ${SITE}/llms-full.txt\n`;
     const index = GROUPS.map((g) => `## ${g}\n\n${PAGES.filter((p) => p.group === g).map((p) => `- [${p.title}](${SITE}/docs/${p.slug}): ${p.lede}`).join("\n")}`).join("\n\n");
     const more = `## More\n\n- [Source code and research](https://github.com/Prakhar-30/POINCARE): contracts, tests, back-tests and security reviews\n- [App](${SITE}/app): trade, provide liquidity and watch the detector on Unichain Sepolia`;
     fs.writeFileSync(path.join(DIST, "llms.txt"), `${intro}\n${index}\n\n${more}\n`);

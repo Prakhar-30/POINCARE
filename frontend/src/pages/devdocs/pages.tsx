@@ -57,8 +57,8 @@ export const PAGES: DocPage[] = [
     body: () => (
       <>
         <CardGrid items={[
-          { to: "how-it-works", title: "How Poincaré works", body: "New here? The problem, the idea and the parts, in plain words with figures.", icon: "eye" },
-          { to: "detector", title: "The trend detector", body: "How the pool decides a trend is real, with a worked example.", icon: "gauge" },
+          { to: "how-it-works", title: "How Poincaré works", body: "New here? The problem and the idea, in plain words with figures.", icon: "eye" },
+          { to: "trust", title: "Why you can trust it", body: "No owner, no oracle, a hard 5% cap, and two independent reviews.", icon: "shield" },
           { to: "quickstart", title: "Quickstart", body: "Read the regime, quote a swap and plan a DCA order in five minutes.", icon: "spark" },
           { to: "sdk", title: "TypeScript SDK", body: "@poincaretrade/sdk: one client for regime, quotes, swaps, liquidity and DCA orders, with unsigned transactions for any signer.", icon: "layers" },
           { to: "mcp", title: "MCP server", body: "19 tools and 4 strategy prompts for Claude and any MCP client. Unsigned by default; swaps and liquidity are never sent.", icon: "curve" },
@@ -69,7 +69,7 @@ export const PAGES: DocPage[] = [
           <li><B>Trend-aware trading bots</B> that wait out the spread instead of paying it, or act at the onset of a confirmed trend.</li>
           <li><B>DCA and TWAP products</B> on top of PoincareDCA: recurring buys that never pay the trend spread and still finish on time.</li>
           <li><B>Agents</B> that explain the market regime and manage a user's orders through MCP tools.</li>
-          <li><B>Dashboards</B> on the detector's own signal: evidence, directional efficiency, who pays and how much.</li>
+          <li><B>Dashboards</B> on the pool's state: calm, building or trending, who pays and how much.</li>
         </Ul>
         <H2>Conventions</H2>
         <Table head={["Thing", "Convention"]} rows={[
@@ -425,12 +425,12 @@ Poincaré: buyers now pay a 4.83% trend spread, kept by LPs. Mid 2,296.80 USDC p
 
         <H2>What you can alert on</H2>
         <Table head={["Option", "Fires when"]} rows={[
-          [mono("trend-started"), "The detector confirms a trend"],
-          [mono("trend-ended"), "The trend's evidence is gone"],
+          [mono("trend-started"), "A trend is confirmed"],
+          [mono("trend-ended"), "The trend is over"],
           [mono("trend-flipped"), "One trend is replaced by the opposite one"],
           [mono("spread-engaged"), "A side starts paying the trend spread"],
           [mono("spread-released"), "That side trades at the normal fee again"],
-          [mono("evidence-building"), "Evidence is accumulating toward the threshold. Early and noisier, so it is off by default"],
+          [mono("evidence-building"), "A trend may be forming. Early and noisier, so it is off by default"],
           [mono("--spread-above 3"), "The trend spread reaches 3 percent or more"],
           [mono("--price-below 2200"), "The price drops below 2,200 USDC per WETH"],
           [mono("--price-above 2500"), "The price rises above 2,500 USDC per WETH"],
@@ -628,40 +628,40 @@ curl -s "${API_BASE}/lp/remove/build?owner=0xYourWallet&percent=50"`} />
   {
     slug: "regime",
     group: "Concepts",
-    title: "The regime",
-    lede: "The hook runs a two-sided CUSUM detector on the pool's own price. When it confirms a trend, swaps that push with it pay a spread of up to 5%, which stays with liquidity providers. The other side pays the plain pool price.",
-    keywords: "trend cusum spread evidence detector kappa",
+    title: "The pool's state",
+    lede: "At any moment the pool is calm, building toward a trend, or in a confirmed trend. In a confirmed trend, swaps that push with it pay a spread of up to 5%, which stays with liquidity providers. The other side pays the plain pool price.",
+    keywords: "regime state trend spread calm building engaged who pays",
     body: () => (
       <>
-        <H2>How a trend is confirmed</H2>
-        <P>
-          Each block's return feeds two CUSUM statistics, one per direction. A trend is declared when the evidence for one
-          crosses its threshold, a <B>data-dependent moment</B>, never a fixed number of blocks, so nobody can precompute
-          it. The spread also needs the moves to be directional enough (directional efficiency above its floor); random
-          noise keeps that gate shut. The spread then ramps, rate-limited, up to a hard 5% cap.
-        </P>
+        <H2>The three states</H2>
+        <Table head={["State", "What it means for a swap"]} rows={[
+          ["Calm", "No trend. Everyone pays the plain price."],
+          ["Building", "The market may be starting to trend, but it is not confirmed. Nothing extra is charged yet."],
+          ["Engaged", "A trend is confirmed. The side pushing with it pays a spread, up to 5%. The other side pays the plain price."],
+        ]} />
+        <P>The moment a trend is confirmed depends on the market itself, not on a clock, so it cannot be timed in advance.</P>
         <H2>Fields</H2>
         <Table head={["Field", "Meaning"]} rows={[
           [mono("trend"), "none · up · down, in market terms (up = price rising)"],
-          [mono("level"), "calm (no evidence) · building (evidence accumulating, or a trend whose spread is gated) · engaged (a side pays now)"],
+          [mono("level"), "calm · building · engaged, as in the table above"],
           [mono("withTrendSide"), "The side pushing with the trend: buy in an up-trend, sell in a down-trend"],
           [mono("chargedSide"), "The side that pays a spread in this block, if any"],
           [mono("spread"), "{ buy, sell } as fractions, projected for this block"],
-          [mono("evidence"), "{ up, down, threshold, progress }: progress 1 means the threshold is crossed"],
-          [mono("gated"), "Directional efficiency is under its floor: moves read as chop, nothing is charged"],
-          [mono("fee"), "The volatility-scaled base fee every swap pays"],
+          [mono("evidence"), <>How close each direction is to a confirmed trend. Use {mono("progress")}: 0 is calm, 1 is confirmed</>],
+          [mono("gated"), "The market is moving but not in one clear direction, so nothing is charged"],
+          [mono("fee"), "The small base fee every swap pays"],
         ]} />
         <H2>Events to react to</H2>
         <P>{mono("watchRegime")} in the SDK and {mono("wait_for_regime_change")} in MCP diff consecutive snapshots into:</P>
         <Table head={["Event", "When"]} rows={[
-          [mono("trend-started"), "The detector confirms a trend"],
-          [mono("trend-ended"), "The trend's evidence is gone"],
+          [mono("trend-started"), "A trend is confirmed"],
+          [mono("trend-ended"), "The trend is over"],
           [mono("trend-flipped"), "One trend replaced by the opposite one"],
-          [mono("evidence-building"), "Evidence is accumulating toward the threshold"],
+          [mono("evidence-building"), "A trend may be forming"],
           [mono("spread-engaged"), "A side starts paying the spread"],
           [mono("spread-released"), "That side stops paying"],
         ]} />
-        <Callout kind="note" title="Orientation">The hook's internal price is WETH per USDC, so its own "Up" is a falling chart. The SDK, API and MCP all report market terms; you never see the inversion.</Callout>
+        <Callout kind="note" title="Market terms">The SDK, API and MCP report everything in market terms: up means the USDC price of WETH is rising.</Callout>
       </>
     ),
   },

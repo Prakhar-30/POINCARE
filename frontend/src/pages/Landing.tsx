@@ -377,8 +377,8 @@ function How() {
   const cap = cfg.kappaMax ? fmtPct(cfg.kappaMax, 0) : "5%";
   const states = [
     { tag: "Calm market", t: "Both sides pay the plain price", d: "With no confirmed trend the curve is symmetric, the same constant-product price any Uniswap pool would quote.", buy: null, sell: null },
-    { tag: "Trend confirmed", t: "Only with-trend swaps pay", d: `A CUSUM test on the pool's own price fires once the evidence adds up. Swaps pushing with the trend pay a spread of up to ${cap}, ramped in gradually.`, buy: `Up to ${cap}`, sell: null },
-    { tag: "Trend fades", t: "The spread returns to zero", d: "As the evidence decays the spread ramps back down and the pool is symmetric again. What it collected stays in the pool, credited to LP shares.", buy: null, sell: null, kept: true },
+    { tag: "Trend confirmed", t: "Only with-trend swaps pay", d: `Once Poincaré confirms a real trend on its own price, swaps pushing with it pay a spread of up to ${cap}. Swaps the other way pay nothing extra.`, buy: `Up to ${cap}`, sell: null },
+    { tag: "Trend fades", t: "The spread returns to zero", d: "When the trend is over the spread goes back to zero and both sides pay the plain price again. What it collected stays in the pool, credited to LP shares.", buy: null, sell: null, kept: true },
   ];
   return (
     <Chapter id="how" labelledBy="how-title">
@@ -517,7 +517,7 @@ function Security() {
     { icon: "shield", who: "SFS-Labs", what: "Independent scoped review", v: "0", l: "Critical, High or Medium issues within the reviewed scope. Both Low findings fixed.", href: `${SECURITY_DOC}#independent-scoped-review-by-sfs-labs-2026-10` },
     { icon: "check", who: "Olympix", what: "Pre-audit scan", v: "100%", l: "Of findings fixed, each with its own regression test.", href: `${SECURITY_DOC}#prior-review-olympix-2026-07` },
     { icon: "layers", who: "Foundry", what: "Test suite", v: "243", l: "Passing tests, including invariant and adversarial-manipulation suites.", href: `${REPO}/tree/main/test` },
-    { icon: "gauge", who: "In the contract", what: "Bounded by design", v: cfg.kappaMax ? fmtPct(cfg.kappaMax, 0) : "5%", l: "Maximum spread, changing gradually block by block, so a faked trend has a capped prize.", href: SECURITY_DOC },
+    { icon: "gauge", who: "In the contract", what: "Bounded by design", v: cfg.kappaMax ? fmtPct(cfg.kappaMax, 0) : "5%", l: "Maximum spread, fixed in the contract for good, so a faked trend has a capped prize.", href: SECURITY_DOC },
   ];
   return (
     <Chapter id="security" labelledBy="security-title">
@@ -547,7 +547,7 @@ function Faq() {
   const qs = [
     { q: "What is LVR, and why should an LP care?", a: "Loss-versus-rebalancing is the value a passive pool hands to arbitrageurs when the market moves before the pool does. It is the main reason providing liquidity loses money in trending markets, and LPs pay it whether or not fees cover it." },
     { q: "Does Poincaré make trading more expensive?", a: "Only for flow pushing with a confirmed trend, and only up to the spread cap. Counter-trend swaps and every swap in a calm market pay the plain constant-product price plus the base fee, so most volume is never charged." },
-    { q: "Can someone fake a trend to exploit it?", a: "To trigger the detector you have to really move the price in one direction, block after block, paying impact the whole way and then the spread you triggered. The reward is capped by the spread limit, and arbitrageurs restore the price as soon as you stop." },
+    { q: "Can someone fake a trend to exploit it?", a: "To trigger it you have to really move the price in one direction and keep it there, paying impact the whole way and then the spread you triggered. The reward is capped by the spread limit, and arbitrageurs restore the price as soon as you stop." },
     { q: "How is this different from a dynamic fee?", a: "A dynamic fee raises the price for everyone, including the uninformed flow LPs want to keep. Poincaré charges one side of the book only. At a matched friction budget it keeps 45% more LP value than a vol-scaled fee on the 12-month replay." },
     { q: "Is it live, and is it audited?", a: "It is deployed on Unichain Sepolia as a research preview with free test tokens. The contracts have had an independent scoped review by SFS-Labs (no Critical, High or Medium issues confirmed within the reviewed scope; two Low findings, both fixed) and a pre-audit scan by Olympix (every finding fixed). Neither is an audit certification, so do not treat it as production infrastructure." },
   ];

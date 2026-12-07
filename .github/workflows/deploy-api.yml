@@ -1,6 +1,7 @@
 name: Deploy HTTP API
 
-# Redeploys the `poincare-api` Supabase edge function from frontend/supabase/functions.
+# Redeploys a Supabase edge function from frontend/supabase/functions: `poincare-api` (the HTTP
+# API, the default) or `explain` (the AI summaries on the Analytics page).
 # Started by hand only (Actions tab, "Run workflow"); it never runs on a push.
 # Needs one repository secret, SUPABASE_ACCESS_TOKEN: a Supabase personal access token
 # (supabase.com/dashboard/account/tokens). The function's own secrets (POINCARE_DCA_ADDRESS,
@@ -8,13 +9,19 @@ name: Deploy HTTP API
 
 on:
   workflow_dispatch:
+    inputs:
+      function:
+        description: Which function to deploy
+        type: choice
+        options: [poincare-api, explain]
+        default: poincare-api
 
 permissions:
   contents: read
 
 jobs:
   deploy:
-    name: Deploy poincare-api
+    name: Deploy ${{ inputs.function }}
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -22,6 +29,7 @@ jobs:
     env:
       SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
       PROJECT_REF: gogjpdgluflntcgsarhn
+      FUNCTION: ${{ inputs.function }}
     steps:
       - uses: actions/checkout@v4
 
@@ -32,9 +40,10 @@ jobs:
       # --no-verify-jwt: the API is public and keyless; callers send the site's publishable key,
       # which is not a JWT (see frontend/SECURITY-BACKEND.md).
       - name: Deploy
-        run: supabase functions deploy poincare-api --remote="$PROJECT_REF" --no-verify-jwt --yes
+        run: supabase functions deploy "$FUNCTION" --remote="$PROJECT_REF" --no-verify-jwt --yes
 
       - name: Smoke test
+        if: inputs.function == 'poincare-api'
         run: |
           curl -fsS "https://$PROJECT_REF.supabase.co/functions/v1/poincare-api/health"
           echo

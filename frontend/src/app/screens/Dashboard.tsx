@@ -329,7 +329,7 @@ function MarketPanel({
         <span style={{ color: "var(--text-2)" }}>{s.loading ? <Skel /> : fmtNum(s.price, 2)}</span>
       </>}>
         <div className="flex items-center gap-2">
-          <span style={{ fontSize: 12, fontWeight: 600, color: "var(--muted)" }}>Detector · two-sided CUSUM</span>
+          <span style={{ fontSize: 12, fontWeight: 600, color: "var(--muted)" }}>Pool state</span>
           <span className="flex items-center gap-1.5 rounded-full px-2.5 py-1" style={{ fontSize: 12, fontWeight: 650, color: regime.ink, background: regime.bg }} role="status">
             <span aria-hidden="true" style={{ width: 6, height: 6, borderRadius: 99, background: regime.ink }} />
             {regime.label}
@@ -344,15 +344,10 @@ function MarketPanel({
       <div className="grid px-5 pb-4 pt-3" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 130px), 1fr))", gap: 14, borderTop: "1px solid var(--divider)" }}>
         <Readout label="Buy side"><b style={{ color: buy.c }}>{buy.v}</b></Readout>
         <Readout label="Sell side"><b style={{ color: sell.c }}>{sell.v}</b></Readout>
-        <Readout label="Lean κ">
+        <Readout label="Spread now">
           <b style={{ color: s.kappa > 0 ? "var(--honey-ink)" : "var(--text)" }}>{fmtPct(s.kappa)}</b>
           <Meter frac={s.kappa / kappaMax} color="var(--honey)" label={`of ${fmtPct(kappaMax)} cap`} />
         </Readout>
-        <Readout label="Efficiency D">
-          <b style={{ color: s.directionalEfficiency >= cfg.dFloor ? "var(--up-ink)" : "var(--text)" }}>{fmtPct(s.directionalEfficiency)}</b>
-          <Meter frac={s.directionalEfficiency} color="var(--lav)" marker={cfg.dFloor} label={`floor ${fmtPct(cfg.dFloor, 0)}`} />
-        </Readout>
-        <Readout label="Volatility σ̂"><b style={{ color: "var(--text)" }}>{fmtPct(s.sigma)}</b></Readout>
         <Readout label="Base fee"><b style={{ color: "var(--text)" }}>{fmtPct(s.fee)}</b></Readout>
       </div>
     </section>
@@ -711,9 +706,8 @@ function PoolCard({ s, totals, cfg }: { s: ReturnType<typeof usePoolState>; tota
         <dl className="flex flex-col" style={{ gap: 7 }}>
           <Line label="Pool price" value={s.loading ? <Skel /> : `${fmtNum(s.price, 2)} USDC`} />
           <Line label="All-time volume" value={totals ? fmtUsd(totals.volume_usdc, { compact: true }) : <Skel />} />
-          <Line label="Base fee · vol-scaled" value={fmtPct(s.fee)} />
-          <Line label="Spread cap · κ_max" value={fmtPct(cfg.kappaMax)} />
-          <Line label="Detector threshold h" value={cfg.h ? cfg.h.toFixed(4) : "—"} />
+          <Line label="Base fee" value={fmtPct(s.fee)} />
+          <Line label="Spread cap" value={fmtPct(cfg.kappaMax)} />
           <Line label="Pricing" value="Pool's own reserves · no oracle" />
         </dl>
       </div>

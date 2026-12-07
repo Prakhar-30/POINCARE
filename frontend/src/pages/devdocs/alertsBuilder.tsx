@@ -13,7 +13,7 @@ const EVENTS = [
   { id: "trend-flipped", label: "A trend flips direction" },
   { id: "spread-engaged", label: "A trend spread engages" },
   { id: "spread-released", label: "A trend spread is released" },
-  { id: "evidence-building", label: "Evidence is building (early, noisier)" },
+  { id: "evidence-building", label: "A trend may be forming (early, noisier)" },
 ] as const;
 const DEFAULT_EVENTS = EVENTS.filter((e) => e.id !== "evidence-building").map((e) => e.id as string);
 

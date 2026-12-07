@@ -323,7 +323,7 @@ export function Pool() {
   const howTab = (
     <div className="grid p-5" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 240px), 1fr))", gap: 20 }}>
       {[
-        { t: "The detector watches the pool's own price", d: "A two-sided CUSUM test, no oracle. It fires on accumulated evidence, never after a fixed block count." },
+        { t: "The pool watches its own price", d: "No oracle. When its trend logic confirms a real trend, the pool starts charging the side pushing with it." },
         { t: "With-trend flow pays a spread", d: `Once a trend is confirmed, swaps pushing with it pay up to ${fmtPct(cfg.kappaMax)} on top of the base fee. Counter-trend and calm-market swaps pay nothing extra.` },
         { t: "The spread stays in the pool", d: "That is value a plain constant-product pool leaks to arbitrageurs (LVR). Here it accrues to LP shares." },
       ].map((st, i) => (
@@ -337,9 +337,8 @@ export function Pool() {
         </div>
       ))}
       <dl className="rounded-xl p-3.5 flex flex-col" style={{ gap: 6, background: "var(--surface-2)", border: "1px solid var(--border)" }}>
-        <Detail label="Detector now" value={regime.label} />
-        <Detail label="Lean κ" value={`${fmtPct(s.kappa)} of ${fmtPct(cfg.kappaMax)} cap`} />
-        <Detail label="Efficiency D" value={`${fmtPct(s.directionalEfficiency)} · floor ${fmtPct(cfg.dFloor, 0)}`} />
+        <Detail label="Pool now" value={regime.label} />
+        <Detail label="Spread now" value={`${fmtPct(s.kappa)} of ${fmtPct(cfg.kappaMax)} cap`} />
       </dl>
     </div>
   );

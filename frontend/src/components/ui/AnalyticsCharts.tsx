@@ -33,7 +33,7 @@ function Empty({ label, height }: { label: string; height: number }) {
 
 /** How the sampled blocks divided between calm, up-trend and down-trend. */
 export function RegimeBar({ split }: { split: RegimeSplit }) {
-  if (!split.total) return <Empty label="Waiting for detector samples" height={86} />;
+  if (!split.total) return <Empty label="Waiting for the first readings" height={86} />;
   const seg = [
     { k: "calm", n: split.calm, c: "var(--lav)", label: "Calm" },
     { k: "up", n: split.up, c: "var(--up)", label: "Up-trend" },
@@ -112,51 +112,37 @@ function Row({ label, sub, value, frac, color, ink }: { label: string; sub: stri
   );
 }
 
-/** The live risk read: how close the detector is to firing, and whether the gate is holding it. */
-export function RiskMeter({ risk, dPct, dFloorPct }: { risk: RiskState; dPct: number; dFloorPct: number }) {
+/** The live read: calm, a trend forming, or a confirmed trend, and how close it is. */
+export function RiskMeter({ risk }: { risk: RiskState }) {
   const tone =
     risk.level === "engaged" ? "var(--honey-deep)" : risk.level === "watching" ? "var(--lav-deep)" : "var(--up-deep)";
   const toneInk =
     risk.level === "engaged" ? "var(--honey-ink)" : risk.level === "watching" ? "var(--lav-ink)" : "var(--up-ink)";
   const bg =
     risk.level === "engaged" ? "rgba(217,140,0,.13)" : risk.level === "watching" ? "var(--lav-soft)" : "var(--green-bg)";
+  const progress = Math.min(1, risk.progress);
 
   return (
     <div>
       <div className="flex items-center justify-between mb-3 flex-wrap gap-2">
-        <span
-          className="rounded-full px-3 py-1.5"
-          style={{ fontSize: 12, fontWeight: 650, color: toneInk, background: bg }}
-        >
+        <span className="rounded-full px-3 py-1.5" style={{ fontSize: 12, fontWeight: 650, color: toneInk, background: bg }}>
           {risk.label}
         </span>
         <span style={{ fontSize: 12, fontWeight: 600, color: "var(--text-3)" }}>
-          evidence {Math.round(risk.progress * 100)}% of threshold
+          {risk.engaged ? "trend confirmed" : `${Math.round(progress * 100)}% of the way to a trend`}
         </span>
       </div>
 
       <div style={{ height: 10, borderRadius: 5, background: "var(--track)", overflow: "hidden", position: "relative" }}>
-        <div style={{ height: "100%", width: `${Math.max(2, risk.progress * 100)}%`, background: tone, borderRadius: 5 }} />
+        <div style={{ height: "100%", width: `${Math.max(2, (risk.engaged ? 1 : progress) * 100)}%`, background: tone, borderRadius: 5 }} />
       </div>
 
       <div className="flex justify-between mt-1.5" style={{ fontSize: 12, color: "var(--muted)", fontWeight: 600 }}>
-        <span>no evidence</span>
-        <span>threshold h · fires here</span>
+        <span>calm</span>
+        <span>trend confirmed</span>
       </div>
 
-      <div className="mt-3.5 rounded-md p-3" style={{ background: "var(--surface-2)", border: "1px solid var(--border)" }}>
-        <div className="flex justify-between mb-1.5" style={{ fontSize: 12 }}>
-          <span style={{ color: "var(--text-3)", fontWeight: 600 }}>directional efficiency D</span>
-          <span style={{ fontWeight: 650, color: risk.gated ? "var(--down-ink)" : "var(--up-ink)" }}>
-            {fmtPct(dPct)} {risk.gated ? "· below floor" : "· above floor"}
-          </span>
-        </div>
-        <div style={{ height: 7, borderRadius: 4, background: "var(--track)", position: "relative", overflow: "hidden" }}>
-          <div style={{ height: "100%", width: `${Math.min(100, dPct * 100)}%`, background: risk.gated ? "var(--down)" : "var(--up)", borderRadius: 4 }} />
-          <div style={{ position: "absolute", left: `${Math.min(100, dFloorPct * 100)}%`, top: -2, bottom: -2, width: 2, background: "var(--text-2)" }} />
-        </div>
-        <p style={{ fontSize: 12, color: "var(--text-3)", lineHeight: 1.55, margin: "8px 0 0" }}>{risk.detail}</p>
-      </div>
+      <p style={{ fontSize: 12, color: "var(--text-3)", lineHeight: 1.55, margin: "12px 0 0" }}>{risk.detail}</p>
     </div>
   );
 }

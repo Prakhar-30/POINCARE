@@ -157,7 +157,7 @@ export function BondingCurve({
         <span style={{ color: "var(--down-ink)" }}>● sell quote</span>
       </div>
       <div className="absolute left-3 bottom-2" style={{ fontSize: 12, fontWeight: 600, color: leaning ? accentInk : "var(--muted)" }}>
-        {leaning ? "trend detected · κ charged on one side" : "calm · both sides at the pool price"}
+        {leaning ? "trend confirmed · one side pays a spread" : "calm · both sides at the pool price"}
       </div>
     </div>
   );

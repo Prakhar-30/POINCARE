@@ -58,7 +58,6 @@ export function Analytics() {
   const [range, setRange] = useParam<Range>("range", RANGES.map((r) => r.id), "all");
   const [view, setView] = useParam("view", ["chart", "table"] as const, "chart");
   const [reportOpen, setReportOpen] = useParam("report", ["closed", "open"] as const, "closed");
-  const [paramsOpen, setParamsOpen] = useParam("params", ["closed", "open"] as const, "closed");
 
   const a = useMemo(
     () => analyticsOf(series.points, tape, { h: cfg.h, dFloor: cfg.dFloor }),
@@ -87,20 +86,17 @@ export function Analytics() {
     return {
       trend: s.trend,
       riskLevel: a.risk.level,
-      progressToThresholdPct: a.risk.progress * 100,
-      gateBlocking: a.risk.gated,
-      dPct: s.directionalEfficiency * 100,
-      dFloorPct: cfg.dFloor * 100,
-      kappaPct: s.kappa * 100,
-      kappaMaxPct: cfg.kappaMax * 100,
-      sigmaPct: s.sigma * 100,
+      progressToTrendPct: Math.min(100, a.risk.progress * 100),
+      choppy: a.risk.gated,
+      spreadNowPct: s.kappa * 100,
+      spreadCapPct: cfg.kappaMax * 100,
       samples: a.samples,
       engagedPct: a.engagedFrac * 100,
       calmPct: a.regime.total ? (a.regime.calm / a.regime.total) * 100 : 0,
       upPct: a.regime.total ? (a.regime.up / a.regime.total) * 100 : 0,
       downPct: a.regime.total ? (a.regime.down / a.regime.total) * 100 : 0,
       longestTrendRun: a.longestRun,
-      meanKappaWhenEngagedPct: a.meanKappaWhenEngaged * 100,
+      avgSpreadWhenChargedPct: a.meanKappaWhenEngaged * 100,
       swaps: totals?.swap_count ?? tape.length,
       volumeUsdc: totals?.volume_usdc ?? vol,
       withTrendVolumeUsdc: a.flow.withTrend,
@@ -121,7 +117,7 @@ export function Analytics() {
     // The fallback stays as the last resort for a pool with no samples at all; with samples the
     // panel waits on the model rather than substituting a local reading, because the report IS
     // the model's reading and a blunter stand-in would be passing one off as the other.
-    fallback: "Waiting for the first detector samples — one is recorded per traded block.",
+    fallback: "Waiting for the first readings from the pool. They start with the first trade.",
     auto: true,
     retry: Boolean(facts),
   });
@@ -135,7 +131,6 @@ export function Analytics() {
     { label: "Arbitrage extraction cut", value: "32%", sub: "Same four-year replay", ink: "var(--up-ink)" },
     { label: "LVR reduction, synthetic", value: "50.6%", sub: "Mean of 5 seeded stress paths", ink: "var(--lav-ink)" },
     { label: "LP advantage, 12m real", value: "+$34k", sub: "vs x·y=k, matched friction budget", ink: "var(--lav-ink)" },
-    { label: "Detection delay", value: "≈ 6 blocks", sub: "After a real trend onset", ink: "var(--honey-ink)" },
   ];
 
   const header = (
@@ -155,7 +150,7 @@ export function Analytics() {
         <StatCell label="Never charged"
           value={volume > 0 ? `${Math.round((a.flow.free / volume) * 100)}%` : "—"}
           sub={`Of volume, ${tapeScope}`} />
-        <StatCell label="Detector engaged" ink="var(--lav-ink)"
+        <StatCell label="Spread active" ink="var(--lav-ink)"
           value={a.samples ? `${Math.round(a.engagedFrac * 100)}%` : "—"}
           sub={`Of ${fmtNum(a.samples, 0)} sampled blocks`} />
         <StatCell label="Volume recorded"
@@ -167,9 +162,9 @@ export function Analytics() {
 
   const now = (
     <section className="card min-w-0" aria-labelledby="an-now" style={{ padding: 0 }}>
-      <PanelHead id="an-now" title="Detector right now">
+      <PanelHead id="an-now" title="Pool right now">
         <div className="flex items-center gap-3 flex-wrap">
-          <span style={{ fontSize: 12, fontWeight: 600, color: "var(--muted)" }}>κ {fmtPct(s.kappa)} · σ̂ {fmtPct(s.sigma)}</span>
+          <span style={{ fontSize: 12, fontWeight: 600, color: "var(--muted)" }}>spread {s.kappa > 0 ? fmtPct(s.kappa) : "none"}</span>
           <Link to="/docs/alerts" className="btn btn-secondary btn-sm">
             <Icon name="bell" size={14} aria-hidden="true" />
             Get alerts<span className="sr-only"> when the regime changes</span>
@@ -177,7 +172,7 @@ export function Analytics() {
         </div>
       </PanelHead>
       <div className="px-5 pt-4 pb-5">
-        <RiskMeter risk={a.risk} dPct={s.directionalEfficiency} dFloorPct={cfg.dFloor} />
+        <RiskMeter risk={a.risk} />
       </div>
     </section>
   );
@@ -246,16 +241,15 @@ export function Analytics() {
       </PanelHead>
       <div className="px-5 pt-4 pb-5">
         <p style={{ fontSize: 12, color: "var(--text-3)", lineHeight: 1.6, margin: "0 0 12px", textWrap: "pretty" }}>
-          Spread charged, as a share of the cap. A pool pinned at the top of this range is one whose cap is doing the work rather than its detector.
+          Spread charged, as a share of its cap.
         </p>
         <KappaHistogram buckets={kappaHist} />
         <div className="mt-4 pt-4" style={{ borderTop: "1px solid var(--divider)" }}>
           <h3 style={{ fontSize: 12, fontWeight: 600, color: "var(--text-2)", marginBottom: 8 }}>Sampled blocks, by what was charged</h3>
           <RegimeBar split={a.regime} />
           <dl className="mt-4 flex flex-col" style={{ gap: 6 }}>
-            <Line label="Mean κ when leaning" value={a.meanKappaWhenEngaged > 0 ? fmtPct(a.meanKappaWhenEngaged) : "—"} ink="var(--honey-ink)" />
+            <Line label="Average spread when charged" value={a.meanKappaWhenEngaged > 0 ? fmtPct(a.meanKappaWhenEngaged) : "—"} ink="var(--honey-ink)" />
             <Line label="Longest unbroken lean" value={a.longestRun ? `${a.longestRun} blocks` : "—"} ink="var(--lav-ink)" />
-            <Line label="Mean volatility σ̂ per block" value={a.meanSigma > 0 ? fmtPct(a.meanSigma) : "—"} />
           </dl>
         </div>
       </div>
@@ -275,76 +269,12 @@ export function Analytics() {
     </section>
   );
 
-  const params = [
-    { sym: "k", name: "CUSUM slack", value: cfg.k.toFixed(4), desc: "Drift below this is ignored as noise.",
-      why: "Swept across four years; moving it either way costs LP value, so it is left where it was." },
-    { sym: "h", name: "Threshold", value: cfg.h.toFixed(4), desc: "Evidence needed before a trend is declared.",
-      why: "Set from a target false-alarm rate (ARL₀), never from a block count — so there is no countdown to game." },
-    { sym: "sMax", name: "Statistic cap", value: cfg.sMax.toFixed(4), desc: "Evidence level at which κ saturates.",
-      why: "Sits at the knee: higher changes nothing, lower costs real value." },
-    { sym: "λ", name: "EWMA decay", value: cfg.lambda.toFixed(3), desc: `Signal memory ≈ ${cfg.effWindow ? fmtNum(cfg.effWindow, 1) : "—"} samples.`,
-      why: "Paired with D_floor: the gate only means something relative to the noise this window implies. Changing one without the other silently moves the gate." },
-    { sym: "D_floor", name: "Efficiency floor", value: fmtPct(cfg.dFloor), desc: "How one-way a move must look before the pool acts.",
-      why: "Set at about 0.79 noise-widths of directionality. For a driftless walk D averages 1/√n, so a fixed floor means nothing except relative to λ." },
-    { sym: "κ_max", name: "Spread cap", value: fmtPct(cfg.kappaMax), desc: "The hardest this pool can ever lean; κ is charged as the spread.",
-      why: "A security bound, not a tuning knob: it caps the most a faked trend could ever be worth, and halving it tightened that bound." },
-    { sym: "d_max", name: "Ramp rate", value: fmtPct(cfg.dMax), desc: "Most κ can move in a single block.",
-      why: "Rate-limits the spread so no single block can swing the quote far enough to be worth engineering." },
-  ];
-
-  const paramsPanel = (
-    <section className="card min-w-0" aria-labelledby="an-params" style={{ padding: 0 }}>
-      <PanelHead id="an-params" title="How this pool is tuned">
-        <button type="button" className="btn btn-secondary btn-sm" aria-expanded={paramsOpen === "open"} aria-controls="an-params-table"
-          onClick={() => setParamsOpen(paramsOpen === "open" ? "closed" : "open")}>
-          <Icon name={paramsOpen === "open" ? "minus" : "plus"} size={14} aria-hidden="true" />
-          {paramsOpen === "open" ? "Hide reasoning" : "Show reasoning"}
-        </button>
-      </PanelHead>
-      <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="Pool parameters, scrollable">
-        <table id="an-params-table" className="w-full" style={{ borderCollapse: "collapse" }}>
-          <caption className="sr-only">Detector and curve parameters of the live hook: seven immutable values, each derived from an interpretable target.</caption>
-          <thead>
-            <tr>
-              {["Parameter", "Controls", "Value"].map((h, i) => (
-                <th key={h} scope="col" className={i === 1 ? "hidden sm:table-cell" : undefined} style={{ textAlign: i === 2 ? "right" : "left", padding: "8px 20px", fontSize: 12, fontWeight: 600, color: "var(--muted)", borderBottom: "1px solid var(--divider)" }}>{h}</th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {params.map((r) => (
-              <tr key={r.sym} className="row-hover" style={{ borderBottom: "1px solid var(--divider-2)" }}>
-                <th scope="row" className="pl-4 pr-2 sm:px-5" style={{ textAlign: "left", fontWeight: 400, paddingTop: 10, paddingBottom: 10, verticalAlign: "top" }}>
-                  <span className="inline-flex items-center gap-2.5 whitespace-nowrap">
-                    <span className="font-display" style={{ fontSize: 12, fontWeight: 650, color: "var(--lav-ink)", background: "var(--lav-soft)", borderRadius: 7, padding: "2px 8px", minWidth: 52, textAlign: "center" }}>{r.sym}</span>
-                    <span style={{ fontSize: 13, fontWeight: 600, color: "var(--text-2)" }}>{r.name}</span>
-                  </span>
-                  {/* phones: the "Controls" column folds in under the name instead of scrolling sideways */}
-                  <div className="sm:hidden" style={{ fontSize: 12, color: "var(--text-3)", lineHeight: 1.5, marginTop: 4 }}>{r.desc}</div>
-                  {paramsOpen === "open" && <div className="sm:hidden" style={{ fontSize: 12, color: "var(--muted)", lineHeight: 1.5, marginTop: 3 }}>{r.why}</div>}
-                </th>
-                <td className="hidden sm:table-cell" style={{ padding: "10px 20px 10px 0", verticalAlign: "top", minWidth: 220 }}>
-                  <div style={{ fontSize: 12, color: "var(--text-3)", lineHeight: 1.5 }}>{r.desc}</div>
-                  {paramsOpen === "open" && <div style={{ fontSize: 12, color: "var(--muted)", lineHeight: 1.5, marginTop: 3, maxWidth: "80ch" }}>{r.why}</div>}
-                </td>
-                <td className="font-display pl-2 pr-4 sm:px-5" style={{ fontSize: 14, fontWeight: 650, color: "var(--text)", whiteSpace: "nowrap", textAlign: "right", verticalAlign: "top", paddingTop: 10, paddingBottom: 10 }}>{r.value}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      <p style={{ fontSize: 12, color: "var(--text-3)", lineHeight: 1.6, padding: "10px 20px 14px" }}>
-        The live hook was deployed with these values. None was chosen by feel; the reasoning is in the README&rsquo;s four-year parameter study.
-      </p>
-    </section>
-  );
-
   const evidence = (
     <section className="card overflow-hidden" aria-labelledby="an-study" style={{ padding: 0 }}>
       <PanelHead id="an-study" title={<>Backtest evidence <SourceTag kind="backtest" /></>} style={{ borderBottom: 0 }}>
         <span style={{ fontSize: 12, fontWeight: 600, color: "var(--muted)" }}>Historical replays documented in the README, not this pool&rsquo;s activity</span>
       </PanelHead>
-      <StatStrip cols="repeat(5, minmax(0, 1fr))" label="Backtest figures">
+      <StatStrip cols="repeat(4, minmax(0, 1fr))" label="Backtest figures">
         {study.map((k) => <StatCell key={k.label} label={k.label} value={k.value} sub={k.sub} ink={k.ink} />)}
       </StatStrip>
     </section>
@@ -390,7 +320,6 @@ export function Analytics() {
           </div>
         </div>
       )}
-      {paramsPanel}
       {evidence}
       <p style={{ fontSize: 12, color: "var(--muted)", lineHeight: 1.6, textAlign: "center", maxWidth: 760, margin: "4px auto 0" }}>
         Study percentages are measured on historical replays documented in the README; live figures
