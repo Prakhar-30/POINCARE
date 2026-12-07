@@ -1,5 +1,5 @@
 import { readFile, rename, writeFile } from "node:fs/promises";
-import { type AlertsConfig, type Destination, HELP, UsageError, describeDestination, parseConfig } from "./config.js";
+import { type AlertsConfig, type Destination, HELP, UsageError, describeDestination, parseConfig, rpcFailure } from "./config.js";
 import { deliver } from "./deliver.js";
 import { type Alert, type AlertPayload, type RegimeSnapshot, alertPayload, alertsBetween, currentAlerts, parseSnapshot, serializeSnapshot, toSnapshot } from "../alerts.js";
 import { createPoincareClient } from "../client.js";
@@ -14,6 +14,14 @@ const RETRY_PENDING_MS = 60_000;
 
 const log = (msg: string) => console.log(`${new Date().toISOString()}  ${msg}`);
 const warn = (msg: string) => console.error(`${new Date().toISOString()}  ${msg}`);
+
+/** The pool could not be read; the message already says what to do. */
+class PoolReadError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "PoolReadError";
+  }
+}
 
 /** One alert that did not reach one destination. */
 type Failed = { d: Destination; payload: AlertPayload; retryable: boolean };
@@ -46,7 +54,13 @@ async function send(cfg: AlertsConfig, alerts: Alert[], chainId: number): Promis
 
 async function runOnce(cfg: AlertsConfig): Promise<number> {
   const poincare = createPoincareClient({ rpcUrl: cfg.rpcUrl });
-  const next = toSnapshot(await poincare.regime());
+  let reading;
+  try {
+    reading = await poincare.regime();
+  } catch (e) {
+    throw new PoolReadError(rpcFailure(e, cfg.rpcUrl));
+  }
+  const next = toSnapshot(reading);
   let prev: RegimeSnapshot | null = null;
   if (cfg.statePath) {
     let text: string | null = null;
@@ -132,7 +146,7 @@ async function watch(cfg: AlertsConfig): Promise<number> {
     } catch (e) {
       failures++;
       // Back off on a failing RPC, up to a minute, and keep going.
-      if (failures === 1 || failures % 10 === 0) warn(`could not read the pool (${e instanceof Error ? e.name : "Error"}); retrying`);
+      if (failures === 1 || failures % 10 === 0) warn(`${rpcFailure(e, cfg.rpcUrl)} Retrying.`);
     }
     const waitMs = Math.min(cfg.intervalSec * 1000 * 2 ** Math.min(failures, 4), 60_000);
     for (let waited = 0; waited < waitMs && !stopped; waited += 250) await new Promise((res) => setTimeout(res, 250));
@@ -158,7 +172,8 @@ export async function main(argv: string[], env: Record<string, string | undefine
   try {
     return cfg.once ? await runOnce(cfg) : await watch(cfg);
   } catch (e) {
-    warn(`poincare-alerts failed: ${e instanceof Error ? `${e.name}: ${e.message.split("\n")[0]}` : String(e)}`);
+    if (e instanceof PoolReadError) warn(`poincare-alerts: ${e.message}`);
+    else warn(`poincare-alerts failed: ${e instanceof Error ? `${e.name}: ${e.message.split("\n")[0]}` : String(e)}`);
     return 1;
   }
 }

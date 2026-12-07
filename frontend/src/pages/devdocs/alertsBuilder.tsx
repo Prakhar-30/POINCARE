@@ -4,7 +4,7 @@ import { CodeTabs } from "./ui";
 /** The command builder on the Regime alerts page. It only turns choices into text to copy: nothing
  *  is submitted or stored, and secrets are never typed here (they go in env vars or repo secrets). */
 
-export const ALERTS_VERSION = "0.1.4";
+export const ALERTS_VERSION = "0.1.5";
 export const ALERTS_NPX = `npx -y -p @poincaretrade/sdk@${ALERTS_VERSION} -p viem@2 poincare-alerts`;
 
 const EVENTS = [

@@ -1,6 +1,6 @@
 {
   "name": "@poincaretrade/sdk",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "TypeScript SDK for the Poincar\u00e9 Uniswap v4 hook: regime and trend-onset signals, quotes, swaps, liquidity, spread-aware DCA orders, and the poincare-alerts command.",
   "license": "MIT",
   "author": "Prakhar Srivastava",

@@ -54,6 +54,21 @@ export function buildRequest(d: Destination, payload: AlertPayload, opts: { secr
   }
 }
 
+/** What a refusal most likely means, for the log. Telegram: 401 a wrong token, 400 an unknown chat,
+ *  403 a bot that is not in the chat (or not an admin of the channel). */
+export function refusalHint(d: Destination, status: number): string {
+  if (d.kind === "telegram") {
+    if (status === 401 || status === 404) return ": Telegram rejected the bot token; check TELEGRAM_BOT_TOKEN";
+    if (status === 400) return ": Telegram does not know that chat; check TELEGRAM_CHAT_ID and send the bot a message first";
+    if (status === 403) return ": the bot cannot post there; in a channel or group add it as an admin, in a direct chat press Start";
+    return "";
+  }
+  if (status === 401 || status === 403 || status === 404) {
+    return d.kind === "webhook" ? ": your endpoint refused the request" : `: the ${describeDestination(d)} webhook URL is wrong or was deleted`;
+  }
+  return "";
+}
+
 /** `retryable`: a timeout, network error, 429 or 5xx, which may work later. Any other 4xx will not. */
 export type DeliveryResult = { ok: true; destination: string } | { ok: false; destination: string; error: string; retryable: boolean };
 
@@ -69,7 +84,7 @@ export async function deliver(d: Destination, payload: AlertPayload, opts: { sec
     try {
       const res = await deps.fetch(req.url, { method: "POST", headers: req.headers, body: req.body, redirect: "error", signal: AbortSignal.timeout(TIMEOUT_MS) });
       if (res.ok) return { ok: true, destination };
-      lastError = `HTTP ${res.status}`;
+      lastError = `HTTP ${res.status}${refusalHint(d, res.status)}`;
       if (res.status !== 429 && res.status < 500) {
         retryable = false;
         break;

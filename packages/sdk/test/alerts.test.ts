@@ -222,7 +222,7 @@ describe("delivery", () => {
 
   it("marks rate limits and server errors as worth trying later", async () => {
     expect(await deliver(hook, payload, {}, deps([429, 502, 500]))).toMatchObject({ ok: false, error: "HTTP 500", retryable: true });
-    expect(await deliver(hook, payload, {}, deps([404]))).toMatchObject({ ok: false, error: "HTTP 404", retryable: false });
+    expect(await deliver(hook, payload, {}, deps([404]))).toMatchObject({ ok: false, error: "HTTP 404: your endpoint refused the request", retryable: false });
   });
 
   it("gives up after three attempts, without echoing the URL or token", async () => {
@@ -230,5 +230,33 @@ describe("delivery", () => {
     const r = await deliver({ kind: "telegram", token: "123:abc", chatId: "1" }, payload, {}, d);
     expect(r).toEqual({ ok: false, destination: "Telegram", error: "TypeError: request failed", retryable: true });
     expect(JSON.stringify(r)).not.toContain("123:abc");
+  });
+});
+
+describe("helpful errors", () => {
+  it("rpcFailure names the host only and points to --rpc", async () => {
+    const { rpcFailure } = await import("../src/cli/config.js");
+    const pub = rpcFailure(Object.assign(new Error("HTTP request failed. URL: https://x"), { name: "HttpRequestError" }), undefined);
+    expect(pub).toMatch(/public Unichain Sepolia RPC \(HttpRequestError\)/);
+    expect(pub).toMatch(/--rpc <url> or POINCARE_RPC_URL/);
+    const own = rpcFailure(new Error("x"), "https://rpc.example.com/v2/SECRETKEY");
+    expect(own).toMatch(/rpc\.example\.com/);
+    expect(own).not.toMatch(/SECRETKEY/);
+    expect(own).toMatch(/chain 1301/);
+  });
+
+  it("refusalHint explains Telegram and webhook refusals", async () => {
+    const { refusalHint } = await import("../src/cli/deliver.js");
+    const tg = { kind: "telegram", token: "1:a", chatId: "1" } as const;
+    expect(refusalHint(tg, 401)).toMatch(/TELEGRAM_BOT_TOKEN/);
+    expect(refusalHint(tg, 400)).toMatch(/TELEGRAM_CHAT_ID/);
+    expect(refusalHint(tg, 403)).toMatch(/admin/);
+    expect(refusalHint({ kind: "discord", url: "https://discord.com/api/webhooks/1/x" }, 404)).toMatch(/Discord webhook URL is wrong/);
+    expect(refusalHint({ kind: "webhook", url: "https://e.com" }, 403)).toMatch(/endpoint refused/);
+    expect(refusalHint({ kind: "slack", url: "https://hooks.slack.com/x" }, 400)).toBe("");
+  });
+
+  it("a pasted placeholder token is rejected with a clear message", () => {
+    expect(() => parseConfig(["--telegram"], { TELEGRAM_BOT_TOKEN: "123456:ABC…", TELEGRAM_CHAT_ID: "-100123" })).toThrow(/@BotFather/);
   });
 });
