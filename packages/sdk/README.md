@@ -39,9 +39,25 @@ await dca.dca.resume(id);
 Every write also exists unsigned under `dca.build.*` (`{ to, data, value, gas }`) for browser wallets,
 multisigs and agents. Prices are USDC per WETH; `buy` pays USDC for WETH, `sell` pays WETH for USDC.
 
+## Regime alerts
+
+`poincare-alerts` sends a message to Discord, Slack, Telegram or your own signed webhook when a trend
+starts, ends or flips, when the trend spread engages or is released, or when a price or spread level is
+crossed. Secrets come from environment variables only.
+
+```sh
+export DISCORD_WEBHOOK_URL="https://discord.com/api/webhooks/..."
+npx -y -p @poincaretrade/sdk -p viem@2 poincare-alerts --spread-above 3 --price-below 2200
+```
+
+`--once --state <file>` reads once and exits, for cron or GitHub Actions. Command builder, payload and
+signature check: [Regime alerts](https://www.poincaretrade.in/docs/alerts). The logic is also exported
+(`alertsBetween`, `currentAlerts`, `alertPayload`).
+
 - [Quickstart](https://www.poincaretrade.in/docs/quickstart) ·
   [SDK guide](https://www.poincaretrade.in/docs/sdk) ·
-  [Order lifecycle](https://www.poincaretrade.in/docs/order-lifecycle)
+  [Order lifecycle](https://www.poincaretrade.in/docs/order-lifecycle) ·
+  [Regime alerts](https://www.poincaretrade.in/docs/alerts)
 - Source: https://github.com/Prakhar-30/POINCARE/tree/main/packages/sdk
 
 **Status:** testnet research preview. PoincareDCA is unaudited periphery code; the hook and the Lens it

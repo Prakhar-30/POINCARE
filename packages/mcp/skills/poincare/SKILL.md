@@ -1,9 +1,9 @@
 ---
 name: poincare
-description: Read the Poincaré pool's trend regime, quote and build swaps, check and change LP positions, and run spread-aware DCA orders through the Poincaré MCP server (Uniswap v4 hook on Unichain Sepolia, testnet). Use when the user asks whether the Poincaré WETH/USDC pool is trending, which side pays the trend spread, what a swap would return, wants to swap, see or change their liquidity position, plan, create, check, pause, resume, edit, cancel or refund a Poincaré DCA order, wait for a trend onset, or run one of the strategies (spread-aware DCA, LP guard, limit-price buying, patient swap).
+description: Read the Poincaré pool's trend regime, quote and build swaps, check and change LP positions, and run spread-aware DCA orders through the Poincaré MCP server (Uniswap v4 hook on Unichain Sepolia, testnet). Use when the user asks whether the Poincaré WETH/USDC pool is trending, which side pays the trend spread, what a swap would return, wants to swap, see or change their liquidity position, plan, create, check, pause, resume, edit, cancel or refund a Poincaré DCA order, wait for a trend onset, set up regime alerts, or run one of the strategies (spread-aware DCA, LP guard, limit-price buying, patient swap).
 license: MIT
 metadata:
-  version: "0.2.0"
+  version: "0.2.1"
   requires: "@poincaretrade/mcp 0.1.3+ (MCP server, 19 tools, 4 prompts)"
 ---
 
@@ -153,6 +153,12 @@ defaults to 50. `intervalSec` must be at least 60.
 `trend-started`, `trend-ended`, `trend-flipped`, `evidence-building`, `spread-engaged`,
 `spread-released`. For longer watches, call it again in a loop and summarise each event as it
 comes; stop when the user's condition is met.
+
+If the user wants to be told later, after this conversation ends (Discord, Slack, Telegram or a
+webhook), point them to the `poincare-alerts` command and its builder at
+https://www.poincaretrade.in/docs/alerts. It runs on their machine or in their GitHub Actions.
+Never ask them to paste a webhook URL or bot token into the chat: those are secrets and go in
+environment variables or repository secrets.
 
 ## Strategy playbooks
 

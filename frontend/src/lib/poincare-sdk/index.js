@@ -2210,16 +2210,16 @@ function checkOptions(opts) {
   return { slippageBps, deadline: BigInt(opts.now ?? Math.floor(Date.now() / 1e3)) + BigInt(deadlineSec) };
 }
 async function readPosition(client, dep, owner) {
-  const who = checkAddress(owner, "owner");
+  const who2 = checkAddress(owner, "owner");
   const [{ r0, r1, supply }, shares] = await Promise.all([
     readPool(client, dep),
-    client.readContract({ address: dep.hook, abi: liquidityAbi, functionName: "balanceOf", args: [who] })
+    client.readContract({ address: dep.hook, abi: liquidityAbi, functionName: "balanceOf", args: [who2] })
   ]);
   const usdc = supply === 0n ? 0n : shares * r0 / supply;
   const weth = supply === 0n ? 0n : shares * r1 / supply;
   const price = ratio(r0, r1);
   return {
-    owner: who,
+    owner: who2,
     shares,
     totalShares: supply,
     sharePct: ratio(shares, supply),
@@ -2322,6 +2322,131 @@ async function planRemoveLiquidity(client, dep, from, amount, opts = {}) {
       gas: LP_GAS.remove,
       description: "Remove liquidity from the Poincar\xE9 pool"
     }]
+  };
+}
+
+// src/alerts.ts
+var ALERT_EVENTS = ["trend-started", "trend-ended", "trend-flipped", "evidence-building", "spread-engaged", "spread-released"];
+var DEFAULT_ALERT_EVENTS = ["trend-started", "trend-ended", "trend-flipped", "spread-engaged", "spread-released"];
+function toSnapshot(r) {
+  return {
+    blockNumber: r.blockNumber,
+    price: r.price,
+    trend: r.trend,
+    level: r.level,
+    gated: r.gated,
+    withTrendSide: r.withTrendSide,
+    evidence: { up: r.evidence.up, down: r.evidence.down, threshold: r.evidence.threshold, progress: r.evidence.progress },
+    spread: { buy: r.spread.buy, sell: r.spread.sell }
+  };
+}
+var SNAPSHOT_VERSION = 1;
+function serializeSnapshot(s) {
+  return JSON.stringify({ version: SNAPSHOT_VERSION, ...s, blockNumber: s.blockNumber.toString() }, null, 2) + "\n";
+}
+var isNum = (v) => typeof v === "number" && Number.isFinite(v);
+var isSide = (v) => v === null || v === "buy" || v === "sell";
+function parseSnapshot(text) {
+  if (!text) return null;
+  let o;
+  try {
+    o = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (!o || o.version !== SNAPSHOT_VERSION) return null;
+  if (typeof o.blockNumber !== "string" || !/^\d+$/.test(o.blockNumber)) return null;
+  if (!isNum(o.price) || !["up", "down", "none"].includes(o.trend) || !["calm", "building", "engaged"].includes(o.level)) return null;
+  if (typeof o.gated !== "boolean" || !isSide(o.withTrendSide)) return null;
+  const e = o.evidence, sp = o.spread;
+  if (!e || !isNum(e.up) || !isNum(e.down) || !isNum(e.threshold) || !isNum(e.progress)) return null;
+  if (!sp || !isNum(sp.buy) || !isNum(sp.sell)) return null;
+  return {
+    blockNumber: BigInt(o.blockNumber),
+    price: o.price,
+    trend: o.trend,
+    level: o.level,
+    gated: o.gated,
+    withTrendSide: o.withTrendSide,
+    evidence: { up: e.up, down: e.down, threshold: e.threshold, progress: e.progress },
+    spread: { buy: sp.buy, sell: sp.sell }
+  };
+}
+var pct = (x) => `${(x * 100).toFixed(2)}%`;
+var usd = (x) => x.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+var who = (s) => s === "buy" ? "buyers" : "sellers";
+var maxSpread = (s) => Math.max(s.spread.buy, s.spread.sell);
+var chargedSide = (s) => s.spread.buy >= s.spread.sell ? "buy" : "sell";
+function calmBefore(next) {
+  return {
+    ...next,
+    trend: "none",
+    level: "calm",
+    gated: false,
+    withTrendSide: null,
+    evidence: { ...next.evidence, up: 0, down: 0, progress: 0 },
+    spread: { buy: 0, sell: 0 }
+  };
+}
+function alertsBetween(prev, next, rules) {
+  if (!prev || next.blockNumber <= prev.blockNumber) return [];
+  return collect(prev, next, rules, false);
+}
+function currentAlerts(next, rules) {
+  return collect(calmBefore(next), next, rules, true);
+}
+function collect(prev, next, rules, fromCalm) {
+  const out = [];
+  const mid = `Mid ${usd(next.price)} USDC per WETH.`;
+  for (const e of diffRegime(prev, next)) {
+    if (!rules.events.includes(e.type)) continue;
+    switch (e.type) {
+      case "trend-started":
+        out.push({ type: e.type, snapshot: next, side: e.withTrendSide, summary: `Poincar\xE9: confirmed ${e.trend}-trend; ${who(e.withTrendSide)} push with it. ${mid}` });
+        break;
+      case "trend-ended":
+        out.push({ type: e.type, snapshot: next, summary: `Poincar\xE9: the ${e.previous}-trend ended. ${mid}` });
+        break;
+      case "trend-flipped":
+        out.push({ type: e.type, snapshot: next, side: e.withTrendSide, summary: `Poincar\xE9: the trend flipped from ${e.from} to ${e.to}; ${who(e.withTrendSide)} now push with it. ${mid}` });
+        break;
+      case "evidence-building":
+        out.push({ type: e.type, snapshot: next, summary: `Poincar\xE9: evidence for a${e.direction === "up" ? "n up" : " down"}-trend is building (${Math.round(e.progress * 100)}% of the threshold). ${mid}` });
+        break;
+      case "spread-engaged":
+        out.push({ type: e.type, snapshot: next, side: e.side, summary: `Poincar\xE9: ${who(e.side)} now pay a ${pct(e.spread)} trend spread, kept by LPs. ${mid}` });
+        break;
+      case "spread-released":
+        out.push({ type: e.type, snapshot: next, side: e.side, summary: `Poincar\xE9: the trend spread on ${who(e.side)} was released; they trade at the normal fee again. ${mid}` });
+        break;
+    }
+  }
+  if (rules.spreadAbove !== void 0 && maxSpread(prev) < rules.spreadAbove && maxSpread(next) >= rules.spreadAbove) {
+    const side = chargedSide(next);
+    out.push({ type: "spread-above", snapshot: next, side, threshold: rules.spreadAbove, summary: `Poincar\xE9: the trend spread reached ${pct(rules.spreadAbove)} or more: ${who(side)} pay ${pct(next.spread[side])}. ${mid}` });
+  }
+  if (rules.priceBelow !== void 0 && next.price > 0 && next.price < rules.priceBelow && (fromCalm || prev.price <= 0 || prev.price >= rules.priceBelow)) {
+    out.push({ type: "price-below", snapshot: next, threshold: rules.priceBelow, summary: `Poincar\xE9: the price is below ${usd(rules.priceBelow)} USDC per WETH (now ${usd(next.price)}).` });
+  }
+  if (rules.priceAbove !== void 0 && next.price > rules.priceAbove && (fromCalm || prev.price <= rules.priceAbove)) {
+    out.push({ type: "price-above", snapshot: next, threshold: rules.priceAbove, summary: `Poincar\xE9: the price is above ${usd(rules.priceAbove)} USDC per WETH (now ${usd(next.price)}).` });
+  }
+  return out;
+}
+function alertPayload(a, chainId, now = /* @__PURE__ */ new Date()) {
+  return {
+    source: "poincare-alerts",
+    version: 1,
+    event: a.type,
+    summary: a.summary,
+    chainId,
+    blockNumber: a.snapshot.blockNumber.toString(),
+    price: a.snapshot.price,
+    trend: a.snapshot.trend,
+    spread: { ...a.snapshot.spread },
+    ...a.side ? { side: a.side } : {},
+    ...a.threshold !== void 0 ? { threshold: a.threshold } : {},
+    at: now.toISOString()
   };
 }
 
@@ -2839,10 +2964,12 @@ function createPoincareClient(opts = {}) {
   };
 }
 export {
+  ALERT_EVENTS,
   BPS,
   DCA_GAS,
   DCA_STATUS,
   DCA_STATUS_TEXT,
+  DEFAULT_ALERT_EVENTS,
   DEFAULT_SWAP_DEADLINE_SEC,
   DEFAULT_SWAP_SLIPPAGE_BPS,
   DcaNotDeployedError,
@@ -2863,6 +2990,8 @@ export {
   TxRevertedError,
   UNICHAIN_SEPOLIA,
   WAD,
+  alertPayload,
+  alertsBetween,
   allowanceFor,
   buildApproveTx,
   buildCancelTx,
@@ -2878,6 +3007,7 @@ export {
   buildSwapTx,
   classify,
   createPoincareClient,
+  currentAlerts,
   dcaAbi,
   decimalToWad,
   depositTaken,
@@ -2896,6 +3026,7 @@ export {
   minOutFor,
   minPriceWadToLimit,
   orderIdFromReceipt,
+  parseSnapshot,
   planAddLiquidity,
   planCreateOrder,
   planRemoveLiquidity,
@@ -2913,6 +3044,7 @@ export {
   requireDca,
   routerAbi,
   sendTx,
+  serializeSnapshot,
   sideToZeroForOne,
   sliceAmount,
   slotInfo,
@@ -2922,6 +3054,7 @@ export {
   toAmount,
   toDcaOrder,
   toRegime,
+  toSnapshot,
   trendOnsets,
   twapOrder,
   twapSlices,

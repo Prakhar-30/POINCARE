@@ -1,9 +1,10 @@
 import type { ReactNode } from "react";
 import { CONTRACTS, EXPLORER } from "@/config/contracts";
 import { Icon } from "@/components/ui/Icon";
-import { A, B, Callout, CardGrid, Code, CodeBlock, CodeTabs, DocLink, H2, P, Steps, Table, Ul } from "./ui";
+import { A, B, Callout, CardGrid, Code, CodeBlock, CodeTabs, DocLink, H2, H3, P, Steps, Table, Ul } from "./ui";
 import { DcaFlowIllustration, DcaTimelineIllustration, LpStrategyIllustration } from "./illustrations";
 import { UNDERSTAND_PAGES } from "./understand";
+import { AlertsBuilder, ALERTS_NPX } from "./alertsBuilder";
 
 /** One command that installs the Poincaré skill for Claude (and other agents the skills CLI supports). */
 export const SKILL_INSTALL = "npx skills add https://github.com/Prakhar-30/POINCARE --skill poincare";
@@ -398,6 +399,104 @@ or: "Buy 500 USDC of ETH, but tell me if it's a bad time."`} />
 Claude: Heads up: buyers pay a 4.83% spread right now, about 24 USDC
 on this buy. Selling is free. Want me to wait for the trend to end?`} />
         <Callout kind="warning" title="Waiting is not free">Prices can keep moving while a trend runs. On 12 November, waiting about 3 hours for a down-trend to end got the same 2 WETH 184.43 USDC more, with the price barely moved; it will not always go that way.</Callout>
+      </>
+    ),
+  },
+  {
+    slug: "alerts",
+    group: "Guides",
+    title: "Regime alerts",
+    lede: "Get a message on Discord, Slack, Telegram or your own webhook when a trend starts, ends or flips, when the trend spread engages or is released, or when a price or spread level is crossed. One command, run wherever you like; nothing to sign up for.",
+    keywords: "alerts notifications discord slack telegram webhook cron github actions poincare-alerts notify trend",
+    body: () => (
+      <>
+        <P>
+          {mono("poincare-alerts")} ships in the <DocLink to="sdk">SDK</DocLink>. It reads the live pool, compares each reading
+          with the last one, and sends a short message when something changes. It runs on your machine or in your own GitHub
+          Actions: Poincaré keeps no list of users, no addresses and no webhook URLs.
+        </P>
+        <CodeBlock lang="text" title="What an alert says" code={`Poincaré: confirmed up-trend; buyers push with it. Mid 2,296.80 USDC per WETH.
+Poincaré: buyers now pay a 4.83% trend spread, kept by LPs. Mid 2,296.80 USDC per WETH.`} />
+        <Callout kind="note" title="The detector moves with trades">The regime only updates when someone swaps, so an alert arrives with the first trade after a change, not on a clock.</Callout>
+
+        <H2>Build your command</H2>
+        <P>Pick what to hear about and where. The builder only writes text for you to copy; nothing here is sent anywhere.</P>
+        <AlertsBuilder />
+
+        <H2>What you can alert on</H2>
+        <Table head={["Option", "Fires when"]} rows={[
+          [mono("trend-started"), "The detector confirms a trend"],
+          [mono("trend-ended"), "The trend's evidence is gone"],
+          [mono("trend-flipped"), "One trend is replaced by the opposite one"],
+          [mono("spread-engaged"), "A side starts paying the trend spread"],
+          [mono("spread-released"), "That side trades at the normal fee again"],
+          [mono("evidence-building"), "Evidence is accumulating toward the threshold. Early and noisier, so it is off by default"],
+          [mono("--spread-above 3"), "The trend spread reaches 3 percent or more"],
+          [mono("--price-below 2200"), "The price drops below 2,200 USDC per WETH"],
+          [mono("--price-above 2500"), "The price rises above 2,500 USDC per WETH"],
+        ]} />
+        <P>Thresholds fire once when they are crossed, and again only after the price or spread has gone back and crossed again. The first five events are on by default.</P>
+
+        <H2>Where alerts go</H2>
+        <Table head={["Destination", "Set", "Notes"]} rows={[
+          ["Discord", mono("DISCORD_WEBHOOK_URL"), "Channel settings → Integrations → Webhooks. Mentions are disabled"],
+          ["Slack", mono("SLACK_WEBHOOK_URL"), "An incoming webhook for one channel"],
+          ["Telegram", <>{mono("TELEGRAM_BOT_TOKEN")}, {mono("TELEGRAM_CHAT_ID")} and {mono("--telegram")}</>, "A bot from @BotFather, added to your chat"],
+          ["Your webhook", <>{mono("POINCARE_WEBHOOK_URL")} or {mono("--webhook")}</>, "A JSON POST, signed if POINCARE_ALERT_SECRET is set. Repeatable"],
+        ]} />
+        <Callout kind="warning" title="Webhook URLs are passwords">Anyone with a Discord or Slack webhook URL can post to your channel. Keep them in environment variables or repository secrets, never in a committed file. The command never prints them; URLs must be https.</Callout>
+
+        <H2>Ways to run it</H2>
+        <H3>Watch from a terminal</H3>
+        <P>Without {mono("--once")} it keeps watching, reading the pool every 6 seconds ({mono("--interval")} changes that), until you press Ctrl+C. Add {mono("--notify-current")} to hear the state as it is right away, and {mono("--dry-run")} to print instead of sending. If a destination is briefly down, its alerts are tried again about once a minute.</P>
+        <H3>GitHub Actions, no server</H3>
+        <P>
+          The GitHub Actions tab in the builder gives a workflow that runs every 5 minutes with {mono("--once")}. Each run
+          compares with the last reading, kept in the Actions cache, and exits. Put it in a private repository and add the
+          secrets there. GitHub can start scheduled runs a few minutes late, and pauses schedules in repositories with no
+          activity for 60 days.
+        </P>
+        <H3>Cron on your own server</H3>
+        <CodeBlock lang="sh" title="crontab -e" code={`*/2 * * * * DISCORD_WEBHOOK_URL=… ${ALERTS_NPX} --once --state $HOME/.poincare-alerts.json`} />
+        <Table head={["Exit code", "Meaning"]} rows={[
+          ["0", "Done: alerts sent, or nothing worth an alert"],
+          ["1", "The pool could not be read, or a delivery failed. If the destination may come back (a timeout, 429 or 5xx), the saved reading is not moved on and the next run sends again; if it refused outright (another 4xx, such as a deleted webhook), the run moves on so other destinations are not sent the same alert forever"],
+          ["2", "An option is wrong; the message says which"],
+        ]} />
+
+        <H2>The webhook payload</H2>
+        <P>Your webhook gets one JSON POST per alert. Spreads are fractions (0.0483 is 4.83 percent); the price is USDC per WETH.</P>
+        <CodeBlock lang="json" title="POST body (example)" code={`{
+  "source": "poincare-alerts",
+  "version": 1,
+  "event": "spread-engaged",
+  "summary": "Poincaré: buyers now pay a 4.83% trend spread, kept by LPs. Mid 2,296.80 USDC per WETH.",
+  "chainId": 1301,
+  "blockNumber": "69520114",
+  "price": 2296.8,
+  "trend": "up",
+  "spread": { "buy": 0.0483, "sell": 0 },
+  "side": "buy",
+  "at": "2026-11-27T09:14:05.000Z"
+}`} />
+        <P>{mono("event")} is one of the options above ({mono("spread-above")}, {mono("price-below")} and {mono("price-above")} for thresholds, which also carry {mono("threshold")}). {mono("side")} is set when one side is the one charged or pushing.</P>
+
+        <H2>Checking the signature</H2>
+        <P>
+          With {mono("POINCARE_ALERT_SECRET")} set, each request carries {mono("X-Poincare-Timestamp")} (Unix seconds) and{" "}
+          {mono("X-Poincare-Signature: sha256=…")}, an HMAC-SHA256 of {mono("timestamp.body")}. Check it on the raw body,
+          before parsing, and refuse old timestamps.
+        </P>
+        <CodeBlock lang="ts" title="verify.ts" code={`import { createHmac, timingSafeEqual } from "node:crypto";
+
+export function isFromPoincare(rawBody: string, headers: Record<string, string | undefined>, secret: string) {
+  const ts = headers["x-poincare-timestamp"] ?? "";
+  const sig = headers["x-poincare-signature"] ?? "";
+  if (!/^\\d+$/.test(ts) || Math.abs(Date.now() / 1000 - Number(ts)) > 300) return false;
+  const want = "sha256=" + createHmac("sha256", secret).update(\`\${ts}.\${rawBody}\`).digest("hex");
+  return sig.length === want.length && timingSafeEqual(Buffer.from(sig), Buffer.from(want));
+}`} />
+        <Callout kind="tip" title="Rather write code?">The same logic is exported from the SDK: {mono("alertsBetween")}, {mono("currentAlerts")} and {mono("alertPayload")} work on snapshots from {mono("watchRegime")}. In Claude, ask it to watch the pool and it uses {mono("wait_for_regime_change")}.</Callout>
       </>
     ),
   },

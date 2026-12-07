@@ -1,4 +1,5 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Link } from "react-router-dom";
 import { useParam } from "@/hooks/useParam";
 import { PanelHead, StatStrip, StatCell, SourceTag, Seg } from "@/components/ui/Panel";
 import { usePoolState } from "@/hooks/usePoolState";
@@ -167,7 +168,13 @@ export function Analytics() {
   const now = (
     <section className="card min-w-0" aria-labelledby="an-now" style={{ padding: 0 }}>
       <PanelHead id="an-now" title="Detector right now">
-        <span style={{ fontSize: 12, fontWeight: 600, color: "var(--muted)" }}>κ {fmtPct(s.kappa)} · σ̂ {fmtPct(s.sigma)}</span>
+        <div className="flex items-center gap-3 flex-wrap">
+          <span style={{ fontSize: 12, fontWeight: 600, color: "var(--muted)" }}>κ {fmtPct(s.kappa)} · σ̂ {fmtPct(s.sigma)}</span>
+          <Link to="/docs/alerts" className="btn btn-secondary btn-sm">
+            <Icon name="bell" size={14} aria-hidden="true" />
+            Get alerts<span className="sr-only"> when the regime changes</span>
+          </Link>
+        </div>
       </PanelHead>
       <div className="px-5 pt-4 pb-5">
         <RiskMeter risk={a.risk} dPct={s.directionalEfficiency} dFloorPct={cfg.dFloor} />
