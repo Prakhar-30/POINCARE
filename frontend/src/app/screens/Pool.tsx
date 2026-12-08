@@ -13,7 +13,6 @@ import { fmtNum, fmtUsd, fmtPct, shorten } from "@/lib/format";
 import { CONTRACTS, EXPLORER } from "@/config/contracts";
 import { Icon } from "@/components/ui/Icon";
 import { Skel } from "@/components/ui/Skeleton";
-import { BondingCurve } from "@/components/ui/BondingCurve";
 import { LiquidityDepth, DepthLegend } from "@/components/ui/LiquidityDepth";
 import { PanelHead, SourceTag, Seg } from "@/components/ui/Panel";
 import { TokenIcon } from "@/components/ui/TokenIcon";
@@ -32,7 +31,7 @@ import { useIsMobile, useIsNarrow } from "@/hooks/useMediaQuery";
  *
  * The depth chart is the primary picture because it shows the mechanism where it lives: the hook
  * charges a spread on one side of the book, which on a price scale is a sideways shift of that
- * side against the plain constant-product book. Chart, window, scenario and the open tab live in
+ * side against the plain constant-product book. Window, scenario and the open tab live in
  * the URL so a shared link opens on the same view.
  */
 
@@ -71,7 +70,6 @@ export function Pool() {
 
   // not in the URL: a shared link should never open straight on Withdraw
   const [mode, setMode] = useState<"add" | "remove">("add");
-  const [chart, setChart] = useParam("chart", ["depth", "curve"] as const, "depth");
   const [rangeId, setRangeId] = useParam<RangeId>("window", RANGES.map((r) => r.id), "10");
   const [scenario, setScenario] = useParam<Scenario>("scenario", ["live", "up", "down"] as const, "live");
   const [tab, setTab] = useParam<Tab>("panel", ["position", "composition", "history", "how"] as const, "position");
@@ -149,34 +147,22 @@ export function Pool() {
 
   const chartCard = (
     <section className="card min-w-0 flex flex-col" aria-labelledby="liq-chart" style={{ padding: 0, height: narrow ? undefined : "100%" }}>
-      <PanelHead id="liq-chart" title={<>Liquidity {chart === "depth" && scenario !== "live" && <SourceTag kind="preview" />}</>}>
+      <PanelHead id="liq-chart" title={<>Liquidity {scenario !== "live" && <SourceTag kind="preview" />}</>}>
         <div className="flex flex-wrap items-center gap-2">
-          {chart === "depth" && (
-            <>
-              <Seg label="Scenario" value={scenario} onChange={setScenario}
-                options={[{ id: "live", label: "Live" }, { id: "up", label: mobile ? "Up-trend" : "Up-trend at cap" }, { id: "down", label: mobile ? "Down-trend" : "Down-trend at cap" }]} />
-              <Seg label="Price window" value={rangeId} onChange={setRangeId} options={RANGES.map((r) => ({ id: r.id, label: r.label }))} />
-            </>
-          )}
-          <Seg label="Chart" value={chart} onChange={setChart} options={[{ id: "depth", label: "Depth" }, { id: "curve", label: "Curve" }]} />
+          <Seg label="Scenario" value={scenario} onChange={setScenario}
+            options={[{ id: "live", label: "Live" }, { id: "up", label: mobile ? "Up-trend" : "Up-trend at cap" }, { id: "down", label: mobile ? "Down-trend" : "Down-trend at cap" }]} />
+          <Seg label="Price window" value={rangeId} onChange={setRangeId} options={RANGES.map((r) => ({ id: r.id, label: r.label }))} />
         </div>
       </PanelHead>
       <div className="px-5 pt-3 pb-3 flex flex-col flex-1 min-h-0">
         <div ref={plotRef} className={narrow ? undefined : "flex-1 min-h-0"}>
-          {chart === "depth" ? (
-            <LiquidityDepth x={pos.r0} y={pos.r1} fee={s.fee} spreadBuy={spreadBuy} spreadSell={spreadSell} range={range}
-              height={narrow ? 240 : Math.max(200, plotBox.h - 30)} />
-          ) : (
-            <BondingCurve r0={pos.r0} r1={pos.r1} spreadZeroForOne={s.spreadZeroForOne} spreadOneForZero={s.spreadOneForZero} trend={s.trend}
-              height={narrow ? 240 : Math.max(200, plotBox.h - 4)} />
-          )}
+          <LiquidityDepth x={pos.r0} y={pos.r1} fee={s.fee} spreadBuy={spreadBuy} spreadSell={spreadSell} range={range}
+            height={narrow ? 240 : Math.max(200, plotBox.h - 30)} />
         </div>
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 pt-2.5 mt-1" style={{ borderTop: "1px solid var(--divider)" }}>
-          {chart === "depth" ? <DepthLegend lean={leaning} /> : <span style={{ fontSize: 12, color: "var(--text-3)" }}>Reserves on one x·y=k curve; the spread is a price, drawn on the quote strip at the right.</span>}
+          <DepthLegend lean={leaning} />
         </div>
-        {chart === "depth" && (
-          <p style={{ fontSize: 12, lineHeight: 1.5, color: "var(--text-3)", marginTop: 6, textWrap: "pretty" }}>{footnote}</p>
-        )}
+        <p style={{ fontSize: 12, lineHeight: 1.5, color: "var(--text-3)", marginTop: 6, textWrap: "pretty" }}>{footnote}</p>
       </div>
     </section>
   );
