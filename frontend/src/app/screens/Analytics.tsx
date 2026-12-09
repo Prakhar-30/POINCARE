@@ -1,11 +1,11 @@
-import { useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useMemo } from "react";
 import { Link } from "react-router-dom";
 import { useParam } from "@/hooks/useParam";
 import { PanelHead, StatStrip, StatCell, SourceTag, Seg } from "@/components/ui/Panel";
 import { usePoolState } from "@/hooks/usePoolState";
 import { useDetectorConfig } from "@/hooks/useDetectorConfig";
 import { useDetectorSeries } from "@/hooks/useDetectorSeries";
-import { usePoolTotals, useWalletTotals, useTape } from "@/hooks/useBackend";
+import { usePoolTotals, useTape } from "@/hooks/useBackend";
 import { fmtPct, fmtUsd, fmtNum } from "@/lib/format";
 import { Icon } from "@/components/ui/Icon";
 import { Skel } from "@/components/ui/Skeleton";
@@ -13,30 +13,19 @@ import { useIsNarrow } from "@/hooks/useMediaQuery";
 import { AiNote } from "@/components/ui/AiNote";
 import { useExplain } from "@/hooks/useExplain";
 import type { ReportFacts } from "@/lib/narrate";
-import {
-  analyticsOf, counterfactualOf, biggestLeanOf,
-  dailyActivityOf, capturedByTrendOf, sideSplitOf, kappaHistogramOf,
-} from "@/lib/analytics";
-import {
-  RegimeBar, FlowSplitChart, RiskMeter, KappaHistogram,
-  ValueTimeline, TimelineLegend, SplitBar,
-} from "@/components/ui/AnalyticsCharts";
+import { analyticsOf, dailyActivityOf } from "@/lib/analytics";
+import { RiskMeter, ValueTimeline, TimelineLegend } from "@/components/ui/AnalyticsCharts";
+import { usePoolSnapshot } from "@/hooks/usePoolSnapshot";
 
 /**
- * The Analytics screen: a standing report on what this pool has actually done, rather than a
- * second copy of the live gauges.
+ * The Analytics screen, for a liquidity provider: how big the pool is, what it has earned LPs on
+ * top of a plain pool, and what it is doing right now. Nothing about how the engine works.
  *
- * Laid out like an exchange's market-data page: a strip of headline figures, then panels in the
- * order a liquidity provider asks - what did it keep, who paid, how hard does it lean, is anything
- * happening right now - and the tuning, the historical study and app usage below. The model-written
- * report and the parameter table are reference material, so they sit behind disclosures; the
- * historical study and the app's own usage figures close the page and are labelled as such,
- * because a backtest number next to a live one must never read as the same kind of claim.
- *
- * Everything on this page is measured. Where a number cannot be computed from recorded data the
- * card says so instead of rendering a zero, because on this page a confident zero is worse than
- * an honest blank. Range, chart/table view and open panels live in the URL so a shared link
- * shows what its sender saw.
+ * Data is hybrid. Pool size and state are read from the chain in the browser, with Poincaré's API
+ * (which reads the chain server-side) as the fallback; volume and earnings come from the recorded
+ * swap history. Where a number cannot be computed the card shows a dash, never a made-up zero.
+ * The AI summary sits collapsed at the bottom. Range, view and the summary's open state live in
+ * the URL so a shared link shows what its sender saw.
  */
 
 const RANGES = [
@@ -50,7 +39,7 @@ export function Analytics() {
   const s = usePoolState();
   const cfg = useDetectorConfig();
   const totals = usePoolTotals().data;
-  const users = useWalletTotals().data;
+  const snap = usePoolSnapshot();
   const series = useDetectorSeries();
   const tapeQ = useTape(200);
   const tape = tapeQ.data ?? [];
@@ -58,17 +47,12 @@ export function Analytics() {
 
   const [range, setRange] = useParam<Range>("range", RANGES.map((r) => r.id), "all");
   const [view, setView] = useParam("view", ["chart", "table"] as const, "chart");
-  const [reportOpen, setReportOpen] = useParam("report", ["closed", "open"] as const, "closed");
+  const [summaryOpen, setSummaryOpen] = useParam("summary", ["closed", "open"] as const, "closed");
 
   const a = useMemo(
     () => analyticsOf(series.points, tape, { h: cfg.h, dFloor: cfg.dFloor }),
     [series.points, tape, cfg.h, cfg.dFloor],
   );
-  const cf = useMemo(() => counterfactualOf(tape), [tape]);
-  const biggest = useMemo(() => biggestLeanOf(tape), [tape]);
-  const byTrend = useMemo(() => capturedByTrendOf(tape), [tape]);
-  const bySide = useMemo(() => sideSplitOf(tape), [tape]);
-  const kappaHist = useMemo(() => kappaHistogramOf(tape, cfg.kappaMax), [tape, cfg.kappaMax]);
 
   // The timeline's slice of the tape: oldest first, cut to the chosen range.
   const inRange = useMemo(() => {
@@ -83,7 +67,7 @@ export function Analytics() {
 
   // Ask for the report only once every input has loaded: a report written while the swap tape
   // or the totals were still in flight reads their zeros as "nobody paid a spread".
-  const ready = series.points.length > 0 && tapeQ.data !== undefined && totals !== undefined && !s.loading && !cfg.loading;
+  const ready = series.points.length > 0 && tapeQ.data !== undefined && totals !== undefined && snap.data !== null && !cfg.loading;
   const facts: ReportFacts | null = useMemo(() => {
     if (!ready) return null;
     const vol = a.flow.withTrend + a.flow.free;
@@ -91,11 +75,12 @@ export function Analytics() {
     const pct = (x: number) => Math.round(x * 10) / 10;
     const usd = (x: number) => (Math.abs(x) >= 10 ? Math.round(x) : Math.round(x * 100) / 100);
     return {
-      trend: s.trend,
+      trend: snap.data?.trend ?? s.trend,
       riskLevel: a.risk.level,
       progressToTrendPct: pct(Math.min(100, a.risk.progress * 100)),
       choppy: a.risk.gated,
-      spreadNowPct: Math.round(s.kappa * 10000) / 100,
+      // the spread charged this block (the same figure "Pool right now" shows), not the stored one
+      spreadNowPct: Math.round(Math.max(snap.data?.buy ?? 0, snap.data?.sell ?? 0) * 10000) / 100,
       spreadCapPct: pct(cfg.kappaMax * 100),
       samples: a.samples,
       engagedPct: pct(a.engagedFrac * 100),
@@ -111,7 +96,7 @@ export function Analytics() {
       paidSpreadPct: vol > 0 ? pct((a.flow.withTrend / vol) * 100) : 0,
       keptByLpUsdc: usd(a.flow.captured),
     };
-  }, [ready, a, s, cfg, totals, tape.length]);
+  }, [ready, a, s, snap.data, cfg, totals, tape.length]);
 
   // Keyed on the latest sampled block AND the swap count: the report covers both, so either
   // changing is a genuinely different question and deserves its own cached answer.
@@ -131,62 +116,71 @@ export function Analytics() {
 
   // The tape is a window, not the whole history: say how many swaps a tape-derived figure covers.
   const tapeScope = `over the latest ${fmtNum(tape.length, 0)} swaps`;
-  const partialTape = (totals?.swap_count ?? 0) > tape.length;
 
-  const study = [
-    { label: "LP value vs a 30 bps pool", value: "+6.4%", sub: "4 years of real ETH/USDC", ink: "var(--up-ink)" },
-    { label: "Arbitrage extraction cut", value: "32%", sub: "Same four-year replay", ink: "var(--up-ink)" },
-    { label: "LVR reduction, synthetic", value: "50.6%", sub: "Mean of 5 seeded stress paths", ink: "var(--lav-ink)" },
-    { label: "LP advantage, 12m real", value: "+$34k", sub: "vs x·y=k, matched friction budget", ink: "var(--lav-ink)" },
-  ];
+
+  const lastTrade = tape.find((t) => t.ts)?.ts;
+  const chargedPct = volume > 0 ? (a.flow.withTrend / volume) * 100 : 0;
 
   const header = (
     <section className="card overflow-hidden" aria-labelledby="an-title" style={{ padding: 0 }}>
       <PanelHead id="an-title" title={<>Pool analytics <SourceTag kind="live" /></>} style={{ borderBottom: 0 }}>
         <span style={{ fontSize: 12, fontWeight: 600, color: "var(--muted)" }}>
-          WETH / USDC · last sampled block #{cfg.lastSampledBlock || "—"}
+          WETH / USDC · Unichain Sepolia testnet{lastTrade ? ` · last trade ${timeAgo(lastTrade)}` : ""}
         </span>
       </PanelHead>
-      <StatStrip cols="repeat(5, minmax(0, 1fr))" label="Headline figures">
-        <StatCell label="Kept for LPs" tone="good" ink="var(--green-label)"
-          value={!totals ? <Skel /> : totals.swap_count > 0 ? fmtUsd(totals.lvr_avoided, { dp: 2, compact: totals.lvr_avoided > 99_999 }) : "—"}
-          sub={`All time, over ${fmtNum(totals?.swap_count ?? 0, 0)} swaps`} />
-        <StatCell label="Charged as spread" ink="var(--honey-ink)"
-          value={cf.charged > 0 ? fmtUsd(cf.charged, { dp: 2 }) : "—"}
-          sub={cf.withTrendNotional > 0 ? `On ${fmtUsd(cf.withTrendNotional, { dp: 0 })} pushed with a trend` : tapeScope} />
-        <StatCell label="Never charged"
-          value={volume > 0 ? `${Math.round((a.flow.free / volume) * 100)}%` : "—"}
-          sub={`Of volume, ${tapeScope}`} />
-        <StatCell label="Spread active" ink="var(--lav-ink)"
-          value={a.samples ? `${Math.round(a.engagedFrac * 100)}%` : "—"}
-          sub={`Of ${fmtNum(a.samples, 0)} sampled blocks`} />
-        <StatCell label="Volume recorded"
+      <StatStrip cols="repeat(4, minmax(0, 1fr))" label="Headline figures">
+        <StatCell label="Liquidity"
+          value={snap.data ? fmtUsd(snap.data.tvl, { compact: true }) : snap.loading ? <Skel /> : "—"}
+          sub={snap.data ? `${fmtNum(snap.data.weth, 1)} WETH + ${fmtUsd(snap.data.usdc, { compact: true }).replace("$", "")} USDC` : "Pool value at the pool price"} />
+        <StatCell label="Volume"
           value={totals ? fmtUsd(totals.volume_usdc, { compact: true }) : <Skel />}
-          sub={totals ? `${fmtUsd(totals.volume_24h, { compact: true })} in the last 24h` : <Skel />} />
+          sub={totals ? `All time · ${fmtUsd(totals.volume_24h, { compact: true })} in 24h` : <Skel />} />
+        <StatCell label="Extra earned by LPs" tone="good" ink="var(--green-label)"
+          value={!totals ? <Skel /> : totals.swap_count > 0 ? fmtUsd(totals.lvr_avoided, { compact: totals.lvr_avoided > 99_999 }) : "—"}
+          sub="All time, from the trend spread: on top of what a plain pool earns" />
+        <StatCell label="Volume that paid extra" ink="var(--honey-ink)"
+          value={volume > 0 ? `${Math.round(chargedPct)}%` : "—"}
+          sub={`Swaps pushing with a trend, ${tapeScope}`} />
       </StatStrip>
     </section>
   );
 
+  const nowTrend = snap.data?.trend ?? "none";
+  const payer = nowTrend === "up" ? "Buyers" : nowTrend === "down" ? "Sellers" : null;
+  const paying = nowTrend === "up" ? snap.data?.buy ?? 0 : nowTrend === "down" ? snap.data?.sell ?? 0 : 0;
   const now = (
     <section className="card min-w-0" aria-labelledby="an-now" style={{ padding: 0 }}>
       <PanelHead id="an-now" title="Pool right now">
-        <div className="flex items-center gap-3 flex-wrap">
-          <span style={{ fontSize: 12, fontWeight: 600, color: "var(--muted)" }}>spread {s.kappa > 0 ? fmtPct(s.kappa) : "none"}</span>
-          <Link to="/docs/alerts" className="btn btn-secondary btn-sm">
-            <Icon name="bell" size={14} aria-hidden="true" />
-            Get alerts<span className="sr-only"> when the regime changes</span>
-          </Link>
-        </div>
+        <Link to="/docs/alerts" className="btn btn-secondary btn-sm">
+          <Icon name="bell" size={14} aria-hidden="true" />
+          Get alerts<span className="sr-only"> when the regime changes</span>
+        </Link>
       </PanelHead>
       <div className="px-5 pt-4 pb-5">
-        <RiskMeter risk={a.risk} />
+        {!snap.data ? (
+          snap.loading ? <Skel /> : <p style={{ fontSize: 14, color: "var(--text-3)", margin: 0 }}>Could not read the pool right now.</p>
+        ) : (
+          <>
+            <div className="font-display" style={{ fontSize: 18, fontWeight: 650, color: nowTrend === "up" ? "var(--up-ink)" : nowTrend === "down" ? "var(--down-ink)" : "var(--text)" }}>
+              {nowTrend === "none" ? "Calm" : `${nowTrend === "up" ? "Up" : "Down"}-trend confirmed`}
+            </div>
+            <p style={{ fontSize: 14, color: "var(--text-2)", margin: "4px 0 0", lineHeight: 1.5 }}>
+              {payer && paying > 0
+                ? <>{payer} pay <b style={{ color: "var(--honey-ink)" }}>{fmtPct(paying)}</b> extra · {payer === "Buyers" ? "sellers" : "buyers"} trade at the pool price</>
+                : "Both sides trade at the pool price"}
+            </p>
+            {nowTrend === "none" && a.risk.progress > 0.05 && (
+              <div className="mt-4"><RiskMeter risk={a.risk} /></div>
+            )}
+          </>
+        )}
       </div>
     </section>
   );
 
   const timeline = (
     <section className="card min-w-0" aria-labelledby="an-time" style={{ padding: 0 }}>
-      <PanelHead id="an-time" title="Value kept over time">
+      <PanelHead id="an-time" title="Extra earned over time">
         <div className="flex items-center gap-2 flex-wrap">
           <Seg label="Time range" value={range} onChange={setRange} options={RANGES.map((r) => ({ id: r.id, label: r.label }))} />
           <button type="button" className="btn btn-secondary btn-sm" aria-pressed={view === "table"}
@@ -204,98 +198,27 @@ export function Analytics() {
           asTable={view === "table"}
           emptyLabel={range === "all" ? "No swaps recorded yet" : `No swaps in the last ${range}`}
         />
-        <p style={{ fontSize: 12, color: "var(--text-3)", lineHeight: 1.6, marginTop: 10, paddingTop: 10, borderTop: "1px solid var(--divider)", maxWidth: "80ch", textWrap: "pretty" }}>
-          Each column is one swap; the line is the spread kept for LPs, adding up across the range; the strip underneath
-          shows whether the pool was leaning when the swap arrived. On a plain constant-product pool the line would stay flat at zero.
-          {range === "all" && partialTape && <> It covers the latest {tape.length} swaps, so it ends below the all-time total above.</>}
-          {biggest && (
-            <> Largest single lean: <b style={{ color: "var(--text-2)" }}>{fmtUsd(biggest.notional_usdc, { dp: 0 })}</b>{" "}
-              {biggest.side === "buy_weth" ? "buying" : "selling"} WETH into a {biggest.trend}-trend, charged{" "}
-              <b style={{ color: "var(--honey-ink)" }}>{fmtPct(biggest.spread_frac)}</b>.</>
-          )}
-        </p>
-      </div>
-    </section>
-  );
-
-  const paid = (
-    <section className="card min-w-0" aria-labelledby="an-paid" style={{ padding: 0 }}>
-      <PanelHead id="an-paid" title="Who paid">
-        <span style={{ fontSize: 12, fontWeight: 600, color: "var(--muted)" }}>{tapeScope}</span>
-      </PanelHead>
-      <div className="px-5 pt-4 pb-5">
-        <p style={{ fontSize: 12, color: "var(--text-3)", lineHeight: 1.6, margin: "0 0 12px", textWrap: "pretty" }}>
-          The spread is aimed, not broadcast. Counter-trend flow and everything in a calm market trades at the plain pool price.
-        </p>
-        <FlowSplitChart flow={a.flow} />
-        <div className="flex flex-col gap-4 mt-4 pt-4" style={{ borderTop: "1px solid var(--divider)" }}>
-          <SplitBar title="Value kept, by the trend running" slices={byTrend}
-            total={a.flow.captured > 0 ? fmtUsd(a.flow.captured, { dp: 2 }) : "—"} />
-          <SplitBar title="Volume, by side" slices={bySide}
-            total={volume > 0 ? fmtUsd(volume, { dp: 0 }) : "—"} />
-          <p style={{ fontSize: 12, color: "var(--muted)", lineHeight: 1.55, margin: 0 }}>
-            Direction alone decides nothing; only direction relative to a detected trend does.
-          </p>
-        </div>
-      </div>
-    </section>
-  );
-
-  const lean = (
-    <section className="card min-w-0" aria-labelledby="an-lean" style={{ padding: 0 }}>
-      <PanelHead id="an-lean" title="How hard it leans">
-        <span style={{ fontSize: 12, fontWeight: 600, color: "var(--muted)" }}>cap {fmtPct(cfg.kappaMax)}</span>
-      </PanelHead>
-      <div className="px-5 pt-4 pb-5">
-        <p style={{ fontSize: 12, color: "var(--text-3)", lineHeight: 1.6, margin: "0 0 12px", textWrap: "pretty" }}>
-          Spread charged, as a share of its cap.
-        </p>
-        <KappaHistogram buckets={kappaHist} />
-        <div className="mt-4 pt-4" style={{ borderTop: "1px solid var(--divider)" }}>
-          <h3 style={{ fontSize: 12, fontWeight: 600, color: "var(--text-2)", marginBottom: 8 }}>Sampled blocks, by what was charged</h3>
-          <RegimeBar split={a.regime} />
-          <dl className="mt-4 flex flex-col" style={{ gap: 6 }}>
-            <Line label="Average spread when charged" value={a.meanKappaWhenEngaged > 0 ? fmtPct(a.meanKappaWhenEngaged) : "—"} ink="var(--honey-ink)" />
-            <Line label="Longest unbroken lean" value={a.longestRun ? `${a.longestRun} blocks` : "—"} ink="var(--lav-ink)" />
-          </dl>
-        </div>
       </div>
     </section>
   );
 
   const reportPanel = (
-    <section className="card min-w-0 flex flex-col" aria-labelledby="an-report" style={{ padding: 0 }}>
-      <PanelHead id="an-report" title={<><span style={{ color: "var(--lav)" }} aria-hidden="true"><Icon name="brain" size={16} /></span>Analyst summary</>}>
-        <span style={{ fontSize: 12, fontWeight: 600, color: "var(--muted)" }}>{a.samples} samples · {totals?.swap_count ?? 0} swaps</span>
-      </PanelHead>
-      <div className="px-5 pt-4 pb-5 flex-1">
-        <ReportBody tall={!narrow} hideToggle={report.stalled} open={reportOpen === "open"} onToggle={() => setReportOpen(reportOpen === "open" ? "closed" : "open")}>
-          <AiNote explained={report} title="Pool report" skeletonLines={reportOpen === "open" ? 12 : 4} />
-        </ReportBody>
-      </div>
-    </section>
-  );
-
-  const evidence = (
-    <section className="card overflow-hidden" aria-labelledby="an-study" style={{ padding: 0 }}>
-      <PanelHead id="an-study" title={<>Backtest evidence <SourceTag kind="backtest" /></>} style={{ borderBottom: 0 }}>
-        <span style={{ fontSize: 12, fontWeight: 600, color: "var(--muted)" }}>Historical replays documented in the README, not this pool&rsquo;s activity</span>
-      </PanelHead>
-      <StatStrip cols="repeat(4, minmax(0, 1fr))" label="Backtest figures">
-        {study.map((k) => <StatCell key={k.label} label={k.label} value={k.value} sub={k.sub} ink={k.ink} />)}
-      </StatStrip>
-    </section>
-  );
-
-  const usage = (
-    <section className="card overflow-hidden" aria-labelledby="an-usage" style={{ padding: 0 }}>
-      <PanelHead id="an-usage" title={<>App usage <SourceTag kind="usage" /></>} style={{ borderBottom: 0 }} />
-      <StatStrip cols={narrow ? "repeat(4, minmax(0, 1fr))" : "repeat(2, minmax(0, 1fr))"} label="App usage figures">
-        <StatCell label="Wallets connected" value={users ? fmtNum(users.total_wallets, 0) : <Skel />} />
-        <StatCell label="New this week" value={users ? fmtNum(users.new_7d, 0) : <Skel />} />
-        <StatCell label="Returning" value={users ? fmtNum(users.returning_wallets, 0) : <Skel />} />
-        <StatCell label="Active in 24h" value={users ? fmtNum(users.active_24h, 0) : <Skel />} />
-      </StatStrip>
+    <section className="card min-w-0" aria-labelledby="an-report" style={{ padding: 0 }}>
+      <button type="button" id="an-report" className="w-full flex items-center justify-between gap-3 px-5" aria-expanded={summaryOpen === "open"} aria-controls="an-report-body"
+        onClick={() => setSummaryOpen(summaryOpen === "open" ? "closed" : "open")}
+        style={{ minHeight: 52, fontSize: 15, fontWeight: 600, color: "var(--text)", cursor: "pointer", background: "transparent" }}>
+        <span className="inline-flex items-center gap-2">
+          <span style={{ color: "var(--lav)" }} aria-hidden="true"><Icon name="brain" size={16} /></span>
+          Summary
+          <span style={{ fontSize: 12, fontWeight: 500, color: "var(--muted)" }}>AI-written from the figures on this page</span>
+        </span>
+        <Icon name={summaryOpen === "open" ? "minus" : "plus"} size={16} aria-hidden="true" />
+      </button>
+      {summaryOpen === "open" && (
+        <div id="an-report-body" className="px-5 pb-5" style={{ borderTop: "1px solid var(--divider)", paddingTop: 16 }}>
+          <AiNote explained={report} title="Pool report" skeletonLines={8} />
+        </div>
+      )}
     </section>
   );
 
@@ -306,81 +229,26 @@ export function Analytics() {
         <div className="flex flex-col" style={{ gap: 12 }}>
           {now}
           {timeline}
-          {paid}
-          {lean}
-          {reportPanel}
-          {usage}
         </div>
       ) : (
-        <div className="grid items-stretch" style={{ gridTemplateColumns: "minmax(0,1fr) 380px", gap: 12 }}>
-          <div className="dash-col flex flex-col min-w-0" style={{ gap: 12 }}>
-            {timeline}
-            <div className="grid items-stretch" style={{ gridTemplateColumns: "repeat(2, minmax(0,1fr))", gap: 12 }}>
-              {paid}
-              {lean}
-            </div>
-          </div>
-          <div className="dash-col flex flex-col min-w-0" style={{ gap: 12 }}>
-            {now}
-            {usage}
-            {reportPanel}
-          </div>
+        <div className="grid items-start" style={{ gridTemplateColumns: "minmax(0,1fr) 340px", gap: 12 }}>
+          {timeline}
+          {now}
         </div>
       )}
-      {evidence}
+      {reportPanel}
       <p style={{ fontSize: 12, color: "var(--muted)", lineHeight: 1.6, textAlign: "center", maxWidth: 760, margin: "4px auto 0" }}>
-        Study percentages are measured on historical replays documented in the README; live figures
-        are this testnet pool&rsquo;s own recorded activity. The summary above is generated from these same
-        numbers and may phrase them loosely. Not investment advice; testnet deployment.
+        Testnet figures from test tokens. Not investment advice.
       </p>
     </div>
   );
 }
 
-function Line({ label, value, ink }: { label: string; value: string; ink?: string }) {
-  return (
-    <div className="flex justify-between gap-3" style={{ fontSize: 12 }}>
-      <dt style={{ color: "var(--text-3)" }}>{label}</dt>
-      <dd style={{ color: ink ?? "var(--text-2)", fontWeight: 650, textAlign: "right" }}>{value}</dd>
-    </div>
-  );
+/** "5 min ago", "3 h ago", "2 days ago". */
+function timeAgo(iso: string): string {
+  const s = Math.max(0, (Date.now() - Date.parse(iso)) / 1000);
+  if (s < 90) return "just now";
+  if (s < 3600) return `${Math.round(s / 60)} min ago`;
+  if (s < 86_400 * 2) return `${Math.round(s / 3600)} h ago`;
+  return `${Math.round(s / 86_400)} days ago`;
 }
-
-/** The model's report, previewed to its first lines until the reader asks for the rest. */
-/** The model's report, previewed to its first lines. Opening it never grows the panel: the full
- *  text scrolls inside the box the preview already occupied, so the layout around it holds still. */
-function ReportBody({ open, onToggle, children, tall, hideToggle }: { open: boolean; onToggle: () => void; children: ReactNode; tall?: boolean; hideToggle?: boolean }) {
-  const id = useId();
-  const box = useRef<HTMLDivElement>(null);
-  const [closedH, setClosedH] = useState(0);
-  // Measured by a ResizeObserver while closed (the preview grows when the report text arrives),
-  // never by reading layout on every render.
-  useLayoutEffect(() => {
-    const el = box.current;
-    if (open || !el) return;
-    const ro = new ResizeObserver(() => setClosedH(el.offsetHeight));
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [open]);
-  return (
-    <>
-      <div
-        id={id}
-        ref={box}
-        className={open ? undefined : tall ? "prose-clamp prose-clamp-tall" : "prose-clamp"}
-        tabIndex={open ? 0 : undefined}
-        aria-label={open ? "Full report, scrollable" : undefined}
-        style={open ? { maxHeight: Math.max(closedH, 240), overflowY: "auto", overscrollBehavior: "contain", paddingRight: 4 } : undefined}
-      >
-        {children}
-      </div>
-      {!hideToggle && (
-        <button type="button" className="btn btn-soft btn-sm mt-3" aria-expanded={open} aria-controls={id} onClick={onToggle}>
-          <Icon name={open ? "minus" : "plus"} size={14} aria-hidden="true" />
-          {open ? "Collapse report" : "Read full report"}
-        </button>
-      )}
-    </>
-  );
-}
-

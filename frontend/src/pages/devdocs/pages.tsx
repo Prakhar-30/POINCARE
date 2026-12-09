@@ -40,7 +40,8 @@ Everything stays unsigned: do not send anything.`;
 
 import { REPO } from "./links";
 export { REPO };
-export const API_BASE = "https://gogjpdgluflntcgsarhn.supabase.co/functions/v1/poincare-api";
+export { API_BASE } from "@/config/api";
+import { API_BASE } from "@/config/api";
 
 export type DocPage = { slug: string; group: string; title: string; lede: string; keywords?: string; body: () => ReactNode };
 
