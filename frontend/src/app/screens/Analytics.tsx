@@ -1,11 +1,11 @@
-import { useMemo } from "react";
+import { useMemo, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useParam } from "@/hooks/useParam";
-import { PanelHead, StatStrip, StatCell, SourceTag, Seg } from "@/components/ui/Panel";
+import { Seg } from "@/components/ui/Panel";
 import { usePoolState } from "@/hooks/usePoolState";
 import { useDetectorConfig } from "@/hooks/useDetectorConfig";
 import { useDetectorSeries } from "@/hooks/useDetectorSeries";
-import { usePoolTotals, useTape } from "@/hooks/useBackend";
+import { usePoolTotals, useTape, useDailyEarnings } from "@/hooks/useBackend";
 import { fmtPct, fmtUsd, fmtNum } from "@/lib/format";
 import { Icon } from "@/components/ui/Icon";
 import { Skel } from "@/components/ui/Skeleton";
@@ -13,8 +13,9 @@ import { useIsNarrow } from "@/hooks/useMediaQuery";
 import { AiNote } from "@/components/ui/AiNote";
 import { useExplain } from "@/hooks/useExplain";
 import type { ReportFacts } from "@/lib/narrate";
-import { analyticsOf, dailyActivityOf } from "@/lib/analytics";
-import { RiskMeter, ValueTimeline, TimelineLegend } from "@/components/ui/AnalyticsCharts";
+import { analyticsOf } from "@/lib/analytics";
+import { RiskMeter } from "@/components/ui/AnalyticsCharts";
+import { EarningsChart, type EarningsRange } from "@/components/ui/EarningsChart";
 import { usePoolSnapshot } from "@/hooks/usePoolSnapshot";
 
 /**
@@ -28,12 +29,12 @@ import { usePoolSnapshot } from "@/hooks/usePoolSnapshot";
  * the URL so a shared link shows what its sender saw.
  */
 
-const RANGES = [
-  { id: "24h", label: "24h", ms: 86_400_000 },
-  { id: "7d", label: "7d", ms: 7 * 86_400_000 },
-  { id: "all", label: "All", ms: Infinity },
-] as const;
-type Range = (typeof RANGES)[number]["id"];
+const RANGES: { id: EarningsRange; label: string }[] = [
+  { id: "30d", label: "30D" },
+  { id: "90d", label: "90D" },
+  { id: "all", label: "All" },
+];
+const longDay = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
 
 export function Analytics() {
   const s = usePoolState();
@@ -45,7 +46,8 @@ export function Analytics() {
   const tape = tapeQ.data ?? [];
   const narrow = useIsNarrow();
 
-  const [range, setRange] = useParam<Range>("range", RANGES.map((r) => r.id), "all");
+  const earnings = useDailyEarnings();
+  const [range, setRange] = useParam<EarningsRange>("range", RANGES.map((r) => r.id), "all");
   const [view, setView] = useParam("view", ["chart", "table"] as const, "chart");
   const [summaryOpen, setSummaryOpen] = useParam("summary", ["closed", "open"] as const, "closed");
 
@@ -53,17 +55,6 @@ export function Analytics() {
     () => analyticsOf(series.points, tape, { h: cfg.h, dFloor: cfg.dFloor }),
     [series.points, tape, cfg.h, cfg.dFloor],
   );
-
-  // The timeline's slice of the tape: oldest first, cut to the chosen range.
-  const inRange = useMemo(() => {
-    const ms = RANGES.find((r) => r.id === range)!.ms;
-    const cutoff = Date.now() - ms;
-    const asc = [...tape].reverse();
-    return ms === Infinity ? asc : asc.filter((t) => t.ts && Date.parse(t.ts) >= cutoff);
-  }, [tape, range]);
-  const days = useMemo(() => dailyActivityOf(inRange, 400), [inRange]);
-
-  const volume = a.flow.withTrend + a.flow.free;
 
   // Ask for the report only once every input has loaded: a report written while the swap tape
   // or the totals were still in flight reads their zeros as "nobody paid a spread".
@@ -114,108 +105,138 @@ export function Analytics() {
     retry: Boolean(facts),
   });
 
-  // The tape is a window, not the whole history: say how many swaps a tape-derived figure covers.
-  const tapeScope = `over the latest ${fmtNum(tape.length, 0)} swaps`;
-
-
   const lastTrade = tape.find((t) => t.ts)?.ts;
-  const chargedPct = volume > 0 ? (a.flow.withTrend / volume) * 100 : 0;
+  const paid = useMemo(() => {
+    const d = earnings.data ?? [];
+    const vol = d.reduce((x, b) => x + b.volume, 0);
+    return vol > 0 ? d.reduce((x, b) => x + b.paidVolume, 0) / vol : null;
+  }, [earnings.data]);
 
-  const header = (
-    <section className="card overflow-hidden" aria-labelledby="an-title" style={{ padding: 0 }}>
-      <PanelHead id="an-title" title={<>Pool analytics <SourceTag kind="live" /></>} style={{ borderBottom: 0 }}>
-        <span style={{ fontSize: 12, fontWeight: 600, color: "var(--muted)" }}>
-          WETH / USDC · Unichain Sepolia testnet{lastTrade ? ` · last trade ${timeAgo(lastTrade)}` : ""}
-        </span>
-      </PanelHead>
-      <StatStrip cols="repeat(4, minmax(0, 1fr))" label="Headline figures">
-        <StatCell label="Liquidity"
-          value={snap.data ? fmtUsd(snap.data.tvl, { compact: true }) : snap.loading ? <Skel /> : "—"}
-          sub={snap.data ? `${fmtNum(snap.data.weth, 1)} WETH + ${fmtUsd(snap.data.usdc, { compact: true }).replace("$", "")} USDC` : "Pool value at the pool price"} />
-        <StatCell label="Volume"
-          value={totals ? fmtUsd(totals.volume_usdc, { compact: true }) : <Skel />}
-          sub={totals ? `All time · ${fmtUsd(totals.volume_24h, { compact: true })} in 24h` : <Skel />} />
-        <StatCell label="Extra earned by LPs" tone="good" ink="var(--green-label)"
-          value={!totals ? <Skel /> : totals.swap_count > 0 ? fmtUsd(totals.lvr_avoided, { compact: totals.lvr_avoided > 99_999 }) : "—"}
-          sub="All time, from the trend spread: on top of what a plain pool earns" />
-        <StatCell label="Volume that paid extra" ink="var(--honey-ink)"
-          value={volume > 0 ? `${Math.round(chargedPct)}%` : "—"}
-          sub={`Swaps pushing with a trend, ${tapeScope}`} />
-      </StatStrip>
-    </section>
+  // ------------------------------------------------------------------ status
+  const trend = snap.data?.trend ?? "none";
+  const payer = trend === "up" ? "buyers" : trend === "down" ? "sellers" : null;
+  const paying = trend === "up" ? snap.data?.buy ?? 0 : trend === "down" ? snap.data?.sell ?? 0 : 0;
+  const status = !snap.data ? null : (
+    <span className="inline-flex items-center gap-2 rounded-full" role="status"
+      style={{ padding: "5px 12px 5px 10px", fontSize: 13, fontWeight: 500, color: "var(--text-2)", background: "var(--surface)", border: "1px solid var(--border)" }}>
+      <span aria-hidden="true" style={{ width: 8, height: 8, borderRadius: 4, background: trend === "up" ? "var(--up)" : trend === "down" ? "var(--down)" : "var(--faint)" }} />
+      <b style={{ fontWeight: 600, color: "var(--text)" }}>{trend === "none" ? "Calm" : trend === "up" ? "Up-trend" : "Down-trend"}</b>
+      <span>{payer && paying > 0 ? `${payer} pay ${fmtPct(paying)} extra` : "no extra spread"}</span>
+    </span>
   );
 
-  const nowTrend = snap.data?.trend ?? "none";
-  const payer = nowTrend === "up" ? "Buyers" : nowTrend === "down" ? "Sellers" : null;
-  const paying = nowTrend === "up" ? snap.data?.buy ?? 0 : nowTrend === "down" ? snap.data?.sell ?? 0 : 0;
-  const now = (
-    <section className="card min-w-0" aria-labelledby="an-now" style={{ padding: 0 }}>
-      <PanelHead id="an-now" title="Pool right now">
+  const pageHead = (
+    <header className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3" style={{ padding: "4px 4px 0" }}>
+      <div className="flex flex-col gap-1.5 min-w-0">
+        <h1 id="an-title" style={{ fontSize: 22, fontWeight: 650, letterSpacing: "-0.02em", color: "var(--text)", margin: 0 }}>
+          WETH / USDC <span style={{ fontSize: 13, fontWeight: 500, color: "var(--muted)", letterSpacing: 0 }}>Unichain Sepolia testnet</span>
+        </h1>
+        <span style={{ fontSize: 13, color: "var(--text-3)" }}>
+          Pool analytics{lastTrade ? ` · last trade ${timeAgo(lastTrade)}` : ""}
+        </span>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        {status}
         <Link to="/docs/alerts" className="btn btn-secondary btn-sm">
           <Icon name="bell" size={14} aria-hidden="true" />
-          Get alerts<span className="sr-only"> when the regime changes</span>
+          Get alerts<span className="sr-only"> when the pool's trend changes</span>
         </Link>
-      </PanelHead>
-      <div className="px-5 pt-4 pb-5">
-        {!snap.data ? (
-          snap.loading ? <Skel /> : <p style={{ fontSize: 14, color: "var(--text-3)", margin: 0 }}>Could not read the pool right now.</p>
-        ) : (
-          <>
-            <div className="font-display" style={{ fontSize: 18, fontWeight: 650, color: nowTrend === "up" ? "var(--up-ink)" : nowTrend === "down" ? "var(--down-ink)" : "var(--text)" }}>
-              {nowTrend === "none" ? "Calm" : `${nowTrend === "up" ? "Up" : "Down"}-trend confirmed`}
+      </div>
+    </header>
+  );
+
+  // ------------------------------------------------------------------ chart
+  const chart = (
+    <div className="min-w-0" style={{ padding: narrow ? "18px 16px 14px" : "22px 24px 18px" }}>
+      {earnings.isLoading ? (
+        <div style={{ height: 330 }}><Skel /></div>
+      ) : earnings.isError ? (
+        <p style={{ fontSize: 14, color: "var(--text-3)", margin: 0, minHeight: 200 }}>Could not load the earnings history. It retries every minute.</p>
+      ) : (
+        <EarningsChart days={earnings.data ?? []} range={range} asTable={view === "table"} height={narrow ? 200 : 280}
+          header={({ total, day, dayKept, hovering }) => (
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="min-w-0">
+                <div style={{ fontSize: 13, fontWeight: 500, color: "var(--text-3)" }}>Extra earned by LPs</div>
+                <div style={{ fontSize: narrow ? 28 : 34, fontWeight: 650, letterSpacing: "-0.02em", color: "var(--text)", lineHeight: 1.2, marginTop: 2 }}>
+                  {fmtUsd(total)}
+                </div>
+                <div style={{ fontSize: 13, color: "var(--text-3)", marginTop: 2, minHeight: 20 }}>
+                  {hovering && day
+                    ? <>{longDay.format(new Date(`${day}T00:00:00Z`))}{dayKept > 0 && <> · <span style={{ color: "var(--up-ink)", fontWeight: 600 }}>+{fmtUsd(dayKept)}</span> that day</>}</>
+                    : "All time, on top of the fees a plain pool earns"}
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <Seg label="Time range" value={range} onChange={setRange} options={RANGES} />
+                <button type="button" className="btn btn-secondary btn-sm" aria-pressed={view === "table"}
+                  aria-label={view === "table" ? "Show as chart" : "Show as table"} title={view === "table" ? "Show as chart" : "Show as table"}
+                  onClick={() => setView(view === "table" ? "chart" : "table")} style={{ paddingInline: 10 }}>
+                  <Icon name={view === "table" ? "chart" : "layers"} size={15} aria-hidden="true" />
+                </button>
+              </div>
             </div>
-            <p style={{ fontSize: 14, color: "var(--text-2)", margin: "4px 0 0", lineHeight: 1.5 }}>
-              {payer && paying > 0
-                ? <>{payer} pay <b style={{ color: "var(--honey-ink)" }}>{fmtPct(paying)}</b> extra · {payer === "Buyers" ? "sellers" : "buyers"} trade at the pool price</>
-                : "Both sides trade at the pool price"}
-            </p>
-            {nowTrend === "none" && a.risk.progress > 0.05 && (
-              <div className="mt-4"><RiskMeter risk={a.risk} /></div>
-            )}
-          </>
-        )}
-      </div>
-    </section>
+          )} />
+      )}
+    </div>
   );
 
-  const timeline = (
-    <section className="card min-w-0" aria-labelledby="an-time" style={{ padding: 0 }}>
-      <PanelHead id="an-time" title="Extra earned over time">
-        <div className="flex items-center gap-2 flex-wrap">
-          <Seg label="Time range" value={range} onChange={setRange} options={RANGES.map((r) => ({ id: r.id, label: r.label }))} />
-          <button type="button" className="btn btn-secondary btn-sm" aria-pressed={view === "table"}
-            onClick={() => setView(view === "table" ? "chart" : "table")}>
-            <Icon name={view === "table" ? "chart" : "layers"} size={14} aria-hidden="true" />
-            {view === "table" ? "View as chart" : "View as table"}
-          </button>
+  // ------------------------------------------------------------------ stats list
+  const rows: { label: string; value: ReactNode; note?: ReactNode }[] = [
+    {
+      label: "Liquidity",
+      value: snap.data ? fmtUsd(snap.data.tvl, { compact: true }) : snap.loading ? <Skel /> : "—",
+      note: snap.data ? `${fmtNum(snap.data.weth, 0)} WETH · ${fmtNum(snap.data.usdc / 1e6, 2)}M USDC` : undefined,
+    },
+    {
+      label: "Volume, all time",
+      value: totals ? fmtUsd(totals.volume_usdc, { compact: true }) : <Skel />,
+      note: totals ? `${fmtNum(totals.swap_count, 0)} swaps` : undefined,
+    },
+    { label: "Volume, 24h", value: totals ? fmtUsd(totals.volume_24h, { compact: totals.volume_24h > 99_999 }) : <Skel /> },
+    {
+      label: "Volume that paid extra",
+      value: paid === null ? (earnings.isLoading ? <Skel /> : "—") : `${Math.round(paid * 100)}%`,
+      note: paid === null ? undefined : (
+        <span className="block" role="img" aria-label={`${Math.round(paid * 100)} percent of volume paid the trend spread`}
+          style={{ height: 6, borderRadius: 3, background: "var(--track)", marginTop: 8, overflow: "hidden" }}>
+          <span className="block" style={{ height: "100%", width: `${Math.max(2, paid * 100)}%`, borderRadius: 3, background: "var(--honey)" }} />
+        </span>
+      ),
+    },
+  ];
+  const stats = (
+    <dl className="min-w-0" style={{ margin: 0, padding: narrow ? "4px 16px 8px" : "10px 24px", borderLeft: narrow ? undefined : "1px solid var(--divider)", borderTop: narrow ? "1px solid var(--divider)" : undefined }}>
+      {rows.map((row, k) => (
+        <div key={row.label} style={{ padding: "14px 0", borderTop: k ? "1px solid var(--divider)" : undefined }}>
+          <div className="flex items-baseline justify-between gap-3">
+            <dt style={{ fontSize: 13, color: "var(--text-3)" }}>{row.label}</dt>
+            <dd style={{ margin: 0, fontSize: 17, fontWeight: 600, color: "var(--text)", fontVariantNumeric: "tabular-nums" }}>{row.value}</dd>
+          </div>
+          {row.note && <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 2, textAlign: typeof row.note === "string" ? "right" : undefined }}>{row.note}</div>}
         </div>
-      </PanelHead>
-      <div className="px-5 pt-3.5 pb-4">
-        {view === "chart" && <div className="mb-3"><TimelineLegend /></div>}
-        <ValueTimeline
-          rows={inRange}
-          days={days}
-          asTable={view === "table"}
-          emptyLabel={range === "all" ? "No swaps recorded yet" : `No swaps in the last ${range}`}
-        />
-      </div>
-    </section>
+      ))}
+      {trend === "none" && a.risk.progress > 0.05 && (
+        <div style={{ padding: "14px 0", borderTop: "1px solid var(--divider)" }}><RiskMeter risk={a.risk} /></div>
+      )}
+    </dl>
   );
 
-  const reportPanel = (
+  // ------------------------------------------------------------------ summary
+  const summary = (
     <section className="card min-w-0" aria-labelledby="an-report" style={{ padding: 0 }}>
-      <button type="button" id="an-report" className="w-full flex items-center justify-between gap-3 px-5" aria-expanded={summaryOpen === "open"} aria-controls="an-report-body"
+      <button type="button" id="an-report" className="w-full flex items-center justify-between gap-3" aria-expanded={summaryOpen === "open"} aria-controls="an-report-body"
         onClick={() => setSummaryOpen(summaryOpen === "open" ? "closed" : "open")}
-        style={{ minHeight: 52, fontSize: 15, fontWeight: 600, color: "var(--text)", cursor: "pointer", background: "transparent" }}>
-        <span className="inline-flex items-center gap-2">
+        style={{ minHeight: 52, padding: narrow ? "0 16px" : "0 24px", fontSize: 14, fontWeight: 600, color: "var(--text)", cursor: "pointer", background: "transparent", textAlign: "left" }}>
+        <span className="inline-flex items-center gap-2 min-w-0">
           <span style={{ color: "var(--lav)" }} aria-hidden="true"><Icon name="brain" size={16} /></span>
           Summary
-          <span style={{ fontSize: 12, fontWeight: 500, color: "var(--muted)" }}>AI-written from the figures on this page</span>
+          <span style={{ fontSize: 12, fontWeight: 500, color: "var(--muted)" }}>AI-written from these figures</span>
         </span>
         <Icon name={summaryOpen === "open" ? "minus" : "plus"} size={16} aria-hidden="true" />
       </button>
       {summaryOpen === "open" && (
-        <div id="an-report-body" className="px-5 pb-5" style={{ borderTop: "1px solid var(--divider)", paddingTop: 16 }}>
+        <div id="an-report-body" style={{ padding: narrow ? "16px" : "16px 24px 22px", borderTop: "1px solid var(--divider)" }}>
           <AiNote explained={report} title="Pool report" skeletonLines={8} />
         </div>
       )}
@@ -223,21 +244,16 @@ export function Analytics() {
   );
 
   return (
-    <div className="px-3 sm:px-4 pt-4 pb-8 flex flex-col" style={{ gap: 12 }}>
-      {header}
-      {narrow ? (
-        <div className="flex flex-col" style={{ gap: 12 }}>
-          {now}
-          {timeline}
+    <div className="px-3 sm:px-4 pt-5 pb-8 flex flex-col" style={{ gap: 16 }} aria-labelledby="an-title">
+      {pageHead}
+      <section className="card overflow-hidden" aria-label="Earnings and pool figures" style={{ padding: 0 }}>
+        <div className="grid" style={{ gridTemplateColumns: narrow ? "minmax(0,1fr)" : "minmax(0,1fr) 320px" }}>
+          {chart}
+          {stats}
         </div>
-      ) : (
-        <div className="grid items-start" style={{ gridTemplateColumns: "minmax(0,1fr) 340px", gap: 12 }}>
-          {timeline}
-          {now}
-        </div>
-      )}
-      {reportPanel}
-      <p style={{ fontSize: 12, color: "var(--muted)", lineHeight: 1.6, textAlign: "center", maxWidth: 760, margin: "4px auto 0" }}>
+      </section>
+      {summary}
+      <p style={{ fontSize: 12, color: "var(--muted)", textAlign: "center", margin: "4px auto 0" }}>
         Testnet figures from test tokens. Not investment advice.
       </p>
     </div>
