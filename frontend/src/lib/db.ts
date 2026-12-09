@@ -325,6 +325,39 @@ export async function fetchPriceBefore(sinceIso: string): Promise<PricePoint | n
   return ((data as PricePoint[]) ?? [])[0] ?? null;
 }
 
+/** One calendar day (UTC) of this hook's swaps: volume, the trend spread kept for LPs, count. */
+export type EarningsDay = { day: string; volume: number; kept: number; swaps: number; /** volume of swaps that pushed with a trend (paid the spread) */ paidVolume: number };
+
+/** Every swap this hook has recorded, summed per UTC day, oldest first. Pages the table (the
+ *  API caps a read at 1000 rows) and reads only the three columns it needs. */
+export async function fetchDailyEarnings(): Promise<EarningsDay[]> {
+  if (!supabaseReady) return [];
+  const PAGE = 1000;
+  const by = new Map<string, EarningsDay>();
+  for (let from = 0; from < 100_000; from += PAGE) {
+    const { data, error } = await supabase
+      .from("swaps")
+      .select("ts, notional_usdc, lvr_captured_usdc, with_trend")
+      .eq("hook", HOOK)
+      .order("ts", { ascending: true })
+      .range(from, from + PAGE - 1);
+    if (error) throw new Error(error.message);
+    const rows = (data ?? []) as { ts: string | null; notional_usdc: number | null; lvr_captured_usdc: number | null; with_trend: boolean | null }[];
+    for (const r of rows) {
+      if (!r.ts) continue;
+      const day = String(r.ts).slice(0, 10);
+      const b = by.get(day) ?? { day, volume: 0, kept: 0, swaps: 0, paidVolume: 0 };
+      b.volume += Number(r.notional_usdc) || 0;
+      if (r.with_trend) b.paidVolume += Number(r.notional_usdc) || 0;
+      b.kept += Number(r.lvr_captured_usdc) || 0;
+      b.swaps += 1;
+      by.set(day, b);
+    }
+    if (rows.length < PAGE) break;
+  }
+  return [...by.values()].sort((a, b) => (a.day < b.day ? -1 : 1));
+}
+
 /** Totals for this hook only. `v_pool_totals` sums every hook that ever wrote to `swaps`, and
  *  the API has aggregates switched off, so page this hook's rows and add them up here. */
 export async function fetchPoolTotals(): Promise<PoolTotals> {

@@ -5,6 +5,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   dedupeByTx,
   fetchPoolTotals,
+  fetchDailyEarnings,
   fetchTape,
   fetchTapePage,
   fetchWalletTotals,
@@ -47,6 +48,11 @@ export function useFlushPendingRecords() {
 /** Pool-wide totals (LVR avoided, volume), polled. */
 export function usePoolTotals() {
   return useQuery({ queryKey: ["poolTotals"], queryFn: fetchPoolTotals, refetchInterval: 8000 });
+}
+
+/** Volume and LP earnings per day, all time (for the Analytics chart). */
+export function useDailyEarnings() {
+  return useQuery({ queryKey: ["dailyEarnings"], queryFn: fetchDailyEarnings, staleTime: 60_000, refetchInterval: 60_000 });
 }
 
 /** User counts: total / new this week / returning / active 24h. */
