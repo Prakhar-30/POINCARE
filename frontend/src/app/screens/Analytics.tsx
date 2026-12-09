@@ -155,7 +155,7 @@ export function Analytics() {
       ) : (
         <EarningsChart days={earnings.data ?? []} range={range} asTable={view === "table"} height={narrow ? 200 : 280}
           header={({ total, day, dayKept, hovering }) => (
-            <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className={narrow ? "flex flex-col items-start gap-3" : "flex items-start justify-between gap-3"}>
               <div className="min-w-0">
                 <div style={{ fontSize: 13, fontWeight: 500, color: "var(--text-3)" }}>Extra earned by LPs</div>
                 <div style={{ fontSize: narrow ? 28 : 34, fontWeight: 650, letterSpacing: "-0.02em", color: "var(--text)", lineHeight: 1.2, marginTop: 2 }}>
@@ -167,7 +167,7 @@ export function Analytics() {
                     : "All time, on top of the fees a plain pool earns"}
                 </div>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 shrink-0">
                 <Seg label="Time range" value={range} onChange={setRange} options={RANGES} />
                 <button type="button" className="btn btn-secondary btn-sm" aria-pressed={view === "table"}
                   aria-label={view === "table" ? "Show as chart" : "Show as table"} title={view === "table" ? "Show as chart" : "Show as table"}

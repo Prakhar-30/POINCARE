@@ -161,7 +161,9 @@ export function EarningsChart({
         aria-label={`Extra earned by LPs over time, ${dayFmt.format(new Date(lo))} to ${dayFmt.format(new Date(hi))}. Use the arrow keys to read each day.`}
         aria-describedby={readoutId}>
         <svg viewBox={`0 0 ${W} ${height}`} style={{ width: "100%", height, display: "block", touchAction: "pan-y" }} aria-hidden="true"
-          onPointerMove={onMove} onPointerLeave={() => setIdx(null)}>
+          onPointerDown={onMove} onPointerMove={onMove} onPointerLeave={() => setIdx(null)}
+          onPointerUp={(e) => { if (e.pointerType !== "mouse") setIdx(null); }}
+          onPointerCancel={() => setIdx(null)}>
           {grid.map((v) => (
             <g key={v}>
               <line x1={padL} x2={W - padR} y1={y(v)} y2={y(v)} stroke="var(--divider)" strokeWidth="1" />
