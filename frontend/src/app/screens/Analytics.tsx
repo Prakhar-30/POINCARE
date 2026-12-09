@@ -52,7 +52,8 @@ export function Analytics() {
   const totals = usePoolTotals().data;
   const users = useWalletTotals().data;
   const series = useDetectorSeries();
-  const tape = useTape(200).data ?? [];
+  const tapeQ = useTape(200);
+  const tape = tapeQ.data ?? [];
   const narrow = useIsNarrow();
 
   const [range, setRange] = useParam<Range>("range", RANGES.map((r) => r.id), "all");
@@ -80,31 +81,37 @@ export function Analytics() {
 
   const volume = a.flow.withTrend + a.flow.free;
 
+  // Ask for the report only once every input has loaded: a report written while the swap tape
+  // or the totals were still in flight reads their zeros as "nobody paid a spread".
+  const ready = series.points.length > 0 && tapeQ.data !== undefined && totals !== undefined && !s.loading && !cfg.loading;
   const facts: ReportFacts | null = useMemo(() => {
-    if (!series.points.length) return null;
+    if (!ready) return null;
     const vol = a.flow.withTrend + a.flow.free;
+    // Rounded here (and again on the server) so the report never quotes "42.083333 percent".
+    const pct = (x: number) => Math.round(x * 10) / 10;
+    const usd = (x: number) => (Math.abs(x) >= 10 ? Math.round(x) : Math.round(x * 100) / 100);
     return {
       trend: s.trend,
       riskLevel: a.risk.level,
-      progressToTrendPct: Math.min(100, a.risk.progress * 100),
+      progressToTrendPct: pct(Math.min(100, a.risk.progress * 100)),
       choppy: a.risk.gated,
-      spreadNowPct: s.kappa * 100,
-      spreadCapPct: cfg.kappaMax * 100,
+      spreadNowPct: Math.round(s.kappa * 10000) / 100,
+      spreadCapPct: pct(cfg.kappaMax * 100),
       samples: a.samples,
-      engagedPct: a.engagedFrac * 100,
-      calmPct: a.regime.total ? (a.regime.calm / a.regime.total) * 100 : 0,
-      upPct: a.regime.total ? (a.regime.up / a.regime.total) * 100 : 0,
-      downPct: a.regime.total ? (a.regime.down / a.regime.total) * 100 : 0,
+      engagedPct: pct(a.engagedFrac * 100),
+      calmPct: a.regime.total ? pct((a.regime.calm / a.regime.total) * 100) : 0,
+      upPct: a.regime.total ? pct((a.regime.up / a.regime.total) * 100) : 0,
+      downPct: a.regime.total ? pct((a.regime.down / a.regime.total) * 100) : 0,
       longestTrendRun: a.longestRun,
-      avgSpreadWhenChargedPct: a.meanKappaWhenEngaged * 100,
+      avgSpreadWhenChargedPct: Math.round(a.meanKappaWhenEngaged * 10000) / 100,
       swaps: totals?.swap_count ?? tape.length,
-      volumeUsdc: totals?.volume_usdc ?? vol,
-      withTrendVolumeUsdc: a.flow.withTrend,
-      freeVolumeUsdc: a.flow.free,
-      paidSpreadPct: vol > 0 ? (a.flow.withTrend / vol) * 100 : 0,
-      keptByLpUsdc: a.flow.captured,
+      volumeUsdc: usd(totals?.volume_usdc ?? vol),
+      withTrendVolumeUsdc: usd(a.flow.withTrend),
+      freeVolumeUsdc: usd(a.flow.free),
+      paidSpreadPct: vol > 0 ? pct((a.flow.withTrend / vol) * 100) : 0,
+      keptByLpUsdc: usd(a.flow.captured),
     };
-  }, [series.points.length, a, s, cfg, totals, tape.length]);
+  }, [ready, a, s, cfg, totals, tape.length]);
 
   // Keyed on the latest sampled block AND the swap count: the report covers both, so either
   // changing is a genuinely different question and deserves its own cached answer.

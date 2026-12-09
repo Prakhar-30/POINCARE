@@ -72,7 +72,7 @@ const TRY_NEXT_MODEL = new Set([404, 429, 500, 502, 503, 504]);
  * were written under a different instruction than the one that produces them now.
  * v4: plain-language prompt that keeps the internals out of every answer.
  */
-const CACHE_VERSION = "v4";
+const CACHE_VERSION = "v5";
 
 /** Minimum seconds between live generations per (hook, kind). Cache hits ignore it. */
 const COOLDOWN_S = 20;
@@ -115,9 +115,9 @@ const admin = createClient(
  * nesting is bounded, and anything else is dropped. A caller cannot smuggle
  * instructions in through a field the prompt then interpolates.
  */
-function sanitize(value: unknown, depth = 0): unknown {
+function sanitize(value: unknown, depth = 0, key = ""): unknown {
   if (depth > 3) return null;
-  if (typeof value === "number") return Number.isFinite(value) ? Number(value.toFixed(6)) : 0;
+  if (typeof value === "number") return Number.isFinite(value) ? roundFor(key, value) : 0;
   if (typeof value === "boolean") return value;
   if (typeof value === "string") return value.slice(0, 120).replace(/[\r\n]+/g, " ");
   if (Array.isArray(value)) return value.slice(0, 24).map((v) => sanitize(v, depth + 1));
@@ -125,11 +125,27 @@ function sanitize(value: unknown, depth = 0): unknown {
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(value).slice(0, 40)) {
       if (!/^[a-zA-Z0-9_]{1,40}$/.test(k)) continue;
-      out[k] = sanitize(v, depth + 1);
+      out[k] = sanitize(v, depth + 1, k);
     }
     return out;
   }
   return null;
+}
+
+/** Round by what the field holds, so the model never quotes "42.083333 percent": percents to
+ *  0.1 (spreads to 0.01, they are small), dollars to whole dollars, anything else to 0.01. */
+function roundFor(key: string, x: number): number {
+  const to = (dp: number) => Number(x.toFixed(dp));
+  if (/^spread|SpreadWhen/i.test(key) && /Pct$/.test(key)) return to(2);
+  if (/Pct$/.test(key)) return to(1);
+  if (/Usdc$/.test(key)) return Math.abs(x) >= 10 ? Math.round(x) : to(2);
+  return to(2);
+}
+
+/** Hex SHA-256 of a string. */
+async function sha256(text: string): Promise<string> {
+  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
 const SYSTEM = `You explain, in plain words, what Poincare is doing right now. Poincare is a Uniswap v4
@@ -248,9 +264,13 @@ Deno.serve(async (req) => {
 
   const kind = String(body.kind ?? "");
   const hook = String(body.hook ?? "").toLowerCase();
-  // Namespaced, so bumping CACHE_VERSION retires every previously cached answer
-  // without touching the table.
-  const cacheKey = `${CACHE_VERSION}:${String(body.cacheKey ?? "").slice(0, 120)}`;
+  // The facts are what the note is written from, so they are part of its key: a note written
+  // from one set of numbers is never served for another (a client that asked before all its
+  // data loaded, or a caller posting made-up figures, gets a note only for those same figures).
+  // Namespaced, so bumping CACHE_VERSION retires every previously cached answer.
+  const facts = sanitize(body.facts);
+  const factsHash = (await sha256(JSON.stringify(facts))).slice(0, 16);
+  const cacheKey = `${CACHE_VERSION}:${String(body.cacheKey ?? "").slice(0, 100)}:${factsHash}`;
 
   if (!TASK[kind]) return json({ error: "unknown kind" }, 400);
   if (!/^0x[0-9a-f]{40}$/.test(hook)) return json({ error: "bad hook" }, 400);
@@ -288,7 +308,7 @@ Deno.serve(async (req) => {
   }
 
   // 3. Generate, persist, return.
-  const prompt = `${TASK[kind]}\n\nData:\n${JSON.stringify(sanitize(body.facts), null, 1)}`;
+  const prompt = `${TASK[kind]}\n\nData:\n${JSON.stringify(facts, null, 1)}`;
 
   let text: string;
   let usedModel = MODEL;
