@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useAccount, usePublicClient, useWalletClient } from "wagmi";
+import { useAccount, usePublicClient } from "wagmi";
+import { useSigner, type Signer } from "@/hooks/useSigner";
 import type { PublicClient } from "viem";
 import { CONTRACTS, EXPLORER, hasDca } from "@/config/contracts";
 import {
@@ -209,7 +210,9 @@ function fromDbRow(r: DcaOrderDbRow): DcaOrderWithNext {
 export function useDcaActions() {
   const { address } = useAccount();
   const publicClient = usePublicClient() as unknown as PublicClient | undefined;
-  const { data: walletClient } = useWalletClient();
+  const { getSigner } = useSigner();
+  // Set by guarded() for the duration of one action; send() signs with it.
+  const signer = useRef<Signer | undefined>(undefined);
   const stepper = useStepper();
   const toast = useToast();
   const qc = useQueryClient();
@@ -220,9 +223,10 @@ export function useDcaActions() {
   const lastBlock = useRef<bigint | undefined>(undefined);
 
   async function send(tx: TxRequest) {
-    const hash = await walletClient!.sendTransaction({
+    const walletClient = signer.current!;
+    const hash = await walletClient.sendTransaction({
       account: address!,
-      chain: walletClient!.chain,
+      chain: walletClient.chain,
       to: tx.to,
       data: tx.data,
       value: tx.value,
@@ -235,10 +239,12 @@ export function useDcaActions() {
   }
 
   async function guarded<T>(fn: () => Promise<T>): Promise<T | undefined> {
-    if (inFlight.current || !DCA_DEPLOYMENT || !address || !walletClient || !publicClient) return undefined;
+    if (inFlight.current || !DCA_DEPLOYMENT || !address || !publicClient) return undefined;
     inFlight.current = true;
     setBusy(true);
     try {
+      signer.current = await getSigner();
+      if (!signer.current) return undefined;
       return await fn();
     } finally {
       inFlight.current = false;

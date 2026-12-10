@@ -25,7 +25,8 @@ export const TABS: { id: Tab; label: string; icon: IconName }[] = [
 
 /**
  * Top bar. What it carries depends on the room it has, so nothing is ever pushed off-screen:
- *   phones (<640)      logo · theme · wallet; the tabs move to the bottom bar (BottomNav)
+ *   phones (<640)      logo · section title over the network · theme · wallet; the tabs move to
+ *                      the bottom bar (BottomNav), so the title says where you are
  *   tablets (640-1023) icon tabs
  *   1024+              labelled tabs
  *   1280+              command-menu trigger and chain chip
@@ -52,6 +53,18 @@ export function TopNav({ tab, setTab, openMenu }: { tab: Tab; setTab: (t: Tab) =
           </span>
         </div>
       </Link>
+
+      {mobile && (
+        <div className="min-w-0 flex-1 flex flex-col justify-center" style={{ lineHeight: 1.15 }}>
+          <span className="font-display truncate" style={{ fontSize: 17, fontWeight: 650, letterSpacing: "-0.02em", color: "var(--lx-ink)" }}>
+            {TABS.find((t) => t.id === tab)?.label}
+          </span>
+          <span className="flex items-center gap-1.5 truncate" style={{ fontSize: 12, fontWeight: 600, color: "var(--text-3)" }}>
+            <span aria-hidden="true" className="shrink-0" style={{ width: 6, height: 6, borderRadius: 99, background: "var(--lav)" }} />
+            <span className="truncate">{CHAIN_NAME}</span>
+          </span>
+        </div>
+      )}
 
       {!mobile && (
         <nav aria-label="App sections" className="shrink-0">

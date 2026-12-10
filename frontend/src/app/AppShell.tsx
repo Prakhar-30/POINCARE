@@ -10,7 +10,7 @@ import { Pool } from "./screens/Pool";
 import { Analytics } from "./screens/Analytics";
 import { AppFooter } from "./AppFooter";
 import { CommandMenu } from "./CommandMenu";
-import { AnnouncementMarquee } from "@/components/ui/AnnouncementMarquee";
+import { SecurityStatusBar } from "@/components/ui/SecurityStatusBar";
 import { WrongNetworkBanner } from "@/components/ui/WrongNetworkBanner";
 import { useFlushPendingRecords, useWalletIdentity } from "@/hooks/useBackend";
 import { track } from "@/lib/telemetry";
@@ -73,7 +73,8 @@ export function AppShell() {
       <TopNav tab={tab} setTab={setTab} openMenu={() => setMenu(true)} />
       <CommandMenu setTab={setTab} open={menu} setOpen={setMenu} />
       <WrongNetworkBanner />
-      <AnnouncementMarquee />
+      {/* the tabs where people hold positions or trade; not Analytics, which only reads */}
+      {tab !== "analytics" && <SecurityStatusBar />}
       <main id="main" tabIndex={-1} className="flex-1 mx-auto w-full" style={{ maxWidth: 1600, outline: "none" }} aria-labelledby="screen-title">
         <h1 id="screen-title" className="sr-only">{TABS.find((t) => t.id === tab)?.label}</h1>
         {tab === "dashboard" && <Dashboard />}

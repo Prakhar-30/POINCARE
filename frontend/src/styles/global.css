@@ -539,31 +539,59 @@ kbd,
   animation: curveRipple 1.1s ease-out forwards;
 }
 
-/* announcement marquee: two identical groups, track slides half its width and loops */
-.marquee {
-  overflow: hidden;
-  white-space: nowrap;
+/* security status bar: one static line on the app's trading tabs. Info, not alarm: the
+   lavender tint the app uses for its own notes, with body-size ink text. */
+.security-bar {
+  background: var(--lav-soft);
+  border-bottom: 1px solid var(--lx-line);
+  color: var(--text-2);
+  font-size: 14px;
+  line-height: 1.45;
+  padding: 7px 0;
 }
-.marquee-track {
+.security-bar-icon {
+  color: var(--lav-ink);
+  margin-top: 2px;
+}
+@media (min-width: 640px) {
+  .security-bar-icon { margin-top: 0; }
+}
+.security-bar-sep {
+  color: var(--text-3);
+}
+.security-bar-link {
   display: inline-flex;
-  width: max-content;
-  animation: marqueeSlide 48s linear infinite; /* scales with strip length: same px/s as before */
+  align-items: center;
+  gap: 4px;
+  color: var(--lav-ink);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-thickness: 1px;
 }
-.marquee:hover .marquee-track {
-  animation-play-state: paused;
+.security-bar-link:hover {
+  color: var(--text);
+}
+.security-bar-close {
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 32px;
+  height: 32px;
+  margin: -4px -6px -4px 0;
+  border-radius: 8px;
+  color: var(--text-3);
+  transition: background-color 0.15s ease-out, color 0.15s ease-out;
+}
+.security-bar-close:hover {
+  background: color-mix(in srgb, var(--lav) 18%, transparent);
+  color: var(--text);
 }
 .tape-more {
   transition: background-color 0.15s ease-out;
 }
 .tape-more:hover:not(:disabled) {
   background: var(--surface-3) !important;
-}
-.marquee-group {
-  display: inline-flex;
-  align-items: center;
-}
-@keyframes marqueeSlide {
-  to { transform: translateX(-50%); }
 }
 .anim-floaty { animation: floaty 5s ease-in-out infinite; }
 .anim-blink { animation: blink 1.6s infinite; }
@@ -823,7 +851,9 @@ kbd,
   right: 0;
   bottom: 0;
   z-index: 60;
-  background: var(--nav-bg);
+  /* near-solid: content scrolling under a translucent bar read as part of the bar */
+  background: var(--bottom-nav-bg);
+  box-shadow: 0 -4px 16px rgba(20, 16, 35, 0.06);
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
   border-top: 1px solid var(--nav-border);

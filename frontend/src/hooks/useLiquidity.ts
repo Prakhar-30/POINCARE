@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
-import { useAccount, usePublicClient, useWalletClient } from "wagmi";
+import { useAccount, usePublicClient } from "wagmi";
+import { useSigner, type Signer } from "@/hooks/useSigner";
 import { zeroHash } from "viem";
 import { CONTRACTS, ERC20_ABI, EXPLORER, HOOK_ABI, HOOK_LP_ABI } from "@/config/contracts";
 import { fromWei, toWei } from "@/lib/units";
@@ -22,7 +23,7 @@ const erc20 = (address: `0x${string}`) => ({ address, abi: ERC20_ABI } as const)
 export function useLiquidity(onDone?: () => void) {
   const { address } = useAccount();
   const publicClient = usePublicClient();
-  const { data: walletClient } = useWalletClient();
+  const { getSigner } = useSigner();
   const stepper = useStepper();
   const toast = useToast();
   const [status, setStatus] = useState<LiquidityStatus>("idle");
@@ -48,8 +49,8 @@ export function useLiquidity(onDone?: () => void) {
   }
 
   /** Approve exactly what the hook needs for this token, never infinite. */
-  async function approveExact(stepKey: string, token: `0x${string}`, need: bigint) {
-    if (!address || !walletClient || !publicClient) return;
+  async function approveExact(walletClient: Signer, stepKey: string, token: `0x${string}`, need: bigint) {
+    if (!address || !publicClient) return;
     const allowance = (await publicClient.readContract({ ...erc20(token), functionName: "allowance", args: [address, hook] })) as bigint;
     if (allowance >= need) {
       stepper.complete(stepKey);
@@ -65,7 +66,9 @@ export function useLiquidity(onDone?: () => void) {
   const add = once(runAdd);
   const remove = once(runRemove);
   async function runAdd(params: { usdc: string; weth: string; valueUsdc: number }) {
-    if (!address || !walletClient || !publicClient) return;
+    if (!address || !publicClient) return;
+    const walletClient = await getSigner();
+    if (!walletClient) return;
     const a0 = toWei(params.usdc || "0", "USDC"); // currency0
     const a1 = toWei(params.weth || "0", "WETH"); // currency1
 
@@ -82,9 +85,9 @@ export function useLiquidity(onDone?: () => void) {
       setStatus("busy");
 
       current = "approve0";
-      await approveExact("approve0", CONTRACTS.usdc as `0x${string}`, a0);
+      await approveExact(walletClient, "approve0", CONTRACTS.usdc as `0x${string}`, a0);
       current = "approve1";
-      await approveExact("approve1", CONTRACTS.weth as `0x${string}`, a1);
+      await approveExact(walletClient, "approve1", CONTRACTS.weth as `0x${string}`, a1);
 
       current = "add";
       stepper.activate("add");
@@ -123,7 +126,9 @@ export function useLiquidity(onDone?: () => void) {
   }
 
   async function runRemove(params: { shares: bigint; valueUsdc: number; amount0: number; amount1: number }) {
-    if (!address || !walletClient || !publicClient) return;
+    if (!address || !publicClient) return;
+    const walletClient = await getSigner();
+    if (!walletClient) return;
     let current = "remove";
     try {
       stepper.begin([{ key: "remove", label: "Remove liquidity" }]);

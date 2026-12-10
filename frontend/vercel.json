@@ -4,7 +4,8 @@
     { "source": "/docs/detector", "destination": "/docs/how-it-works", "permanent": true },
     { "source": "/docs/pricing", "destination": "/docs/how-it-works", "permanent": true },
     { "source": "/docs/swap-lifecycle", "destination": "/docs/how-it-works", "permanent": true },
-    { "source": "/docs/design-choices", "destination": "/docs/trust", "permanent": true }
+    { "source": "/docs/design-choices", "destination": "/docs/trust", "permanent": true },
+    { "source": "/security", "destination": "/docs/security", "permanent": false }
   ],
   "rewrites": [{ "source": "/((?!_vercel/).*)", "destination": "/index.html" }],
   "headers": [

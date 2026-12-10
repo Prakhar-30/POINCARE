@@ -53,6 +53,7 @@ export function App() {
           <Route path="/app" element={<Suspense fallback={<div className="min-h-screen" style={{ background: "var(--app-bg)" }} />}><AppRoute /></Suspense>} />
           <Route path="/docs" element={<Docs />} />
           <Route path="/docs/:slug" element={<Docs />} />
+          <Route path="/security" element={<Navigate to="/docs/security" replace />} />
           <Route path="/developers" element={<OldDocsRedirect />} />
           <Route path="/developers/:slug" element={<OldDocsRedirect />} />
           <Route path="*" element={<Navigate to="/" replace />} />
