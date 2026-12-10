@@ -12,6 +12,9 @@ export const SECURITY_PATH = "/docs/security";
 /** The app status bar, as its parts. The last part is the link to SECURITY_PATH. */
 export const STATUS_BAR_PARTS = ["Testnet", "Pre-audit scan by Olympix", "Scoped review by SFS-Labs"] as const;
 export const STATUS_BAR_LINK = "View security details";
+/** Phones: the same bar in one line, so it does not push the trade and deposit forms off-screen. */
+export const STATUS_BAR_SHORT = "Testnet · Not fully audited";
+export const STATUS_BAR_LINK_SHORT = "Details";
 export const STATUS_BAR_TEXT = `${STATUS_BAR_PARTS.join(" · ")} · ${STATUS_BAR_LINK}`;
 
 /** One line under the swap and add-liquidity buttons. The link text follows it. */

@@ -551,10 +551,9 @@ kbd,
 }
 .security-bar-icon {
   color: var(--lav-ink);
-  margin-top: 2px;
 }
-@media (min-width: 640px) {
-  .security-bar-icon { margin-top: 0; }
+@media (max-width: 639px) {
+  .security-bar { font-size: 13px; padding: 4px 0; }
 }
 .security-bar-sep {
   color: var(--text-3);
@@ -851,11 +850,10 @@ kbd,
   right: 0;
   bottom: 0;
   z-index: 60;
-  /* near-solid: content scrolling under a translucent bar read as part of the bar */
+  /* solid, no backdrop blur: content scrolling under a translucent bar read as part of the bar
+     (with the blur on, text showed through even at 97% opacity) */
   background: var(--bottom-nav-bg);
   box-shadow: 0 -4px 16px rgba(20, 16, 35, 0.06);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
   border-top: 1px solid var(--nav-border);
   padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
 }

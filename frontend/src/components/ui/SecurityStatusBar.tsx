@@ -1,7 +1,7 @@
 import { Fragment, useState } from "react";
 import { Link } from "react-router-dom";
 import { Icon } from "@/components/ui/Icon";
-import { SECURITY_PATH, STATUS_BAR_KEY, STATUS_BAR_LINK, STATUS_BAR_PARTS } from "@/config/security";
+import { SECURITY_PATH, STATUS_BAR_KEY, STATUS_BAR_LINK, STATUS_BAR_LINK_SHORT, STATUS_BAR_PARTS, STATUS_BAR_SHORT } from "@/config/security";
 
 // sessionStorage, not localStorage: a dismissal should last this visit only, so the bar returns in
 // a new session. The key carries a fingerprint of the text, so new wording shows again at once.
@@ -21,9 +21,18 @@ export function SecurityStatusBar() {
 
   return (
     <section aria-label="Security status" className="security-bar">
-      <div className="mx-auto flex items-start sm:items-center gap-2 px-4 sm:px-6" style={{ maxWidth: 1600 }}>
+      <div className="mx-auto flex items-center gap-2 px-4 sm:px-6" style={{ maxWidth: 1600 }}>
         <Icon name="shield" size={16} aria-hidden="true" className="shrink-0 security-bar-icon" />
-        <p className="flex-1 min-w-0" style={{ margin: 0 }}>
+        {/* phones: one line, the full wording is one tap away */}
+        <p className="sm:hidden flex-1 min-w-0" style={{ margin: 0 }}>
+          <span className="whitespace-nowrap">{STATUS_BAR_SHORT}</span>
+          <span aria-hidden="true" className="security-bar-sep"> · </span>
+          <Link to={SECURITY_PATH} className="security-bar-link whitespace-nowrap" aria-label={STATUS_BAR_LINK}>
+            {STATUS_BAR_LINK_SHORT}
+            <Icon name="arrowRight" size={14} aria-hidden="true" />
+          </Link>
+        </p>
+        <p className="hidden sm:block flex-1 min-w-0" style={{ margin: 0 }}>
           {/* each part stays whole; the line may break only at the separators */}
           {STATUS_BAR_PARTS.map((part) => (
             <Fragment key={part}>

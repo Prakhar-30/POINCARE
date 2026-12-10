@@ -169,6 +169,19 @@ export function Pool() {
   );
 
   // ------------------------------------------------------------------ ticket
+  // Phones show no ticker above the form, so the facts a depositor weighs ride in its summary.
+  const liveSpread = Math.max(s.spreadZeroForOne, s.spreadOneForZero);
+  const poolFacts = (
+    <>
+      <Detail label="Base fee" value={fmtPct(s.fee)} />
+      <Detail label="Trend spread now" value={
+        <span className="rounded-full px-2" style={{ fontWeight: 650, lineHeight: "22px", color: liveSpread > 0 ? "var(--honey-ink)" : "var(--up-ink)", background: liveSpread > 0 ? "var(--warn-bg)" : "var(--green-bg)" }}>
+          {liveSpread > 0 ? `+${fmtPct(liveSpread)} on ${s.spreadZeroForOne > 0 ? "buys" : "sells"}` : "None charged"}
+        </span>} />
+      <Detail label="LVR kept for LPs" value={!totals ? "—" : totals.swap_count > 0 ? <span style={{ color: "var(--green-label)" }}>{fmtUsd(totals.lvr_avoided, { compact: true })}</span> : "—"} />
+    </>
+  );
+
   const ticket = (
     <section className="card min-w-0 flex flex-col" aria-labelledby="ticket-title" style={{ padding: 0, height: narrow ? undefined : "100%" }}>
       <h2 id="ticket-title" className="sr-only">Manage liquidity</h2>
@@ -186,8 +199,8 @@ export function Pool() {
         </div>
       </div>
       {mode === "add"
-        ? <AddPanel price={price} bal={bal} lp={lp} pinned={!narrow} />
-        : <RemovePanel pos={pos} lp={lp} pinned={!narrow} />}
+        ? <AddPanel price={price} bal={bal} lp={lp} pinned={!narrow} sticky={narrow} facts={mobile ? poolFacts : undefined} />
+        : <RemovePanel pos={pos} lp={lp} pinned={!narrow} sticky={narrow} />}
     </section>
   );
 
@@ -349,10 +362,12 @@ export function Pool() {
     <>
       <TxSteps stepper={lp.stepper} title={mode === "add" ? "Adding liquidity" : "Removing liquidity"} />
       <div className="px-3 sm:px-4 pt-4 pb-8 flex flex-col" style={{ gap: 12 }}>
-        {ticker}
+        {/* phones: the deposit form first, fitting one screen with its button; the pool stats follow */}
+        {!mobile && ticker}
         {narrow ? (
           <>
             {ticket}
+            {mobile && ticker}
             {chartCard}
           </>
         ) : (
@@ -379,16 +394,18 @@ function Cell({ label, children }: { label: string; children: ReactNode }) {
 const Divider = () => <span aria-hidden="true" className="ticker-div" />;
 
 /** Ticket body that scrolls if it must, with the action pinned beneath it on wide layouts. */
-function TicketBody({ pinned, children, footer }: { pinned: boolean; children: ReactNode; footer: ReactNode }) {
+function TicketBody({ pinned, sticky, children, footer }: { pinned: boolean; sticky?: boolean; children: ReactNode; footer: ReactNode }) {
   return (
     <div className={pinned ? "flex flex-col flex-1 min-h-0" : "flex flex-col"}>
       <div className={pinned ? "flex-1 min-h-0 overflow-y-auto" : undefined} style={{ padding: "14px 16px 10px" }}>{children}</div>
-      <div style={{ padding: "10px 16px 16px", borderTop: "1px solid var(--divider)" }}>{footer}</div>
+      {/* stacked layouts: the button rides the screen's bottom edge above the tab bar, as on Trade */}
+      <div style={{ padding: "10px 16px 14px", borderTop: "1px solid var(--divider)",
+        ...(sticky ? { position: "sticky" as const, bottom: "var(--bottom-nav, 0px)", zIndex: 5, background: "var(--surface)", borderRadius: "0 0 var(--r-card) var(--r-card)", boxShadow: "0 -8px 18px rgba(20,18,45,.07)" } : {}) }}>{footer}</div>
     </div>
   );
 }
 
-function AddPanel({ price, bal, lp, pinned }: { price: number; bal: ReturnType<typeof useBalances>; lp: ReturnType<typeof useLiquidity>; pinned: boolean }) {
+function AddPanel({ price, bal, lp, pinned, sticky, facts }: { price: number; bal: ReturnType<typeof useBalances>; lp: ReturnType<typeof useLiquidity>; pinned: boolean; sticky?: boolean; facts?: ReactNode }) {
   const [usdc, setUsdc] = useState("3000");
   const [weth, setWeth] = useState(price > 0 ? (3000 / price).toFixed(4) : "1");
 
@@ -429,6 +446,7 @@ function AddPanel({ price, bal, lp, pinned }: { price: number; bal: ReturnType<t
       onSubmit={(e) => { e.preventDefault(); if (!disabled) void onAdd(); }}>
     <TicketBody
       pinned={pinned}
+      sticky={sticky}
       footer={
         !isConnected ? <>
           <ConnectCta label="Connect wallet to add liquidity" />
@@ -457,14 +475,14 @@ function AddPanel({ price, bal, lp, pinned }: { price: number; bal: ReturnType<t
       <dl className="mt-3.5 flex flex-col gap-2 pt-3" style={{ borderTop: "1px solid var(--divider)" }}>
         <Detail label="Deposit value" value={fmtUsd(valueUsdc, { dp: 2, compact: valueUsdc >= 1e6 })} />
         <Detail label="Pool ratio" value={`${fmtUsd(price)} / WETH`} />
-        <Detail label="Added at" value="Current reserve ratio" />
+        {facts ?? <Detail label="Added at" value="Current reserve ratio" />}
       </dl>
     </TicketBody>
     </form>
   );
 }
 
-function RemovePanel({ pos, lp, pinned }: { pos: ReturnType<typeof usePosition>; lp: ReturnType<typeof useLiquidity>; pinned: boolean }) {
+function RemovePanel({ pos, lp, pinned, sticky }: { pos: ReturnType<typeof usePosition>; lp: ReturnType<typeof useLiquidity>; pinned: boolean; sticky?: boolean }) {
   const [pct, setPct] = useState(50);
   const { isConnected } = useAccount();
 
@@ -499,6 +517,7 @@ function RemovePanel({ pos, lp, pinned }: { pos: ReturnType<typeof usePosition>;
   return (
     <TicketBody
       pinned={pinned}
+      sticky={sticky}
       footer={
         <button type="button" onClick={onRemove} disabled={disabled} aria-busy={busy} className="btn btn-negative btn-lg btn-block">
           {busy && <Icon name="spinner" size={17} className="animate-spin" aria-hidden="true" />}

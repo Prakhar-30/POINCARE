@@ -25,8 +25,7 @@ export const TABS: { id: Tab; label: string; icon: IconName }[] = [
 
 /**
  * Top bar. What it carries depends on the room it has, so nothing is ever pushed off-screen:
- *   phones (<640)      logo · section title over the network · theme · wallet; the tabs move to
- *                      the bottom bar (BottomNav), so the title says where you are
+ *   phones (<640)      logo · network chip · theme · wallet; the tabs move to the bottom bar (BottomNav)
  *   tablets (640-1023) icon tabs
  *   1024+              labelled tabs
  *   1280+              command-menu trigger and chain chip
@@ -54,15 +53,13 @@ export function TopNav({ tab, setTab, openMenu }: { tab: Tab; setTab: (t: Tab) =
         </div>
       </Link>
 
+      {/* phones: the network the app signs on, as the chip desktop shows at 1280+. Not the section
+          name: the bottom bar already says where you are. */}
       {mobile && (
-        <div className="min-w-0 flex-1 flex flex-col justify-center" style={{ lineHeight: 1.15 }}>
-          <span className="font-display truncate" style={{ fontSize: 17, fontWeight: 650, letterSpacing: "-0.02em", color: "var(--lx-ink)" }}>
-            {TABS.find((t) => t.id === tab)?.label}
-          </span>
-          <span className="flex items-center gap-1.5 truncate" style={{ fontSize: 12, fontWeight: 600, color: "var(--text-3)" }}>
-            <span aria-hidden="true" className="shrink-0" style={{ width: 6, height: 6, borderRadius: 99, background: "var(--lav)" }} />
-            <span className="truncate">{CHAIN_NAME}</span>
-          </span>
+        <div className="min-w-0 flex items-center gap-1.5 rounded-full px-2.5"
+          style={{ minHeight: 30, fontSize: 12, fontWeight: 600, color: "var(--text-2)", background: "var(--surface)", border: "1px solid var(--nav-border)" }}>
+          <span aria-hidden="true" className="shrink-0" style={{ width: 7, height: 7, borderRadius: 99, background: "var(--up)" }} />
+          <span className="truncate">{CHAIN_NAME}</span>
         </div>
       )}
 
