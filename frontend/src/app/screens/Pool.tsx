@@ -20,6 +20,7 @@ import { TxSteps } from "@/components/ui/TxSteps";
 import { track } from "@/lib/telemetry";
 import { useAccount } from "wagmi";
 import { ConnectCta } from "@/components/ui/ConnectCta";
+import { InlineSecurityNotice } from "@/components/ui/InlineSecurityNotice";
 import { useIsMobile, useIsNarrow } from "@/hooks/useMediaQuery";
 
 /**
@@ -429,9 +430,10 @@ function AddPanel({ price, bal, lp, pinned }: { price: number; bal: ReturnType<t
     <TicketBody
       pinned={pinned}
       footer={
-        !isConnected ? (
+        !isConnected ? <>
           <ConnectCta label="Connect wallet to add liquidity" />
-        ) : <>
+          <InlineSecurityNotice />
+        </> : <>
           <button type="submit" disabled={disabled} aria-busy={busy} className="btn btn-positive btn-lg btn-block">
             {busy && <Icon name="spinner" size={17} className="animate-spin" aria-hidden="true" />}
             {lp.status === "success" && <Icon name="check" size={17} aria-hidden="true" />}
@@ -443,6 +445,7 @@ function AddPanel({ price, bal, lp, pinned }: { price: number; bal: ReturnType<t
               {faucet.minting ? "Minting test tokens…" : "Get free test tokens: 50k USDC + 20 WETH"}
             </button>
           )}
+          <InlineSecurityNotice />
         </>
       }
     >

@@ -316,7 +316,10 @@ function Article({ page, titleRef }: { page: DocPage; titleRef: RefObject<HTMLHe
         </nav>
         <p className="lx-meta flex flex-wrap items-center justify-between gap-3" style={{ marginTop: 28, paddingTop: 16, borderTop: "1px solid var(--lx-line)" }}>
           <span>Unichain Sepolia · chain 1301 · testnet</span>
-          <Link to="/app" className="lx-link">Launch app</Link>
+          <span className="flex items-center gap-4">
+            <Link to="/docs/security" className="lx-link">Security</Link>
+            <Link to="/app" className="lx-link">Launch app</Link>
+          </span>
         </p>
       </main>
 

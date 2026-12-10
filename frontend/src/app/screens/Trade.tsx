@@ -24,6 +24,7 @@ import { DcaTicket, type DcaPrefill } from "@/components/ui/DcaTicket";
 import { ConnectCta } from "@/components/ui/ConnectCta";
 import { track } from "@/lib/telemetry";
 import { DcaOrders } from "@/components/ui/DcaOrders";
+import { InlineSecurityNotice } from "@/components/ui/InlineSecurityNotice";
 
 /**
  * The Trade screen as an exchange terminal: ticker bar, chart, book, ticket - the layout every
@@ -458,6 +459,7 @@ export function Trade() {
             )}
           </div>
         )}
+        <InlineSecurityNotice />
         </div>
       </form>
       )}

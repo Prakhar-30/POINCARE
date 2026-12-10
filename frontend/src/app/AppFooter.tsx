@@ -5,6 +5,7 @@ import { TokenIcon } from "@/components/ui/TokenIcon";
 import { useFaucet } from "@/hooks/useSwap";
 import { CONTRACTS, EXPLORER, CHAIN_NAME } from "@/config/contracts";
 import { shorten } from "@/lib/format";
+import { SECURITY_PATH } from "@/config/security";
 
 function ExplorerLink({ label, address }: { label: string; address: string }) {
   return (
@@ -85,9 +86,14 @@ export function AppFooter() {
 
         <div className="mt-5 flex flex-wrap items-center justify-between gap-4">
           <FaucetButton />
-          <Link to="/docs" className="btn btn-secondary btn-sm">
-            <Icon name="layers" size={14} aria-hidden="true" /> Build on Poincaré · Docs
-          </Link>
+          <div className="flex flex-wrap items-center gap-2">
+            <Link to={SECURITY_PATH} className="btn btn-secondary btn-sm">
+              <Icon name="shield" size={14} aria-hidden="true" /> Security
+            </Link>
+            <Link to="/docs" className="btn btn-secondary btn-sm">
+              <Icon name="layers" size={14} aria-hidden="true" /> Build on Poincaré · Docs
+            </Link>
+          </div>
         </div>
       </div>
     </footer>

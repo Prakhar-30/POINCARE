@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { A, B, Callout, CardGrid, DocLink, H2, P, SiteLink, Table, Ul } from "./ui";
 import { REPO, repoFile } from "./links";
+import { SECURITY_PAGE } from "./securityPage";
 import { ArbBarsIllustration, CompareIllustration, GuaranteesIllustration, IdeaIllustration, SidesIllustration } from "./understandFigures";
 
 /**
@@ -129,7 +130,7 @@ export const UNDERSTAND_PAGES: Page[] = [
           <li><B>Olympix</B>, sponsored by the Uniswap Foundation Security Fund: nine findings, none high, all fixed.</li>
           <li><B>SFS-Labs</B>, an independent scoped review: no critical, high or medium issues; the low findings fixed.</li>
         </Ul>
-        <P>Neither is a full audit. The contracts are open source on <A href={REPO}>GitHub</A>.</P>
+        <P>Neither is a full audit. What each covered, and the full findings: <DocLink to="security">Security</DocLink>. The contracts are open source on <A href={REPO}>GitHub</A>.</P>
 
         <H2>Limits you should know</H2>
         <Ul>
@@ -217,4 +218,7 @@ export const UNDERSTAND_PAGES: Page[] = [
       </>
     ),
   },
+
+  // ------------------------------------------------------------------------------------------
+  { ...SECURITY_PAGE, group: GROUP },
 ];
