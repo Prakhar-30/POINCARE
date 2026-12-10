@@ -139,7 +139,7 @@ plain MVP and full-feature: deep base + vol fee + adaptive detector — 128k cal
   Huber clip (`clipWad`, injected; absolute units in fixed mode, σ-units in adaptive mode) bounds
   any single block's influence on the signal, σ̂ AND the evidence. Doubles as the σ-inflation
   guard for the adaptive mode (σ̂ can grow at most a clip-bounded factor per block).
-- **V1. Adaptive-mode (v2) manipulation-cost bound (README §9.2).** 🟠 The adaptive detector is
+- **V1. Adaptive-mode (v2) manipulation-cost bound.** 🟠 The adaptive detector is
   implemented, tested (incl. the σ-inflation sim) and backtested, but the *quantitative*
   worst-case bound for σ-driven attacks (inflate-to-blind / suppress-to-trigger) has not been
   derived analytically. Fine for the testnet demo (which deploys the absolute mode); required
@@ -254,7 +254,7 @@ Implemented, with one deviation and one simplification worth recording.
 Closes the long-standing "real-data calibration" item (F/§10.1). Four calendar years of ETH/USDC,
 2022-09-19 to 2026-09-18, 7,776 four-hour closes, every parameter swept one at a time against the
 deployed configuration with everything else held. Harness: `test/optimal/GammaFourYear.t.sol`.
-Headline numbers, figures and the full reasoning live in README §9.3; this section records the
+Headline numbers and how the study is run are in [`BACKTESTING.md`](../BACKTESTING.md); this section records the
 decisions and the things that went wrong.
 
 **Two parameters changed.**

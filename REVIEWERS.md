@@ -74,7 +74,8 @@ LVR stays at or below constant product throughout, which the test asserts.
 The longer study is **four years of real ETH/USDC** (2022-09 to 2026-09, 7,776 four-hour bars),
 which the deployed configuration comes from: **+644 bps of LP value against a 30 bps pool**, 32%
 less taken by arbitrageurs, and ahead in every one of the four years
-(`test/optimal/GammaFourYear.t.sol`, README §9.3 and §9.4). Numbers and caveats:
+(`test/optimal/GammaFourYear.t.sol`). How each study is run, and its limits:
+[`BACKTESTING.md`](BACKTESTING.md). Further numbers and caveats:
 [`analysis/simulation/SIMULATION.md`](analysis/simulation/SIMULATION.md),
 [`analysis/backtest/BACKTEST.md`](analysis/backtest/BACKTEST.md).
 

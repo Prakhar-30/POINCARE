@@ -160,7 +160,7 @@ correct side.
 
 For N-2, the question was whether a binding limit would serve LPs better, so it was measured.
 Four years of real ETH/USDC (7,776 four-hour bars, $2M seeded, LP value marked at the external
-price), at the deployed gate, changing only `dMax`:
+price; method in [`BACKTESTING.md`](./BACKTESTING.md)), at the deployed gate, changing only `dMax`:
 
 | `dMax` | LP value | vs deployed |
 |---|---:|---:|

@@ -1,5 +1,9 @@
 # Poincaré: Back-test & manipulation-cost study (milestone 6)
 
+> **Published results:** the figures we publish, and how each study is run, are in
+> [`BACKTESTING.md`](../../BACKTESTING.md). This file is the detailed engineering record behind them; where a number
+> here differs, it predates the current deployed configuration and `BACKTESTING.md` is current.
+
 The headline deliverable (CLAUDE.md §6, §9.5): replay a price path through the assembled
 detector + curve and quantify the edge: **LVR reduction vs constant-product and vs a vol-fee
 baseline**, plus detection delay, false-alarm behaviour, and the **§4.2 manipulation-cost
