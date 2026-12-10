@@ -36,7 +36,7 @@ export function useSigner() {
     } catch {
       toast.error(
         "Wallet not responding",
-        "Your wallet shows as connected but did not answer. Open your wallet app and try again, or disconnect from the Dashboard and reconnect.",
+        "Your wallet shows as connected but did not answer. Open your wallet app and try again, or disconnect from the wallet menu at the top and reconnect.",
       );
       return undefined;
     }

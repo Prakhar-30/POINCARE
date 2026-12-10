@@ -18,7 +18,7 @@
 
   /* chrome */
   --nav-bg: rgba(255, 255, 255, 0.78);
-  --bottom-nav-bg: rgba(255, 255, 255, 0.97);
+  --bottom-nav-bg: #ffffff;
   --nav-border: #ebe6f3;
   --nav-pill: #eeebf6;
   --track: #f1edf7;
@@ -115,7 +115,7 @@
   --divider-2: #241f31;
 
   --nav-bg: rgba(22, 19, 31, 0.82);
-  --bottom-nav-bg: rgba(22, 19, 31, 0.97);
+  --bottom-nav-bg: rgb(22, 19, 31);
   --nav-border: #2e2940;
   --nav-pill: #221e30;
   --track: #2a2539;
