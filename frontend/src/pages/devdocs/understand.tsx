@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { A, B, Callout, CardGrid, DocLink, H2, P, SiteLink, Table, Ul } from "./ui";
-import { REPO } from "./links";
+import { REPO, repoFile } from "./links";
 import { ArbBarsIllustration, CompareIllustration, GuaranteesIllustration, IdeaIllustration, SidesIllustration } from "./understandFigures";
 
 /**
@@ -117,7 +117,7 @@ export const UNDERSTAND_PAGES: Page[] = [
         </Ul>
 
         <H2>The evidence</H2>
-        <P>These are back-tests on historical prices, not live trading results.</P>
+        <P>These are back-tests on historical prices, not live trading results. <DocLink to="results">How results are measured</DocLink> explains the data, the pools compared and the limits of each study.</P>
         <ArbBarsIllustration />
         <Table head={["Study", "Result"]} rows={[
           ["Four years of real ETH/USDC, a $2M position", "LPs finish $185,167 ahead of a normal 30 bps pool, and ahead in each of the four years. Arbitrageurs take 32% less."],
@@ -141,11 +141,79 @@ export const UNDERSTAND_PAGES: Page[] = [
 
         <H2>Go deeper</H2>
         <CardGrid items={[
+          { to: "results", title: "How results are measured", body: "The data, the comparisons and the limits behind every figure.", icon: "gauge" },
           { to: "how-it-works", title: "How Poincaré works", body: "The problem, the idea, and who pays.", icon: "spark" },
           { to: "safety", title: "Safety", body: "What the tools can and cannot do with your funds.", icon: "shield" },
           { to: "contracts", title: "Contracts", body: "Addresses on Unichain Sepolia.", icon: "lock" },
-          { to: "regime", title: "The pool's state", body: "Read it from the SDK, the API or an agent.", icon: "wave" },
         ]} />
+      </>
+    ),
+  },
+
+  // ------------------------------------------------------------------------------------------
+  {
+    slug: "results",
+    group: GROUP,
+    title: "How results are measured",
+    lede: "Every figure we publish comes from one of three studies: an on-chain replay on the live testnet pool, a four-year backtest, and a twelve-month backtest against a fee that costs traders the same. Here is how each one works and where it stops.",
+    keywords: "results backtest back-test method methodology replay evidence data comparison lp value limits",
+    body: () => (
+      <>
+        <Callout kind="note" title="Not live trading">None of these is a record of trading with real funds. Poincaré runs on Unichain Sepolia, a test network.</Callout>
+
+        <H2>1. The on-chain replay</H2>
+        <P>After the contract was deployed on 26 October 2026, we replayed real Binance ETH/USDC prices from October 2022 to November 2026, one step per day, as real swaps through the deployed contract and the canonical Uniswap v4 pool manager. This is what the <SiteLink to="/app?tab=analytics">Analytics</SiteLink> page shows, and why its chart starts in 2022: each replayed trade carries the date of the price it reproduces.</P>
+        <P>"Extra earned by LPs" adds up the spread the pool charged trades that pushed with a trend. A plain Uniswap pool charges no such spread, so it is income on top of the normal fees.</P>
+        <Table head={["As of 10 December 2026", ""]} rows={[
+          ["Swaps", "1,490"],
+          ["Volume", "$48.5M"],
+          ["Extra earned by LPs", "$502,364"],
+          ["Volume that paid extra", "22.9%"],
+        ]} />
+        <Ul>
+          <li><B>Test tokens.</B> The dollar amounts are not real money.</li>
+          <li><B>The replay places the trades.</B> It makes up 99.6% of the volume; real traders would choose when and where to trade.</li>
+          <li><B>No side-by-side pool.</B> This counts what the pool charged. The two backtests below make the comparison.</li>
+        </Ul>
+
+        <H2>2. Four years of ETH/USDC</H2>
+        <P><B>The question:</B> over four years of real prices, is an LP position worth more in Poincaré than in an ordinary Uniswap pool?</P>
+        <Ul>
+          <li><B>Data:</B> Binance ETH/USDC four-hour closes, September 2022 to September 2026, 7,776 bars.</li>
+          <li><B>Pools:</B> the same $2,000,000 position in an ordinary 0.05% pool, an ordinary 0.30% pool, and Poincaré with its deployed settings.</li>
+          <li><B>Each bar:</B> one ordinary trader places the same trade in every pool, and trades less where it costs more. Then an arbitrageur brings each pool back to the market price whenever that pays after the pool's charges.</li>
+          <li><B>Score:</B> each position is valued at the market price at the end. That one number nets fees, spread kept, arbitrage losses and the effect of holding the assets.</li>
+          <li><B>Fairness:</B> identical prices and orders in every pool, each year also run on its own from a fresh start, and settings compared only at the same average cost to traders.</li>
+        </Ul>
+        <Table head={["Pool", "LP value at the end", "Taken by arbitrageurs", "vs 0.30% pool"]} rows={[
+          ["Ordinary pool, 0.05%", "$2,783,380", "$473,696", "−3.09%"],
+          ["Ordinary pool, 0.30%", "$2,872,414", "$387,110", "—"],
+          ["Poincaré", "$3,057,581", "$264,835", "+6.44%"],
+        ]} />
+        <P>Poincaré is also ahead in each of the four years when they are run separately.</P>
+
+        <H2>3. Twelve months, at the same cost to traders</H2>
+        <P><B>The question:</B> any extra charge cuts what arbitrageurs take. If Poincaré and a conventional fee cost traders the same, which leaves LPs better off?</P>
+        <Ul>
+          <li><B>Data:</B> Binance ETH/USDC four-hour closes, September 2025 to September 2026.</li>
+          <li><B>Where it runs:</B> on the real Uniswap v4 contracts, with the actual hook, so every trade is a real swap.</li>
+          <li><B>The rival:</B> a fee that rises with volatility and is charged on every trade, sized so traders pay the same as in Poincaré ($4,535 against $4,529).</li>
+          <li><B>Out-of-sample:</B> the trend sensitivity was set on the first six months only, and the second six months are reported separately. Two later settings came from the four-year study, which overlaps this year.</li>
+        </Ul>
+        <Table head={["", "Poincaré", "Volatility fee"]} rows={[
+          ["LP value gained vs a plain pool", "+$34,032", "+$23,401"],
+          ["Arbitrage reduced vs a plain pool", "4.67%", "5.66%"],
+        ]} />
+        <P>At the same cost to traders, Poincaré keeps 45% more value for LPs. The volatility fee cuts raw arbitrage slightly more, because it charges every trade. Poincaré charges only the trades taking value from LPs.</P>
+
+        <H2>Limits</H2>
+        <Ul>
+          <li><B>Four-hour bars, not blocks.</B> The contract updates every block; the backtests are coarser.</li>
+          <li><B>How much traders react to the fee is assumed</B> from research, not yet fitted to live users.</li>
+          <li><B>One pair.</B> Every study uses ETH/USDC.</li>
+          <li><B>History is not a forecast.</B> Not investment advice.</li>
+        </Ul>
+        <P>The full write-up, with year-by-year figures and the commands to reproduce each study, is <A href={repoFile("BACKTESTING.md")}>BACKTESTING.md</A> on GitHub.</P>
       </>
     ),
   },

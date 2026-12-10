@@ -1,5 +1,9 @@
 # Poincaré: comparative simulation on a Sepolia Uniswap v4 fork
 
+> **Published results:** the figures we publish, and how each study is run, are in
+> [`BACKTESTING.md`](../../BACKTESTING.md). This file is the detailed engineering record behind them; where a number
+> here differs, it predates the current deployed configuration and `BACKTESTING.md` is current.
+
 A WETH/USDC stress test run against the **real Uniswap v4 `PoolManager` deployed on Sepolia**
 (forked locally with Anvil), comparing two otherwise-identical pools and producing the graphs in
 [`public/sim/`](../../public/sim).

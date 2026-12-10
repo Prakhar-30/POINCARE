@@ -453,7 +453,7 @@ function Evidence() {
 }
 
 function Arbitrage() {
-  // Four-year replay, $2,000,000 position, arbitrage extracted (README, "Four years of real data").
+  // Four-year replay, $2,000,000 position, arbitrage extracted (BACKTESTING.md, "The four-year backtest").
   const rows = [
     { l: "Normal pool, 5 bps fee", v: 473_696, c: "var(--faint)" },
     { l: "Normal pool, 30 bps fee", v: 387_110, c: "var(--faint)" },
