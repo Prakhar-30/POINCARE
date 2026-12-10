@@ -851,7 +851,9 @@ kbd,
   right: 0;
   bottom: 0;
   z-index: 60;
-  background: var(--nav-bg);
+  /* near-solid: content scrolling under a translucent bar read as part of the bar */
+  background: var(--bottom-nav-bg);
+  box-shadow: 0 -4px 16px rgba(20, 16, 35, 0.06);
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
   border-top: 1px solid var(--nav-border);

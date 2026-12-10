@@ -1,4 +1,4 @@
-import { useAccount } from "wagmi";
+import { useAccount, useDisconnect } from "wagmi";
 import { ConnectCta } from "@/components/ui/ConnectCta";
 import { useMemo, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
@@ -204,6 +204,7 @@ function AccountBar({
   onToggleHide: () => void;
 }) {
   const [copied, setCopied] = useState(false);
+  const { disconnect } = useDisconnect();
   const addr = address ?? "";
   const copy = async () => {
     try {
@@ -264,6 +265,13 @@ function AccountBar({
           <Link to={{ search: "?tab=trade&mode=dca" }} onClick={goTop} className="btn btn-secondary btn-sm" title="Recurring buys and TWAP that skip the trend spread">
             <Icon name="layers" size={14} aria-hidden="true" /> DCA
           </Link>
+          {/* The wallet menu in the top bar also disconnects, but on phones it is only an avatar,
+              so the account card says it in words. Also the way out of a stale wallet session. */}
+          {addr && (
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => disconnect()} style={{ color: "var(--text-2)" }}>
+              Disconnect
+            </button>
+          )}
         </div>
       </div>
 

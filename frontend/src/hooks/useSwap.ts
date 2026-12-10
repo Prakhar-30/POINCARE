@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
-import { useAccount, usePublicClient, useWalletClient } from "wagmi";
-import { useConnectModal } from "@rainbow-me/rainbowkit";
+import { useAccount, usePublicClient } from "wagmi";
+import { useSigner } from "@/hooks/useSigner";
 import { CONTRACTS, ERC20_ABI, EXPLORER, FAUCET_ABI, POOL_KEY, ROUTER_ABI, hasFaucet } from "@/config/contracts";
 import { recordSwap } from "@/lib/db";
 import { resolveGas, GAS, nextNonce, waitForSuccess } from "@/lib/gas";
@@ -18,7 +18,7 @@ const erc20 = (address: `0x${string}`) => ({ address, abi: ERC20_ABI } as const)
 export function useSwap() {
   const { address } = useAccount();
   const publicClient = usePublicClient();
-  const { data: walletClient } = useWalletClient();
+  const { getSigner } = useSigner();
   const stepper = useStepper();
   const toast = useToast();
   const [status, setStatus] = useState<SwapStatus>("idle");
@@ -34,7 +34,9 @@ export function useSwap() {
 
   const swap = once(runSwap);
   async function runSwap(params: { amountIn: string; zeroForOne: boolean; minOutWei: bigint; quote: TradeQuote }) {
-    if (!address || !walletClient || !publicClient) return;
+    if (!address || !publicClient) return;
+    const walletClient = await getSigner();
+    if (!walletClient) return;
     const { amountIn, zeroForOne, minOutWei, quote } = params;
     const { inSym, outSym } = legsOf(zeroForOne);
     const tokenIn = (zeroForOne ? CONTRACTS.usdc : CONTRACTS.weth) as `0x${string}`;
@@ -132,9 +134,8 @@ export function useSwap() {
 export function useFaucet() {
   const { address } = useAccount();
   const publicClient = usePublicClient();
-  const { data: walletClient } = useWalletClient();
+  const { getSigner } = useSigner();
   const toast = useToast();
-  const { openConnectModal } = useConnectModal();
   const [minting, setMinting] = useState(false);
 
   const USDC_AMT = "50000";
@@ -145,16 +146,14 @@ export function useFaucet() {
   const inFlight = useRef(false);
 
   async function mint() {
-    if (!address || !walletClient || !publicClient) {
-      // Signed out: every "Get test tokens" button doubles as a way in.
-      if (openConnectModal) openConnectModal();
-      else toast.error("Connect a wallet", "Connect your wallet to get test tokens.");
-      return;
-    }
     if (inFlight.current) return;
     inFlight.current = true;
     setMinting(true);
     try {
+      // Signed out: every "Get test tokens" button doubles as a way in (getSigner opens the
+      // connect modal). Connected but the wallet is asleep: getSigner says so.
+      const walletClient = await getSigner();
+      if (!walletClient || !address || !publicClient) return;
       if (hasFaucet) {
         // One transaction, one wallet confirmation: the faucet mints both tokens.
         const faucet = CONTRACTS.faucet as `0x${string}`;

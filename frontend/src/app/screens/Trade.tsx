@@ -18,7 +18,7 @@ import { TokenIcon } from "@/components/ui/TokenIcon";
 import { PoolChart } from "@/components/ui/PoolChart";
 import { TxSteps } from "@/components/ui/TxSteps";
 import { CurveDepth, depthOf } from "@/components/ui/CurveDepth";
-import { useIsNarrow, useIsTablet, useMediaQuery } from "@/hooks/useMediaQuery";
+import { useIsMobile, useIsNarrow, useIsTablet, useMediaQuery } from "@/hooks/useMediaQuery";
 import { useParam } from "@/hooks/useParam";
 import { DcaTicket, type DcaPrefill } from "@/components/ui/DcaTicket";
 import { ConnectCta } from "@/components/ui/ConnectCta";
@@ -126,6 +126,7 @@ export function Trade() {
   const tape = useOnchainTape();
   const narrow = useIsNarrow();
   const tablet = useIsTablet();
+  const mobile = useIsMobile();
   const wide = useMediaQuery("(min-width: 1280px)");
 
   const last = series.points[series.points.length - 1];
@@ -522,9 +523,22 @@ export function Trade() {
     <>
       <TxSteps stepper={stepper} title={zeroForOne ? "Buying WETH" : "Selling WETH"} />
       <div className="px-3 sm:px-4 pt-4 pb-5 flex flex-col" style={{ gap: 12 }}>
-        <TickerBar s={s} risk={risk} ready={series.points.length > 0} spreadCap={cfg.kappaMax} />
+        {/* Phones: the ticket is the point of the screen, so the market collapses to one compact strip
+            (price, state, and which side pays a spread right now) and the full ticker moves below it. */}
+        {mobile ? (
+          <MarketStrip s={s} risk={risk} ready={series.points.length > 0} />
+        ) : (
+          <TickerBar s={s} risk={risk} ready={series.points.length > 0} spreadCap={cfg.kappaMax} />
+        )}
 
-        {tablet ? (
+        {mobile ? (
+          <div className="flex flex-col" style={{ gap: 12 }}>
+            {ticket}
+            <TickerBar s={s} risk={risk} ready={series.points.length > 0} spreadCap={cfg.kappaMax} details />
+            {panelCard}
+            {chartCard}
+          </div>
+        ) : tablet ? (
           // tablets: ticket and book side by side (the book is the ticket's price ladder), chart below
           <div className="flex flex-col" style={{ gap: 12 }}>
             <div className="grid items-start" style={{ gridTemplateColumns: "minmax(0,1fr) minmax(0,1fr)", gap: 12 }}>
@@ -561,22 +575,69 @@ export function Trade() {
 
 // ---------------------------------------------------------------------------------------
 
+function toneOf(risk: RiskState) {
+  return risk.level === "engaged"
+    ? { ink: "var(--honey-ink)", bg: "rgba(217,140,0,.13)", bar: "var(--honey-deep)" }
+    : risk.level === "watching"
+      ? { ink: "var(--lav-ink)", bg: "var(--lav-soft)", bar: "var(--lav-deep)" }
+      : { ink: "var(--up-ink)", bg: "var(--green-bg)", bar: "var(--up-deep)" };
+}
+
+/** Phones only: the market in one short card. The detector's state is read as what it means for
+ *  the next order, buy side and sell side each either paying a spread or not, so the trader sees
+ *  which direction costs more without decoding the trend gauge. */
+function MarketStrip({ s, risk, ready }: { s: PoolState; risk: RiskState; ready: boolean }) {
+  const tone = toneOf(risk);
+  const side = (label: string, sp: number) => {
+    const pays = sp > 0;
+    return (
+      <div className="flex items-center justify-between rounded-lg px-2.5" style={{ minHeight: 34, gap: 8,
+        background: pays ? "rgba(217,140,0,.13)" : "var(--green-bg)" }}>
+        <span style={{ fontSize: 12, fontWeight: 600, color: "var(--text-2)" }}>{label}</span>
+        <b style={{ fontSize: 13, color: pays ? "var(--honey-ink)" : "var(--up-ink)", whiteSpace: "nowrap" }}>
+          {s.loading ? <Skel w="5ch" /> : pays ? `+${fmtPct(sp)} spread` : "No spread"}
+        </b>
+      </div>
+    );
+  };
+  return (
+    <section className="card" aria-label="Market and pool state" style={{ padding: "10px 12px" }}>
+      <div className="flex items-center justify-between" style={{ gap: 10 }}>
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="flex shrink-0" aria-hidden="true">
+            <TokenIcon sym="WETH" size={22} />
+            <span style={{ marginLeft: -7 }}><TokenIcon sym="USDC" size={22} /></span>
+          </span>
+          <span className="font-display" style={{ fontSize: 15, fontWeight: 650, color: "var(--text)", whiteSpace: "nowrap" }}>WETH / USDC</span>
+          <span className="font-display" style={{ fontSize: 15, fontWeight: 650, color: "var(--text-2)", whiteSpace: "nowrap" }}>
+            {s.loading ? <Skel w="6ch" /> : s.price > 0 ? fmtNum(s.price, 2) : "—"}
+          </span>
+        </div>
+        <span className="shrink-0 rounded-full px-2 py-0.5" role="status" title={risk.detail}
+          style={{ fontSize: 12, fontWeight: 650, color: tone.ink, background: tone.bg, whiteSpace: "nowrap" }}>
+          {ready ? risk.label : "Reading…"}
+        </span>
+      </div>
+      <div className="grid grid-cols-2" style={{ gap: 6, marginTop: 8 }}>
+        {side("Buy WETH", s.spreadZeroForOne)}
+        {side("Sell WETH", s.spreadOneForZero)}
+      </div>
+    </section>
+  );
+}
+
 /** The exchange ticker bar, carrying the detector where an exchange carries its 24h stats. */
-function TickerBar({ s, risk, ready, spreadCap }: { s: PoolState; risk: RiskState; ready: boolean; spreadCap: number }) {
-  const tone =
-    risk.level === "engaged"
-      ? { ink: "var(--honey-ink)", bg: "rgba(217,140,0,.13)", bar: "var(--honey-deep)" }
-      : risk.level === "watching"
-        ? { ink: "var(--lav-ink)", bg: "var(--lav-soft)", bar: "var(--lav-deep)" }
-        : { ink: "var(--up-ink)", bg: "var(--green-bg)", bar: "var(--up-deep)" };
+function TickerBar({ s, risk, ready, spreadCap, details }: { s: PoolState; risk: RiskState; ready: boolean; spreadCap: number; details?: boolean }) {
+  const tone = toneOf(risk);
   const sideCost = (sp: number) => (sp > 0 ? { v: `+${fmtPct(sp)}`, c: "var(--honey-ink)" } : { v: "No spread", c: "var(--up-ink)" });
   const buy = sideCost(s.spreadZeroForOne);
   const sell = sideCost(s.spreadOneForZero);
 
   return (
-    <section className="card" aria-label="Market and pool state" style={{ padding: "10px 16px" }}>
+    <section className="card" aria-label={details ? "Pool details" : "Market and pool state"} style={{ padding: "10px 16px" }}>
+      {/* `details`: phones, under the ticket. The pair and price already sit in the strip above it. */}
       <div className="ticker ticker-lg">
-        <div className="ticker-lead">
+        {!details && <><div className="ticker-lead">
           <div className="flex items-center gap-2.5 min-w-0">
             <span className="flex shrink-0" aria-hidden="true">
               <TokenIcon sym="WETH" size={26} />
@@ -592,9 +653,9 @@ function TickerBar({ s, risk, ready, spreadCap }: { s: PoolState; risk: RiskStat
             <span style={{ display: "block", fontSize: 12, fontWeight: 600, color: "var(--muted)", fontFamily: "inherit" }}>Mid price</span>
           </div>
         </div>
-        <Divider />
+        <Divider /></>}
         <Cell label="Pool state">
-          <span className="rounded-full px-2 py-0.5" style={{ fontSize: 12, fontWeight: 650, color: tone.ink, background: tone.bg }} role="status"
+          <span className="rounded-full px-2 py-0.5" style={{ fontSize: 12, fontWeight: 650, color: tone.ink, background: tone.bg }} role={details ? undefined : "status"}
             title={risk.detail}>
             {ready ? risk.label : "Reading…"}
           </span>
