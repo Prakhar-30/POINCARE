@@ -143,7 +143,7 @@ It raised three points, all addressed:
   behaviour. `test_L2_zeroMidAfterEstablishedBaseline_retainsStateThenRecovers`.
 
 The reviewer's attribution and wording notes are applied: the reviewer is SFS-Labs, and public
-wording (README, the frontend strip) describes an independent scoped review, not an audit or
+wording (README, the app's security bar and security page) describes an independent scoped review, not an audit or
 certification.
 
 ### N-1 and N-2: the rate limit, and why it stays non-binding

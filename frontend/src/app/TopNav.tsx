@@ -39,8 +39,9 @@ export function TopNav({ tab, setTab, openMenu }: { tab: Tab; setTab: (t: Tab) =
       style={{
         height: 64,
         borderBottom: "1px solid var(--nav-border)",
-        background: "var(--nav-bg)",
-        backdropFilter: "blur(12px)",
+        // phones: solid, like the bottom bar (content showed through the translucent bar while scrolling)
+        background: mobile ? "var(--bottom-nav-bg)" : "var(--nav-bg)",
+        backdropFilter: mobile ? undefined : "blur(12px)",
       }}
     >
       <Link to="/" className="shrink-0 rounded-xl" aria-label="Poincaré home">

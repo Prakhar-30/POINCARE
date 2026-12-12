@@ -16,6 +16,7 @@ import { priceOf, type LpEvent, type SwapRow } from "@/lib/db";
 import { useIsNarrow } from "@/hooks/useMediaQuery";
 import { useParam } from "@/hooks/useParam";
 import { Icon } from "@/components/ui/Icon";
+import { liveRegimeOf, volumeStatOf } from "@/lib/regime";
 import { Skel } from "@/components/ui/Skeleton";
 import { WalletAvatar } from "@/components/ui/WalletAvatar";
 import { PanelHead } from "@/components/ui/Panel";
@@ -37,12 +38,6 @@ const big = (n: number, dp: number) => (Math.abs(n) >= 1e6 ? compactFmt.format(n
 
 const dateFmt = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric" });
 const stampFmt = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
-
-function regimeOf(trend: string) {
-  if (trend === "up") return { label: "Up-trend", ink: "var(--up-ink)", bg: "rgba(107,184,154,.15)" };
-  if (trend === "down") return { label: "Down-trend", ink: "var(--down-ink)", bg: "rgba(229,140,160,.15)" };
-  return { label: "Calm", ink: "var(--lav-ink)", bg: "rgba(142,136,216,.15)" };
-}
 
 /** Per-wallet figures: what this wallet traded, and how the hook treated it. */
 function tradeStatsOf(rows: SwapRow[]) {
@@ -238,7 +233,8 @@ function AccountBar({
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1" style={{ fontSize: 12, color: "var(--text-3)" }}>
               <span>{!addr ? "Browsing the live pool. Connect to see your balances and positions." : firstSeen ? `Member since ${dateFmt.format(new Date(firstSeen))}` : "Welcome to Poincaré"}</span>
               {visits && visits > 1 ? <><span aria-hidden="true">·</span><span>{visits} visits</span></> : null}
-              <span className="inline-flex items-center gap-1.5 rounded-full px-2 py-0.5" style={{ fontWeight: 600, color: "var(--text-2)", background: "var(--surface-2)", border: "1px solid var(--border)" }}>
+              {/* phones: the top bar already carries this network chip */}
+              <span className="hidden sm:inline-flex items-center gap-1.5 rounded-full px-2 py-0.5" style={{ fontWeight: 600, color: "var(--text-2)", background: "var(--surface-2)", border: "1px solid var(--border)" }}>
                 <span aria-hidden="true" style={{ width: 6, height: 6, borderRadius: 99, background: "var(--up)" }} />
                 Unichain Sepolia
               </span>
@@ -312,7 +308,7 @@ function MarketPanel({
   cfg: ReturnType<typeof useDetectorConfig>;
   series: ReturnType<typeof useDetectorSeries>;
 }) {
-  const regime = regimeOf(s.trend);
+  const regime = liveRegimeOf(s.spreadZeroForOne, s.spreadOneForZero);
   const kappaMax = cfg.kappaMax || 0.05;
   const side = (sp: number) => (sp > 0 ? { v: `+${fmtPct(sp)}`, c: "var(--honey-ink)" } : { v: "No spread", c: "var(--up-ink)" });
   const buy = side(s.spreadZeroForOne);
@@ -674,7 +670,7 @@ function PoolCard({ s, totals, cfg }: { s: ReturnType<typeof usePoolState>; tota
       </PanelHead>
       <div className="grid grid-cols-2 px-5 pt-4" style={{ gap: 14 }}>
         <PoolStat label="Total value locked" value={s.loading ? <Skel /> : fmtUsd(tvl, { compact: true })} sub={`${fmtNum(r1, 2)} WETH · ${compactFmt.format(r0)} USDC`} />
-        <PoolStat label="24h volume" value={totals ? fmtUsd(totals.volume_24h, { compact: true }) : <Skel />} sub={`${fmtNum(totals?.swap_count ?? 0, 0)} swaps all time`} />
+        <PoolStat label={volumeStatOf(totals)?.label ?? "24h volume"} value={totals ? fmtUsd(volumeStatOf(totals)!.value, { compact: true }) : <Skel />} sub={`${fmtNum(totals?.swap_count ?? 0, 0)} swaps all time`} />
       </div>
       <div className="m-5 mt-4 rounded-xl p-3.5" style={{ background: "var(--green-bg)", border: "1px solid var(--green-border)" }}>
         <div className="flex items-center gap-1.5" style={{ fontSize: 12, fontWeight: 600, color: "var(--green-label)" }}>

@@ -12,6 +12,7 @@ import { useBox, useFillHeight } from "@/hooks/useViewportFit";
 import { fmtNum, fmtUsd, fmtPct, shorten } from "@/lib/format";
 import { CONTRACTS, EXPLORER } from "@/config/contracts";
 import { Icon } from "@/components/ui/Icon";
+import { liveRegimeOf, volumeStatOf } from "@/lib/regime";
 import { Skel } from "@/components/ui/Skeleton";
 import { LiquidityDepth, DepthLegend } from "@/components/ui/LiquidityDepth";
 import { PanelHead, SourceTag, Seg } from "@/components/ui/Panel";
@@ -52,12 +53,6 @@ const compact = new Intl.NumberFormat("en-US", { notation: "compact", maximumFra
 const big = (n: number, dp: number) => (Math.abs(n) >= 1e6 ? compact.format(n) : fmtNum(n, dp));
 const stampFmt = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 
-function regimeOf(trend: string) {
-  if (trend === "up") return { label: "Up-trend", ink: "var(--up-ink)", bg: "rgba(107,184,154,.15)" };
-  if (trend === "down") return { label: "Down-trend", ink: "var(--down-ink)", bg: "rgba(229,140,160,.15)" };
-  return { label: "Calm", ink: "var(--lav-ink)", bg: "rgba(142,136,216,.15)" };
-}
-
 export function Pool() {
   const s = usePoolState();
   const pos = usePosition();
@@ -81,7 +76,8 @@ export function Pool() {
   const price = pos.price || s.price;
   const lpLvr = totals ? totals.lvr_avoided * pos.sharePct : 0;
   const tvl = pos.poolValueUsdc || pos.r0 + pos.r1 * price;
-  const regime = regimeOf(s.trend);
+  const regime = liveRegimeOf(s.spreadZeroForOne, s.spreadOneForZero);
+  const vol = volumeStatOf(totals);
 
   // What-if scenarios put the full spread cap on the with-trend side: an up-trend charges buyers
   // of WETH, a down-trend charges sellers. Labelled as a preview wherever it is drawn.
@@ -122,7 +118,7 @@ export function Pool() {
         </div>
         <Divider />
         <Cell label="Total value locked"><b className="font-display" style={{ fontSize: 16, color: "var(--text)" }}>{s.loading ? <Skel /> : tvl > 0 ? fmtUsd(tvl, { compact: true }) : "—"}</b></Cell>
-        <Cell label="24h volume"><b style={{ fontSize: 13, color: "var(--text)" }}>{totals ? fmtUsd(totals.volume_24h, { compact: true }) : <Skel />}</b></Cell>
+        <Cell label={vol?.label ?? "24h volume"}><b style={{ fontSize: 13, color: "var(--text)" }}>{vol ? fmtUsd(vol.value, { compact: true }) : <Skel />}</b></Cell>
         <Cell label="LVR kept for LPs"><b style={{ fontSize: 13, color: "var(--green-label)" }}>{!totals ? <Skel /> : totals.swap_count > 0 ? fmtUsd(totals.lvr_avoided, { compact: true }) : "—"}</b></Cell>
         <Divider />
         <Cell label="Buy side"><b style={{ fontSize: 13, color: side(s.spreadZeroForOne).c }}>{side(s.spreadZeroForOne).v}</b></Cell>

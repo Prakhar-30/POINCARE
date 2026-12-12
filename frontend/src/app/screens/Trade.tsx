@@ -136,7 +136,9 @@ export function Trade() {
     threshold: cfg.h,
     d: last?.d ?? s.directionalEfficiency,
     dFloor: cfg.dFloor,
-    kappa: last?.kappa ?? s.kappa,
+    // "Leaning" only while a side actually pays: the live per-side spreads, not the last logged
+    // sample, which can lag the pool and showed "Leaning" beside "No spread" on both sides.
+    kappa: s.loading ? (last?.kappa ?? 0) : Math.max(s.spreadZeroForOne, s.spreadOneForZero),
   });
 
   // ---- layout measurement ----

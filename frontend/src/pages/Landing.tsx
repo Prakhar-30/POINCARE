@@ -16,6 +16,7 @@ import { fmtNum, fmtPct, fmtUsd, shorten } from "@/lib/format";
 import { CONTRACTS, EXPLORER } from "@/config/contracts";
 import { loadAppRoute } from "@/app/preload";
 import { scrollBehavior } from "@/lib/platform";
+import { liveRegimeOf } from "@/lib/regime";
 
 // start fetching the app chunk the moment a visitor shows intent, so the click lands instantly
 const warmApp = { onPointerEnter: () => void loadAppRoute(), onFocus: () => void loadAppRoute(), onTouchStart: () => void loadAppRoute() };
@@ -263,7 +264,8 @@ function LivePanel({ mode, setMode }: { mode: "live" | "trend"; setMode: (m: "li
   const totals = usePoolTotals().data;
   const x = fromWei(s.r0, "USDC");
   const y = fromWei(s.r1, "WETH");
-  const regime = s.trend === "up" ? "Up-trend" : s.trend === "down" ? "Down-trend" : "Calm";
+  // always the live pool (the "Trend fires" switch only previews the book below)
+  const regime = liveRegimeOf(s.spreadZeroForOne, s.spreadOneForZero).label;
   const sideV = (sp: number) => (sp > 0 ? `+${fmtPct(sp)}` : "Free");
 
   return (
@@ -279,7 +281,7 @@ function LivePanel({ mode, setMode }: { mode: "live" | "trend"; setMode: (m: "li
         </div>
         <span className="inline-flex items-center gap-1.5" style={{ fontSize: 12, fontWeight: 600, color: "var(--lx-sub)" }}>
           <span className="anim-pulse-dot" aria-hidden="true" style={{ width: 6, height: 6, borderRadius: 99, background: "var(--up)" }} />
-          Live · detector {regime.toLowerCase()}
+          Live · {regime.toLowerCase()}
         </span>
       </div>
       <div className="px-4 pt-3 pb-2">

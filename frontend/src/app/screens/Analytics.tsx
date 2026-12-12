@@ -8,6 +8,7 @@ import { useDetectorSeries } from "@/hooks/useDetectorSeries";
 import { usePoolTotals, useTape, useDailyEarnings } from "@/hooks/useBackend";
 import { fmtPct, fmtUsd, fmtNum } from "@/lib/format";
 import { Icon } from "@/components/ui/Icon";
+import { liveRegimeOf } from "@/lib/regime";
 import { Skel } from "@/components/ui/Skeleton";
 import { useIsNarrow } from "@/hooks/useMediaQuery";
 import { AiNote } from "@/components/ui/AiNote";
@@ -113,14 +114,16 @@ export function Analytics() {
   }, [earnings.data]);
 
   // ------------------------------------------------------------------ status
-  const trend = snap.data?.trend ?? "none";
+  // named from the live spreads, as on every other page, so the label never contradicts "no extra spread"
+  const live = liveRegimeOf(snap.data?.buy ?? 0, snap.data?.sell ?? 0);
+  const trend = live.kind;
   const payer = trend === "up" ? "buyers" : trend === "down" ? "sellers" : null;
   const paying = trend === "up" ? snap.data?.buy ?? 0 : trend === "down" ? snap.data?.sell ?? 0 : 0;
   const status = !snap.data ? null : (
     <span className="inline-flex items-center gap-2 rounded-full" role="status"
       style={{ padding: "5px 12px 5px 10px", fontSize: 13, fontWeight: 500, color: "var(--text-2)", background: "var(--surface)", border: "1px solid var(--border)" }}>
       <span aria-hidden="true" style={{ width: 8, height: 8, borderRadius: 4, background: trend === "up" ? "var(--up)" : trend === "down" ? "var(--down)" : "var(--faint)" }} />
-      <b style={{ fontWeight: 600, color: "var(--text)" }}>{trend === "none" ? "Calm" : trend === "up" ? "Up-trend" : "Down-trend"}</b>
+      <b style={{ fontWeight: 600, color: "var(--text)" }}>{live.label}</b>
       <span>{payer && paying > 0 ? `${payer} pay ${fmtPct(paying)} extra` : "no extra spread"}</span>
     </span>
   );
