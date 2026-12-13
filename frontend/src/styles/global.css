@@ -586,6 +586,16 @@ kbd,
   background: color-mix(in srgb, var(--lav) 18%, transparent);
   color: var(--text);
 }
+/* LP earnings card: the depositor column sits under the history on narrow screens, beside it from 1024 */
+.lp-earn-side {
+  border-top: 1px solid var(--divider);
+}
+@media (min-width: 1024px) {
+  .lp-earn-side {
+    border-top: 0;
+    border-left: 1px solid var(--divider);
+  }
+}
 .tape-more {
   transition: background-color 0.15s ease-out;
 }

@@ -18,6 +18,8 @@ import { LiquidityDepth, DepthLegend } from "@/components/ui/LiquidityDepth";
 import { PanelHead, SourceTag, Seg } from "@/components/ui/Panel";
 import { TokenIcon } from "@/components/ui/TokenIcon";
 import { TxSteps } from "@/components/ui/TxSteps";
+import { ReviewSheet } from "@/components/ui/ReviewSheet";
+import { LpEarnings } from "@/components/ui/LpEarnings";
 import { track } from "@/lib/telemetry";
 import { useAccount } from "wagmi";
 import { ConnectCta } from "@/components/ui/ConnectCta";
@@ -74,7 +76,6 @@ export function Pool() {
   const [plotRef, plotBox] = useBox<HTMLDivElement>();
 
   const price = pos.price || s.price;
-  const lpLvr = totals ? totals.lvr_avoided * pos.sharePct : 0;
   const tvl = pos.poolValueUsdc || pos.r0 + pos.r1 * price;
   const regime = liveRegimeOf(s.spreadZeroForOne, s.spreadOneForZero);
   const vol = volumeStatOf(totals);
@@ -195,7 +196,7 @@ export function Pool() {
         </div>
       </div>
       {mode === "add"
-        ? <AddPanel price={price} bal={bal} lp={lp} pinned={!narrow} sticky={narrow} facts={mobile ? poolFacts : undefined} />
+        ? <AddPanel price={price} poolValue={tvl} bal={bal} lp={lp} pinned={!narrow} sticky={narrow} facts={mobile ? poolFacts : undefined} />
         : <RemovePanel pos={pos} lp={lp} pinned={!narrow} sticky={narrow} />}
     </section>
   );
@@ -225,15 +226,6 @@ export function Pool() {
           <Detail label="WETH" value={pos.shares > 0 ? big(pos.underlying1, 4) : "—"} />
           <Detail label="At pool price" value={`${fmtNum(price, 2)} USDC`} />
         </dl>
-      </div>
-      <div className="rounded-xl p-3.5" style={{ background: "var(--green-bg)", border: "1px solid var(--green-border)" }}>
-        <div className="flex items-center gap-1.5" style={{ fontSize: 12, fontWeight: 600, color: "var(--green-label)" }}>
-          <Icon name="spark" size={13} aria-hidden="true" /> Your LVR avoided
-        </div>
-        <div className="font-display" style={{ fontSize: 22, fontWeight: 650, color: "var(--green-label)", lineHeight: 1.25 }}>{pos.sharePct > 0 ? fmtUsd(lpLvr, { dp: 2 }) : "—"}</div>
-        <div style={{ fontSize: 12, color: "var(--green-sub)", lineHeight: 1.5, marginTop: 2 }}>
-          Your {fmtPct(pos.sharePct)} share of {totals ? fmtUsd(totals.lvr_avoided, { dp: 2 }) : "—"} kept pool-wide. Accrues as trades are recorded; not guaranteed.
-        </div>
       </div>
     </div>
   );
@@ -339,6 +331,11 @@ export function Pool() {
     </div>
   );
 
+  // What LPs earn: pool history plus, for a depositor, their position against holding
+  const earningsCard = (
+    <LpEarnings price={price} tvl={tvl} sharePct={pos.sharePct} positionValue={pos.valueUsdc} totals={totals} lpEvents={me.lpEvents} />
+  );
+
   const tabs: { id: Tab; label: ReactNode }[] = [
     { id: "position", label: "Your position" },
     { id: "composition", label: "Pool composition" },
@@ -364,6 +361,7 @@ export function Pool() {
           <>
             {ticket}
             {mobile && ticker}
+            {earningsCard}
             {chartCard}
           </>
         ) : (
@@ -372,6 +370,7 @@ export function Pool() {
             <div className="min-h-0">{ticket}</div>
           </div>
         )}
+        {!narrow && earningsCard}
         {details}
       </div>
     </>
@@ -401,7 +400,7 @@ function TicketBody({ pinned, sticky, children, footer }: { pinned: boolean; sti
   );
 }
 
-function AddPanel({ price, bal, lp, pinned, sticky, facts }: { price: number; bal: ReturnType<typeof useBalances>; lp: ReturnType<typeof useLiquidity>; pinned: boolean; sticky?: boolean; facts?: ReactNode }) {
+function AddPanel({ price, poolValue, bal, lp, pinned, sticky, facts }: { price: number; poolValue: number; bal: ReturnType<typeof useBalances>; lp: ReturnType<typeof useLiquidity>; pinned: boolean; sticky?: boolean; facts?: ReactNode }) {
   const [usdc, setUsdc] = useState("3000");
   const [weth, setWeth] = useState(price > 0 ? (3000 / price).toFixed(4) : "1");
 
@@ -428,6 +427,8 @@ function AddPanel({ price, bal, lp, pinned, sticky, facts }: { price: number; ba
   const insufficient = shortUsdc || shortWeth;
   const busy = lp.status === "busy";
   const disabled = busy || u <= 0 || w <= 0 || insufficient;
+  const [reviewOpen, setReviewOpen] = useState(false);
+  const shareAfter = poolValue + valueUsdc > 0 ? valueUsdc / (poolValue + valueUsdc) : 0;
 
   async function onAdd() {
     track("liquidity_added");
@@ -439,7 +440,26 @@ function AddPanel({ price, bal, lp, pinned, sticky, facts }: { price: number; ba
   return (
     // a form, so Enter in either amount submits, as on the trade ticket
     <form noValidate className={pinned ? "flex flex-col flex-1 min-h-0" : "flex flex-col"}
-      onSubmit={(e) => { e.preventDefault(); if (!disabled) void onAdd(); }}>
+      // Submitting opens the review; only Confirm there sends. Signed out it goes straight to the
+      // connect prompt (lp.add -> getSigner), as before.
+      onSubmit={(e) => { e.preventDefault(); if (disabled) return; if (!isConnected) void onAdd(); else setReviewOpen(true); }}>
+    <ReviewSheet
+      open={reviewOpen}
+      title="Review deposit"
+      legs={[{ label: "You deposit", amount: <>{fmtNum(u, 6)} USDC + {fmtNum(w, 6)} WETH</>, sub: `≈ ${fmtUsd(valueUsdc, { dp: 2, compact: valueUsdc >= 1e6 })}` }]}
+      rows={[
+        { label: "Pool ratio", value: `${fmtUsd(price)} / WETH` },
+        { label: "Your share after", value: shareAfter > 0 ? `≈ ${fmtPct(shareAfter, shareAfter < 0.0001 ? 4 : 2)} of the pool` : "—" },
+        { label: "Added at", value: "Current reserve ratio" },
+        { label: "Withdraw", value: "Any time, from the Withdraw tab" },
+      ]}
+      note="Numbers update live while this is open. If the pool ratio moves more than 0.5% before the deposit lands, it reverts and only gas is spent. Approvals, if needed, are for these exact amounts."
+      confirmLabel="Confirm deposit"
+      confirmClass="btn-positive"
+      confirmDisabled={disabled}
+      onConfirm={() => { if (disabled) return; setReviewOpen(false); void onAdd(); }}
+      onClose={() => setReviewOpen(false)}
+    />
     <TicketBody
       pinned={pinned}
       sticky={sticky}

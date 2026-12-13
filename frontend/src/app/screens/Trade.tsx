@@ -16,6 +16,7 @@ import { Skel } from "@/components/ui/Skeleton";
 import { Tape } from "@/components/ui/Tape";
 import { TokenIcon } from "@/components/ui/TokenIcon";
 import { PoolChart } from "@/components/ui/PoolChart";
+import { ReviewSheet } from "@/components/ui/ReviewSheet";
 import { TxSteps } from "@/components/ui/TxSteps";
 import { CurveDepth, depthOf } from "@/components/ui/CurveDepth";
 import { useIsMobile, useIsNarrow, useIsTablet, useMediaQuery } from "@/hooks/useMediaQuery";
@@ -242,9 +243,19 @@ export function Trade() {
     bal.refetch();
     setTimeout(reset, 2500);
   }
+  // Submitting opens the review; only Confirm there sends. Signed out, it goes straight to the
+  // wallet's connect prompt (onTrade -> getSigner), as before: there is nothing to review yet.
+  const [reviewOpen, setReviewOpen] = useState(false);
   function onSubmit(e: FormEvent) {
     e.preventDefault();
-    if (!disabled) void onTrade();
+    if (disabled) return;
+    if (!isConnected) void onTrade();
+    else setReviewOpen(true);
+  }
+  function onConfirm() {
+    if (disabled) return;
+    setReviewOpen(false);
+    void onTrade();
   }
   async function onFaucet() {
     await faucet.mint();
@@ -534,6 +545,26 @@ export function Trade() {
   return (
     <>
       <TxSteps stepper={stepper} title={zeroForOne ? "Buying WETH" : "Selling WETH"} />
+      <ReviewSheet
+        open={reviewOpen}
+        title={`Review ${verb.toLowerCase()}`}
+        legs={[
+          { label: "You pay", amount: <>{fmtNum(amtNum, 6)} {paySym}</>, sub: amtNum > 0 && mid > 0 ? `≈ ${bigUsd(amtNum * (paySym === "USDC" ? 1 : mid))}` : undefined },
+          { label: "You receive (estimate)", amount: <>{outText} {getSym}</>, sub: `At least ${big(minOut, getSym === "WETH" ? 5 : 2)} ${getSym} after ${slip}% slippage` },
+        ]}
+        rows={[
+          { label: "Rate", value: q.execPrice > 0 ? `1 WETH = ${big(q.execPrice, 2)} USDC` : "—" },
+          { label: "Fee", value: fmtPct(s.fee) },
+          { label: "Trend spread", value: spread > 0 ? `+${fmtPct(spread)} charged` : "None charged", tone: spread > 0 ? "warn" : "good" },
+          { label: "Price impact", value: fmtImpact(pureImpact), tone: highImpact ? "bad" : undefined },
+        ]}
+        note={<>Numbers update live while this is open. If the price moves past your {slip}% slippage before the swap lands, it reverts and only gas is spent.</>}
+        confirmLabel={`Confirm ${verb.toLowerCase()}`}
+        confirmClass={zeroForOne ? "btn-positive" : "btn-negative"}
+        confirmDisabled={disabled}
+        onConfirm={onConfirm}
+        onClose={() => setReviewOpen(false)}
+      />
       <div className="px-3 sm:px-4 pt-4 pb-5 flex flex-col" style={{ gap: 12 }}>
         {/* Phones: the ticket comes first and fits one screen with its button; the market sits below it. */}
         {!mobile && <TickerBar s={s} risk={risk} ready={series.points.length > 0} spreadCap={cfg.kappaMax} />}
