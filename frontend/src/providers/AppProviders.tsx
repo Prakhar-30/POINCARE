@@ -1,5 +1,6 @@
-import type { ReactNode } from "react";
-import { WagmiProvider } from "wagmi";
+import { useEffect, type ReactNode } from "react";
+import { WagmiProvider, useConfig } from "wagmi";
+import { reconnect } from "wagmi/actions";
 import { RainbowKitProvider, lightTheme, darkTheme } from "@rainbow-me/rainbowkit";
 import "@rainbow-me/rainbowkit/styles.css";
 import { wagmiConfig } from "@/config/wagmi";
@@ -24,12 +25,14 @@ const rkBase = {
  * The wallet layer, loaded with /app only: the full wagmi config (connectors) and RainbowKit.
  * It nests inside the read-only provider from `Providers`, so the app's hooks see the wallet
  * config while sharing the same query cache. On mount wagmi reconnects the last wallet from
- * storage, so a returning user stays connected.
+ * storage (through WalletReconnect, which skips one needless SDK download), so a returning user
+ * stays connected.
  */
 export function AppProviders({ children }: { children: ReactNode }) {
   const { theme } = useTheme();
   return (
-    <WagmiProvider config={wagmiConfig}>
+    <WagmiProvider config={wagmiConfig} reconnectOnMount={false}>
+      <WalletReconnect />
       <RainbowKitProvider
         theme={theme === "dark" ? darkTheme({ ...rkBase, ...rkInk.dark }) : lightTheme({ ...rkBase, ...rkInk.light })}
         modalSize="compact"
@@ -39,4 +42,27 @@ export function AppProviders({ children }: { children: ReactNode }) {
       </RainbowKitProvider>
     </WagmiProvider>
   );
+}
+
+/**
+ * wagmi's reconnect-on-mount, minus one probe. wagmi asks every connector whether it is already
+ * authorised, and the Base account connector downloads its SDK (about 120 KB) just to answer, on
+ * every /app visit. This runs the same reconnect over the same connectors, in the same order, but
+ * leaves Base out unless it was the wallet used last. Everything else, including an approved
+ * browser wallet connecting on its own and Safe's embedded frame, behaves exactly as before.
+ */
+function WalletReconnect() {
+  const config = useConfig();
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      let recent: string | null | undefined;
+      try { recent = await config.storage?.getItem("recentConnectorId"); } catch { recent = null; }
+      if (cancelled) return;
+      const connectors = config.connectors.filter((c) => c.type !== "baseAccount" || c.id === recent);
+      await reconnect(config, { connectors });
+    })();
+    return () => { cancelled = true; };
+  }, [config]);
+  return null;
 }
