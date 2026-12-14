@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { useAccount } from "wagmi";
 import { hasDca } from "@/config/contracts";
 import { ConnectCta } from "@/components/ui/ConnectCta";
-import { useDcaActions, useDcaOrders, type DcaOrderWithNext } from "@/hooks/useDca";
+import { dcaMinSliceFor, useDcaActions, useDcaOrders, type DcaOrderWithNext } from "@/hooks/useDca";
 import {
   DcaParamError,
   FREQUENCIES,
@@ -181,6 +181,7 @@ function EditPlan({ o, busy, onClose, onSave }: { o: DcaOrderWithNext; busy: boo
   const input: DcaEditInput = {
     slices: /^\d+$/.test(count) ? Number(count) : 0,
     interval: freq ? FREQUENCIES[freq] : o.interval,
+    minSlice: dcaMinSliceFor(o.side),
     ...(protection ? { maxSpreadBps: PROTECTIONS[protection].maxSpreadBps, pauseOnTrend: PROTECTIONS[protection].pauseOnTrend } : {}),
   };
   const check = useMemo(() => {
@@ -203,7 +204,7 @@ function EditPlan({ o, busy, onClose, onSave }: { o: DcaOrderWithNext; busy: boo
         {o.paused ? "; the plan stays paused until you resume it" : ""}.
       </p>
 
-      <div className="field flex items-center gap-3" style={{ padding: "7px 10px", borderRadius: 12, background: "var(--surface)", borderColor: !check.ok && check.reason !== "invalid" && /slices/.test(check.reason) ? "var(--negative)" : undefined }}>
+      <div className="field flex items-center gap-3" style={{ padding: "7px 10px", borderRadius: 12, background: "var(--surface)", borderColor: !check.ok && check.reason !== "invalid" && /slice/.test(check.reason) ? "var(--negative)" : undefined }}>
         <label htmlFor={`edit-count-${o.id}`} style={{ fontSize: 12, fontWeight: 600, color: "var(--muted)", flex: 1 }}>Number of {noun} left</label>
         <input ref={first} id={`edit-count-${o.id}`} name={`edit-count-${o.id}`} value={count} inputMode="numeric" autoComplete="off" onChange={(e) => setCount(e.target.value.replace(/\D/g, "").slice(0, 5))}
           className="text-right num-input" style={{ width: 72, background: "transparent", border: "none", fontSize: 15, fontWeight: 650, color: "var(--text)" }} />
@@ -263,6 +264,7 @@ const STATUS_LABEL: Record<DcaStatus, string> = {
   "trend-against": "Held · trend",
   "below-limit": "Held · limit",
   paused: "Paused",
+  "price-moved": "Held · price moved",
 };
 
 const STATUS_TONE: Record<DcaStatus, { ink: string; bg: string }> = {
@@ -277,6 +279,7 @@ const STATUS_TONE: Record<DcaStatus, { ink: string; bg: string }> = {
   "trend-against": { ink: "var(--honey-ink)", bg: "var(--warn-bg)" },
   "below-limit": { ink: "var(--honey-ink)", bg: "var(--warn-bg)" },
   paused: { ink: "var(--text-2)", bg: "var(--surface-2)" },
+  "price-moved": { ink: "var(--honey-ink)", bg: "var(--warn-bg)" },
 };
 
 /** Average executed price, USDC per WETH, over the fills so far (what exchanges show per plan). */
@@ -314,6 +317,8 @@ function nextText(o: DcaOrderWithNext): string {
       return "Held: a trend runs with this side. Continues when it ends.";
     case "below-limit":
       return "Held: the pool price is beyond your limit.";
+    case "price-moved":
+      return "Held: a trade in this block moved the price against you by more than your slippage. Tries again next block.";
     case "paused":
       return `Paused by you. Nothing fills until you resume${o.catchUp ? "; missed ones are made up before the end time" : ""}.`;
     default:

@@ -44,6 +44,12 @@ All of the on-chain system, and the application around it:
 git diff --name-only efd8cb1..HEAD -- '*.sol'   # only the re-calibrated sim constants
 ```
 
+That held for the hackathon window. Solidity changed after it, outside this submission: the
+SFS-Labs review fixes, the DCA periphery (`src/periphery/PoincareDCA.sol`), and the v2 hardening
+that followed both reviews. The v2 changes are not covered by the Olympix scan or the SFS-Labs
+review; [`SECURITY.md`](./SECURITY.md#changes-after-the-reviews-v2-hardening) records what each one
+touches.
+
 ### 1.3 What was built during the hackathon
 
 **Detector narration.** The detector publishes numbers that are precise and hard to read: two

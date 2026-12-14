@@ -721,9 +721,15 @@ curl -s "${API_BASE}/lp/remove/build?owner=0xYourWallet&percent=50"`} />
           ["waiting-for-slot", "6", "This slot already filled; the next opens at nextSlotAt"],
           ["spread-too-high", "7", "This side's spread is above the order's cap: held"],
           ["trend-against", "8", "Trend pause is on and a trend runs with this side: held"],
+          ["price-moved", "11", "Next DCA version only: a trade earlier in this block moved the price against the order by more than its max slippage; held until a later block"],
           ["below-limit", "9", "The quote is worse than the order's limit price: held"],
           ["ready", "0", "The next slice can fill now"],
         ] as const).map(([a, b, c]) => [mono(a), b, c])} />
+        <P>
+          The next DCA contract, not deployed yet, also checks that a slice right after an edit comes at least a minute after the
+          last fill (it reports waiting-for-slot until then) and refuses plans whose fills are below a minimum size. Code 11 is
+          appended, so every earlier code keeps its number.
+        </P>
         <H2>Managing an order</H2>
         <Table head={["Call", "Who", "Effect"]} rows={[
           [mono("pause / resume"), "Owner", "Hold and release fills. A paused order can still be cancelled or refunded"],
@@ -1045,7 +1051,7 @@ const run = await pass();
     body: () => (
       <>
         <Ul>
-          <li><B>Testnet, research preview.</B> PoincareDCA is unaudited periphery code. The hook and the Lens it reads were reviewed (SFS-Labs, Olympix).</li>
+          <li><B>Testnet, research preview.</B> PoincareDCA is unaudited periphery code. The hook and the Lens it reads were reviewed (SFS-Labs, Olympix). The next versions of the DCA and the hook add protections that neither review covers; see <DocLink to="security">Security</DocLink>.</li>
           <li><B>Funds stay yours.</B> No admin withdrawal exists. Only an order's owner can pause, edit or cancel it; refunds always go to the owner; fills go to the recipient.</li>
           <li><B>Exact approvals.</B> The SDK approves exactly the order budget, never an unlimited allowance.</li>
           <li><B>Explicit gas.</B> Every transaction the SDK builds carries a gas limit; do not rely on estimation for calls through the hook.</li>

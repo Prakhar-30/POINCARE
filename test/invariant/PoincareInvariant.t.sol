@@ -230,3 +230,31 @@ contract PoincareInvariantFullTest is PoincareInvariantBase {
         c.feeCap = 1e16; //    capped at 1%
     }
 }
+
+/// @notice v2 flavor (controls added after the 2026-10 reviews, not covered by them): the
+///         deployed detector and fee parameters with every v2 control on: a binding kappa fall
+///         rate with the flip guard, a vol-fee floor and the LP lock. With the lock on, a remove
+///         the handler tries too soon after its own add reverts and is skipped like any other
+///         revert, so the solvency invariants still see every successful operation.
+contract PoincareInvariantV2Test is PoincareInvariantBase {
+    function _config() internal pure override returns (PoincareConfig memory c) {
+        c = defaultConfig();
+        c.dFloor = 25e16;
+        c.kappaMax = 5e16;
+        c.dMax = 5e16;
+        c.clipWad = 2e17;
+        c.feeGamma = 5e17;
+        c.feeCap = 3e15;
+        c.dMaxDown = 5e15;
+        c.flipGuard = true;
+        c.feeFloor = 5e14;
+        c.lpLockBlocks = 10;
+    }
+
+    /// @notice The fee floor never lifts the fee past its cap, and the fee never drops below it.
+    function invariant_feeWithinFloorAndCap() public view {
+        uint256 f = hook.currentFeeWad();
+        assertGe(f, hook.feeFloor(), "fee >= fee_floor");
+        assertLe(f, hook.feeCap(), "fee <= fee_cap");
+    }
+}

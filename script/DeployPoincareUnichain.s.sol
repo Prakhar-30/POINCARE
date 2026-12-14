@@ -138,6 +138,30 @@ contract DeployPoincareUnichain is Script {
     uint256 constant FEE_CAP = 3e15; // capped at 0.30%
     uint256 constant ALPHA = 0; // plain constant-product base for the demo pool
 
+    // v2 HARDENING. Added after the 2026-07 Olympix scan and the 2026-10 SFS-Labs independent
+    // scoped review, and NOT covered by either. The hook live at 0x89A5...Aa88 was deployed
+    // from this script with all four off (that is v1, the reviewed build). The measurements
+    // behind each value are in SECURITY.md, "Changes after the reviews".
+    //
+    //   D_MAX_DOWN 0.005  kappa still rises up to 0.05 a block, but falls at most 0.005, so
+    //                     one block of counter-flow can no longer switch the spread off.
+    //                     Attack simulation, ~100 WETH with-trend trade in a continuing trend: the
+    //                     best "spread dodge" saving falls from 3.87 to 1.04 WETH, and the
+    //                     one-block version now loses the attacker money. Four-year replay
+    //                     (GammaFourYear, test_v2_controls / test_v2_byYear): LP value
+    //                     +71 bps, ahead in every year, flow retained 31.2% -> 28.8%.
+    //   FLIP_GUARD        required by the constructor whenever the fall rate binds: this is
+    //                     the fix SFS-Labs suggested for N-1 (relabel only at kappaMin).
+    //   FEE_FLOOR 5 bps   the vol fee never drops below 0.05%, so a sandwich inside a
+    //                     trader's slippage is never free when realized volatility is ~0.
+    //   LP_LOCK 10        freshly minted LP shares cannot be burned or moved for 10 blocks
+    //                     (~10 s on Unichain): JIT liquidity has to sit through the next
+    //                     blocks' arbitrage instead of leaving in the same block.
+    uint256 constant D_MAX_DOWN = 5e15;
+    bool constant FLIP_GUARD = true;
+    uint256 constant FEE_FLOOR = 5e14;
+    uint256 constant LP_LOCK_BLOCKS = 10;
+
     // 1000 WETH : 3,000,000 USDC -> implied price 3000
     uint256 constant WETH_SEED = 1000e18;
     uint256 constant USDC_SEED = 3_000_000e18;
@@ -236,6 +260,10 @@ contract DeployPoincareUnichain is Script {
         cfg.feeGamma = FEE_GAMMA;
         cfg.feeCap = FEE_CAP;
         cfg.alphaWad = ALPHA;
+        cfg.dMaxDown = D_MAX_DOWN;
+        cfg.feeFloor = FEE_FLOOR;
+        cfg.lpLockBlocks = LP_LOCK_BLOCKS;
+        cfg.flipGuard = FLIP_GUARD;
     }
 
     function _deployHook(IPoolManager pm, PoolKey memory key) internal returns (PoincareHook hook) {

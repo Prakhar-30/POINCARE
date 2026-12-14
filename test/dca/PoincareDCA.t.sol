@@ -49,7 +49,7 @@ contract PoincareDCATest is PoincareTestBase {
         );
 
         lens = new PoincareLens(hook);
-        dca = new PoincareDCA(lens, swapRouter, address(this));
+        dca = new PoincareDCA(lens, swapRouter, address(this), 0, 0); // v2 minimums off: v1 behaviour
         dca.setKeeper(keeper, true);
 
         _t0().transfer(user, 100 ether);
@@ -612,6 +612,10 @@ contract PoincareDCATest is PoincareTestBase {
         PoincareDCA.EditParams memory e = _edit(6, 2 * H, uint64(block.timestamp + 6 * 2 * H));
         e.maxSpreadBps = 25;
         e.pauseOnTrend = true;
+        // This test stays inside one block, after this order's own 10%-of-the-pool fill, so v2's
+        // same-block price check (which reads that fill as a move against the order) is switched
+        // off here; it has its own tests.
+        e.maxSlippageBps = 10_000;
         vm.prank(user);
         dca.editOrder(id, e);
 
@@ -627,7 +631,13 @@ contract PoincareDCATest is PoincareTestBase {
         assertEq(o.maxSpreadBps, 25);
         assertTrue(o.pauseOnTrend);
 
+        // v2: the edit restarted the slot count, but the new schedule's first fill still waits
+        // MIN_INTERVAL after the old schedule's last fill (no two fills in the same minute).
         PoincareDCA.Preview memory pv = dca.canExecute(id);
+        assertEq(uint8(pv.status), uint8(PoincareDCA.Status.WaitingForSlot), "spaced from the last fill");
+        assertEq(pv.nextSlotAt, block.timestamp + dca.MIN_INTERVAL(), "opens MIN_INTERVAL after the last fill");
+        vm.warp(block.timestamp + dca.MIN_INTERVAL());
+        pv = dca.canExecute(id);
         assertEq(uint8(pv.status), uint8(PoincareDCA.Status.Ready), "first slot of the new schedule is open");
         assertEq(pv.amountIn, 0.5 ether, "3 ether over 6 buys");
         _exec(id);

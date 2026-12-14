@@ -15,6 +15,12 @@ export function humanizeError(e: unknown): string {
     return "Token approval is too low. Approve again and retry.";
   if (m.includes("slippage") || m.includes("too little received") || m.includes("amountoutmin"))
     return "Price moved past your slippage limit. Try again.";
+  // v2 hook: pool shares stay put for a few blocks after the account's last deposit
+  if (m.includes("lp locked"))
+    return "Your pool shares are locked for a few seconds after a deposit. Try again shortly.";
+  // v2 DCA: each planned fill must meet the contract's minimum size
+  if (m.includes("slice size"))
+    return "Each fill is below the minimum size. Raise the amount or use fewer fills.";
   if (m.includes("deadline"))
     return "The transaction deadline passed before it confirmed. Try again.";
   if (m.includes("nonce"))

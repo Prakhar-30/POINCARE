@@ -58,10 +58,55 @@ describe("status codes", () => {
     expect(DCA_STATUS).toEqual([
       "ready", "unknown", "cancelled", "filled", "expired", "not-started",
       "waiting-for-slot", "spread-too-high", "trend-against", "below-limit", "paused",
+      "price-moved",
     ]);
     expect(statusOf(7)).toBe("spread-too-high");
     expect(statusOf(10)).toBe("paused");
+    expect(statusOf(11)).toBe("price-moved"); // appended in the v2 contract
     expect(statusOf(99)).toBe("unknown");
+  });
+});
+
+describe("v2 contract rules", () => {
+  const MAX128 = (1n << 128n) - 1n;
+
+  it("caps the limit price at 2^128 - 1, like PoincareDCA._validateSize", () => {
+    const p = buildOrderParams({ side: "sell", amount: "4", slices: 4, interval: H }, NOW);
+    expect(() => validateOrderParams({ ...p, minPriceWad: MAX128 + 1n }, NOW)).toThrow(DcaParamError);
+    try {
+      validateOrderParams({ ...p, minPriceWad: MAX128 + 1n }, NOW);
+    } catch (e) {
+      expect((e as DcaParamError).reason).toBe("minPrice");
+    }
+    expect(() => validateOrderParams({ ...p, minPriceWad: MAX128 }, NOW)).not.toThrow();
+  });
+
+  it("enforces the minimum slice when one is given", () => {
+    const min = 10n ** 18n;
+    expect(() => buildOrderParams({ side: "buy", amount: 10n * min - 1n, slices: 10, interval: H, minSlice: min }, NOW)).toThrow(
+      /slice size/,
+    );
+    expect(() => buildOrderParams({ side: "buy", amount: 10n * min, slices: 10, interval: H, minSlice: min }, NOW)).not.toThrow();
+    // no minimum (the v1 contract): unchanged behaviour
+    expect(() => buildOrderParams({ side: "buy", amount: 10n, slices: 10, interval: H }, NOW)).not.toThrow();
+    // edits check the remaining budget against it too
+    expect(() => buildEditParams(order(), { slices: 5, minSlice: 1n * E }, NOW)).toThrow(/slice size/);
+  });
+
+  it("planSlice: a same-block move against the order holds it, unless slippage is unbounded", () => {
+    const o = order();
+    const ctx = { now: NOW, spreadBps: 0, trendWithSide: false, priceMoved: true };
+    expect(planSlice(o, ctx).status).toBe("price-moved");
+    expect(planSlice(order({ maxSlippageBps: 10_000 }), ctx).status).toBe("ready");
+    expect(planSlice(o, { ...ctx, priceMoved: false }).status).toBe("ready");
+  });
+
+  it("planSlice: after an edit, the first fill waits MIN_INTERVAL after the last one", () => {
+    const edited = order({ filled: 1, scheduleFilled: 0 });
+    const p = planSlice(edited, { now: NOW + 30n, spreadBps: 0, trendWithSide: false, lastFillAt: NOW });
+    expect(p.status).toBe("waiting-for-slot");
+    expect(p.nextSlotAt).toBe(NOW + 60n);
+    expect(planSlice(edited, { now: NOW + 60n, spreadBps: 0, trendWithSide: false, lastFillAt: NOW }).status).toBe("ready");
   });
 });
 

@@ -102,8 +102,29 @@ contract DeployedConfigTest is Test {
     ///      It is also what keeps review note N-1 unreachable: kappa carries no memory, so a
     ///      trend relabel can never leave a residual spread on the newly labelled side. Make
     ///      the limit bind and N-1 has to be revisited first.
-    function test_rateLimitNeverBinds() public view {
+    /// @dev SFS-Labs N-2: kappa's RISE stays non-binding, exactly as reviewed. (v1 pinned the whole
+    ///      limit non-binding in `test_rateLimitNeverBinds`; v2 keeps that for the rise only.)
+    function test_riseRateNeverBinds() public view {
         assertGe(_cfg().dMax, _cfg().kappaMax - _cfg().kappaMin, "dMax must span the kappa band; see SECURITY.md");
+    }
+
+    /// @dev v2: the FALL is deliberately rate limited (the spread-dodge fix), and a binding fall
+    ///      rate is only safe with the SFS-Labs N-1 flip guard on. The hook's constructor enforces
+    ///      the pairing too; this pins the chosen values. See SECURITY.md, "Changes after the reviews".
+    function test_v2_fallRateBindsWithFlipGuard() public view {
+        PoincareConfig memory c = _cfg();
+        assertEq(c.dMaxDown, 5e15, "kappa falls at most 0.005 a block");
+        assertLt(c.dMaxDown, c.kappaMax - c.kappaMin, "the fall rate binds by design");
+        assertTrue(c.flipGuard, "a binding fall rate needs the N-1 flip guard");
+    }
+
+    function test_v2_feeFloorUnderCap() public view {
+        assertEq(_cfg().feeFloor, 5e14, "fee floor 5 bps");
+        assertLe(_cfg().feeFloor, _cfg().feeCap, "floor never above the cap");
+    }
+
+    function test_v2_lpLock() public view {
+        assertEq(_cfg().lpLockBlocks, 10, "fresh LP shares locked for 10 blocks");
     }
 
     /// @dev Integer sqrt in WAD, so the r assertion above does not need a library import.

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { hasDca } from "@/config/contracts";
 import type { PoolState } from "@/hooks/usePoolState";
-import { useDcaActions } from "@/hooks/useDca";
+import { dcaMinSliceFor, useDcaActions } from "@/hooks/useDca";
 import {
   DCA_STATUS_TEXT,
   DcaParamError,
@@ -92,7 +92,7 @@ export function DcaTicket({
   const userLimit = limit && Number(limit) > 0 ? limit : undefined;
   const autoLimit = s.price > 0 ? String(Math.round(s.price * (side === "buy" ? 1 + AUTO_GUARD : 1 - AUTO_GUARD))) : undefined;
   const effLimit = userLimit ?? autoLimit;
-  const common = { side, protection, limitPrice: effLimit, maxSlippageBps: Math.round(slip * 100) };
+  const common = { side, protection, limitPrice: effLimit, maxSlippageBps: Math.round(slip * 100), minSlice: dcaMinSliceFor(side) };
   const input: DcaOrderInput =
     kind === "recurring"
       ? { ...recurringOrder({ ...common, amountPerBuy: amountOrZero(perBuy), frequency: freq, count }), catchUp }
@@ -527,6 +527,10 @@ export function paramHint(reason: string): string {
       return "A plan needs between 1 and 10,000 fills.";
     case "bps":
       return "Slippage and spread caps must be between 0% and 100%.";
+    case "slice size":
+      return "Each fill is below the contract's minimum. Raise the amount or use fewer fills.";
+    case "minPrice":
+      return "The limit price is out of range.";
     default:
       return "This plan can't be created as set. Adjust the amount or the schedule.";
   }

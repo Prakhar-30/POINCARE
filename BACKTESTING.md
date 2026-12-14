@@ -124,6 +124,14 @@ Poincaré is ahead in every year, with less taken by arbitrageurs in all four.
   year, even though ETH nearly doubled, and most in the third, when ETH ended almost where it
   started. This is not a bull-market product.
 
+**The next version (in the source, not deployed).** The protections added after the security
+reviews (see [`SECURITY.md`](./SECURITY.md#changes-after-the-reviews-v2-hardening)) were run
+through the same harness so a security fix that quietly costs LPs would show up as a number. LP
+value ends at **$3,079,221**, 0.71% above the deployed Poincaré (+7.20% vs the 30 bps pool), and
+it is ahead in every year (+0.36%, +0.09%, +0.50%, +0.50%). The cost is flow: the pool keeps
+about 29% of the ordinary trader flow instead of 31%. The same four-hour-bar caveat applies.
+`test_v2_controls` and `test_v2_byYear` in the same file.
+
 Reproduce:
 
 ```bash

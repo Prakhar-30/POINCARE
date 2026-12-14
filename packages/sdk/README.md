@@ -61,4 +61,6 @@ signature check: [Regime alerts](https://www.poincaretrade.in/docs/alerts). The 
 - Source: https://github.com/Prakhar-30/POINCARE/tree/main/packages/sdk
 
 **Status:** testnet research preview. PoincareDCA is unaudited periphery code; the hook and the Lens it
-reads were reviewed. MIT licensed (see LICENSE).
+reads were reviewed. The SDK already understands the v2 contracts (in the source, not deployed, not
+covered by either review): the DCA status `"price-moved"` and the per-token minimum slice
+(`dcaMinSlice` on a deployment, `minSlice` on an order). MIT licensed (see LICENSE).

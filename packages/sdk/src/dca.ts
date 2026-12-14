@@ -20,6 +20,8 @@ export const DCA_STATUS = [
   "trend-against",
   "below-limit",
   "paused",
+  // v2 contract only (appended, so every earlier code keeps its number)
+  "price-moved",
 ] as const;
 export type DcaStatus = (typeof DCA_STATUS)[number];
 
@@ -35,12 +37,16 @@ export const DCA_STATUS_TEXT: Record<DcaStatus, string> = {
   "trend-against": "A trend runs with this order's side (the side the pool charges); the order is paused until it ends.",
   "below-limit": "The pool price is worse than the order's limit price.",
   paused: "The owner paused the order; no slice fills until it is resumed.",
+  "price-moved":
+    "A trade earlier in this block moved the price against the order by more than its max slippage; the slice waits for a later block.",
 };
 
 export const statusOf = (code: number): DcaStatus => DCA_STATUS[code] ?? "unknown";
 
 export const MIN_INTERVAL = 60;
 export const MAX_SLICES = 10_000;
+/** PoincareDCA v2 caps minPriceWad at 2^128 - 1 (larger values could overflow the limit check). */
+export const MAX_MIN_PRICE_WAD = (1n << 128n) - 1n;
 
 /** Human-friendly order description. Amounts are in the INPUT token (USDC to buy, WETH to sell). */
 export type DcaOrderInput = {
@@ -68,6 +74,11 @@ export type DcaOrderInput = {
   limitPrice?: string | number;
   /** Receives every fill. Defaults to the order owner. */
   recipient?: Address;
+  /**
+   * The DCA contract's minimum planned slice for this side's input token, in base units (v2
+   * contracts set one per token; see `PoincareDeployment.dcaMinSlice`). Omit when there is none.
+   */
+  minSlice?: bigint;
 };
 
 /** PoincareDCA.OrderParams, ready to encode. */
@@ -142,12 +153,15 @@ export function buildOrderParams(input: DcaOrderInput, nowSec: number | bigint =
     minPriceWad: input.limitPrice === undefined ? 0n : limitToMinPriceWad(input.side, input.limitPrice),
     recipient: input.recipient ? getAddress(input.recipient) : ZERO,
   };
-  validateOrderParams(p, now);
+  validateOrderParams(p, now, undefined, input.minSlice);
   return p;
 }
 
-/** PoincareDCA._validate, with the same reason strings. `dca` rejects the contract as recipient. */
-export function validateOrderParams(p: DcaOrderParams, nowSec: bigint, dca?: Address): void {
+/**
+ * PoincareDCA._validate, with the same reason strings. `dca` rejects the contract as recipient;
+ * `minSlice` is the contract's minimum planned slice for the order's input token (v2).
+ */
+export function validateOrderParams(p: DcaOrderParams, nowSec: bigint, dca?: Address, minSlice?: bigint): void {
   const start = p.startTime === 0n ? nowSec : p.startTime;
   if (p.amountIn <= 0n) throw new DcaParamError("amountIn");
   if (!Number.isInteger(p.slices) || p.slices <= 0 || p.slices > MAX_SLICES) throw new DcaParamError("slices", `1..${MAX_SLICES}`);
@@ -158,6 +172,15 @@ export function validateOrderParams(p: DcaOrderParams, nowSec: bigint, dca?: Add
   if (dca && p.recipient.toLowerCase() === dca.toLowerCase()) throw new DcaParamError("recipient");
   const lastPlanned = start + BigInt(p.slices - 1) * BigInt(p.interval);
   if (p.deadline <= lastPlanned) throw new DcaParamError("deadline", "every slice must open before the deadline");
+  validateSize(p.amountIn, p.slices, p.minPriceWad, minSlice);
+}
+
+/** PoincareDCA._validateSize (v2): the limit price fits 128 bits, each planned slice meets the minimum. */
+function validateSize(budget: bigint, slices: number, minPriceWad: bigint, minSlice?: bigint): void {
+  if (minPriceWad > MAX_MIN_PRICE_WAD) throw new DcaParamError("minPrice", "limit price out of range");
+  if (minSlice !== undefined && minSlice > 0n && budget / BigInt(slices) < minSlice) {
+    throw new DcaParamError("slice size", `each slice must be at least ${minSlice} base units`);
+  }
 }
 
 const inBps = (v: number) => Number.isInteger(v) && v >= 0 && v <= 10_000;
@@ -251,6 +274,8 @@ export type DcaEditInput = {
   maxSlippageBps?: number;
   /** USDC per WETH; `null` removes the limit. */
   limitPrice?: string | number | null;
+  /** The contract's minimum planned slice for the order's input token (v2); see DcaOrderInput. */
+  minSlice?: bigint;
 };
 
 /**
@@ -290,6 +315,8 @@ export function buildEditParams(o: DcaOrder, input: DcaEditInput, nowSec: number
       maxSlippageBps: p.maxSlippageBps, minPriceWad: p.minPriceWad, recipient: o.recipient,
     },
     now,
+    undefined,
+    input.minSlice,
   );
   return p;
 }
@@ -306,10 +333,14 @@ export type SlicePlan = {
 /**
  * PoincareDCA._preview without the chain reads: supply the spread this block (bps, rounded up),
  * whether a trend runs with the order's side, and optionally the Lens quote for the slice.
+ *
+ * v2 contracts add two checks, mirrored when their inputs are supplied: `lastFillAt` (the
+ * contract's `lastFillAt(id)`) spaces the first fill after an edit, and `priceMoved` says a swap
+ * earlier in this block moved the mid against the order by more than its max slippage.
  */
 export function planSlice(
   o: DcaOrder,
-  ctx: { now: bigint; spreadBps: number; trendWithSide: boolean; quoteOut?: bigint },
+  ctx: { now: bigint; spreadBps: number; trendWithSide: boolean; quoteOut?: bigint; lastFillAt?: bigint; priceMoved?: boolean },
 ): SlicePlan {
   const plan: SlicePlan = { status: "ready", amountIn: 0n, minOut: 0n, slot: 0n, nextSlotAt: 0n };
   const done = (status: DcaStatus) => ({ ...plan, status });
@@ -324,8 +355,13 @@ export function planSlice(
   plan.nextSlotAt = nextSlotAt;
   plan.amountIn = sliceAmount(o, slot, lastSlot);
   if (o.lastSlotPlusOne > slot) return done("waiting-for-slot");
+  if (o.scheduleFilled === 0 && ctx.lastFillAt && ctx.now < ctx.lastFillAt + BigInt(MIN_INTERVAL)) {
+    const at = ctx.lastFillAt + BigInt(MIN_INTERVAL);
+    return { ...done("waiting-for-slot"), nextSlotAt: at < o.deadline ? at : 0n };
+  }
   if (ctx.spreadBps > o.maxSpreadBps) return done("spread-too-high");
   if (o.pauseOnTrend && ctx.trendWithSide) return done("trend-against");
+  if (o.maxSlippageBps < 10_000 && ctx.priceMoved) return done("price-moved");
   if (ctx.quoteOut === undefined) return plan;
 
   const limitOut = o.minPriceWad === 0n ? 0n : (plan.amountIn * o.minPriceWad + WAD - 1n) / WAD;
@@ -342,7 +378,7 @@ export function planSlice(
  */
 export async function planSliceQuoted(
   o: DcaOrder,
-  ctx: { now: bigint; spreadBps: number; trendWithSide: boolean },
+  ctx: Omit<Parameters<typeof planSlice>[1], "quoteOut">,
   quoteOut: (amountIn: bigint) => Promise<bigint>,
 ): Promise<SlicePlan & { quoteError?: string }> {
   const first = planSlice(o, ctx);

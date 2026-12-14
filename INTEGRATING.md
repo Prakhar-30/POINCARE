@@ -121,6 +121,15 @@ hook.removeLiquidity(BaseCustomAccounting.RemoveLiquidityParams({ ... }));
 LP shares are a standard ERC20 on the hook itself, so `hook.balanceOf(lp)` and
 `hook.totalSupply()` behave as expected. The MVP requires deposits at the current reserve ratio.
 
+**Next version (v2, in the source, not deployed, not covered by either review).** A v2 hook can
+lock LP shares after a deposit: every deposit sets `lpUnlockBlock(depositor) = block.number +
+lpLockBlocks()` (10 blocks in the v2 deploy script), and until then `removeLiquidity`, `transfer`
+and `transferFrom` from that address revert with `lp locked`. The lock covers the depositor's
+whole balance, receiving shares never locks, and mints are never blocked. A zap or vault that
+deposits and moves shares in one transaction has to wait out the lock. The live hook has none of
+these views; treat a revert on `lpLockBlocks()` as "no lock". v2 also floors the volatility fee
+(`feeFloor()`, 5 bps; the cap is unchanged) and adds one DCA status, `PriceMoved` (code 11).
+
 ---
 
 ## If you are on the Uniswap side

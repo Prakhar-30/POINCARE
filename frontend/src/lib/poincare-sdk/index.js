@@ -73,6 +73,19 @@ var hookAbi = [
   },
   {
     "type": "function",
+    "name": "dMaxDown",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "directionalEfficiency",
     "inputs": [],
     "outputs": [
@@ -99,6 +112,32 @@ var hookAbi = [
         "name": "",
         "type": "uint256",
         "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "feeFloor",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "flipGuard",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "bool",
+        "internalType": "bool"
       }
     ],
     "stateMutability": "view"
@@ -185,6 +224,38 @@ var hookAbi = [
     "type": "function",
     "name": "lastSampledPriceWad",
     "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "lpLockBlocks",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "lpUnlockBlock",
+    "inputs": [
+      {
+        "name": "",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
     "outputs": [
       {
         "name": "",
@@ -1124,6 +1195,25 @@ var dcaAbi = [
   },
   {
     "type": "function",
+    "name": "lastFillAt",
+    "inputs": [
+      {
+        "name": "",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint64",
+        "internalType": "uint64"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "lens",
     "inputs": [],
     "outputs": [
@@ -1131,6 +1221,32 @@ var dcaAbi = [
         "name": "",
         "type": "address",
         "internalType": "contract PoincareLens"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "minSlice0",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "minSlice1",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256",
+        "internalType": "uint256"
       }
     ],
     "stateMutability": "view"
@@ -2463,7 +2579,9 @@ var DCA_STATUS = [
   "spread-too-high",
   "trend-against",
   "below-limit",
-  "paused"
+  "paused",
+  // v2 contract only (appended, so every earlier code keeps its number)
+  "price-moved"
 ];
 var DCA_STATUS_TEXT = {
   ready: "The next slice can fill now.",
@@ -2476,11 +2594,13 @@ var DCA_STATUS_TEXT = {
   "spread-too-high": "The trend spread on this order's side is above its cap; the slice is held.",
   "trend-against": "A trend runs with this order's side (the side the pool charges); the order is paused until it ends.",
   "below-limit": "The pool price is worse than the order's limit price.",
-  paused: "The owner paused the order; no slice fills until it is resumed."
+  paused: "The owner paused the order; no slice fills until it is resumed.",
+  "price-moved": "A trade earlier in this block moved the price against the order by more than its max slippage; the slice waits for a later block."
 };
 var statusOf = (code) => DCA_STATUS[code] ?? "unknown";
 var MIN_INTERVAL = 60;
 var MAX_SLICES = 1e4;
+var MAX_MIN_PRICE_WAD = (1n << 128n) - 1n;
 var DcaParamError = class extends Error {
   /** The same reason string PoincareDCA reverts with. */
   reason;
@@ -2522,10 +2642,10 @@ function buildOrderParams(input, nowSec = Math.floor(Date.now() / 1e3)) {
     minPriceWad: input.limitPrice === void 0 ? 0n : limitToMinPriceWad(input.side, input.limitPrice),
     recipient: input.recipient ? getAddress4(input.recipient) : ZERO
   };
-  validateOrderParams(p, now);
+  validateOrderParams(p, now, void 0, input.minSlice);
   return p;
 }
-function validateOrderParams(p, nowSec, dca) {
+function validateOrderParams(p, nowSec, dca, minSlice) {
   const start = p.startTime === 0n ? nowSec : p.startTime;
   if (p.amountIn <= 0n) throw new DcaParamError("amountIn");
   if (!Number.isInteger(p.slices) || p.slices <= 0 || p.slices > MAX_SLICES) throw new DcaParamError("slices", `1..${MAX_SLICES}`);
@@ -2536,6 +2656,13 @@ function validateOrderParams(p, nowSec, dca) {
   if (dca && p.recipient.toLowerCase() === dca.toLowerCase()) throw new DcaParamError("recipient");
   const lastPlanned = start + BigInt(p.slices - 1) * BigInt(p.interval);
   if (p.deadline <= lastPlanned) throw new DcaParamError("deadline", "every slice must open before the deadline");
+  validateSize(p.amountIn, p.slices, p.minPriceWad, minSlice);
+}
+function validateSize(budget, slices, minPriceWad, minSlice) {
+  if (minPriceWad > MAX_MIN_PRICE_WAD) throw new DcaParamError("minPrice", "limit price out of range");
+  if (minSlice !== void 0 && minSlice > 0n && budget / BigInt(slices) < minSlice) {
+    throw new DcaParamError("slice size", `each slice must be at least ${minSlice} base units`);
+  }
 }
 var inBps = (v) => Number.isInteger(v) && v >= 0 && v <= 1e4;
 function toDcaOrder(id, o) {
@@ -2594,7 +2721,9 @@ function buildEditParams(o, input, nowSec = Math.floor(Date.now() / 1e3)) {
       minPriceWad: p.minPriceWad,
       recipient: o.recipient
     },
-    now
+    now,
+    void 0,
+    input.minSlice
   );
   return p;
 }
@@ -2611,8 +2740,13 @@ function planSlice(o, ctx) {
   plan.nextSlotAt = nextSlotAt;
   plan.amountIn = sliceAmount(o, slot, lastSlot);
   if (o.lastSlotPlusOne > slot) return done("waiting-for-slot");
+  if (o.scheduleFilled === 0 && ctx.lastFillAt && ctx.now < ctx.lastFillAt + BigInt(MIN_INTERVAL)) {
+    const at = ctx.lastFillAt + BigInt(MIN_INTERVAL);
+    return { ...done("waiting-for-slot"), nextSlotAt: at < o.deadline ? at : 0n };
+  }
   if (ctx.spreadBps > o.maxSpreadBps) return done("spread-too-high");
   if (o.pauseOnTrend && ctx.trendWithSide) return done("trend-against");
+  if (o.maxSlippageBps < 1e4 && ctx.priceMoved) return done("price-moved");
   if (ctx.quoteOut === void 0) return plan;
   const limitOut = o.minPriceWad === 0n ? 0n : (plan.amountIn * o.minPriceWad + WAD - 1n) / WAD;
   if (ctx.quoteOut < limitOut) return done("below-limit");
@@ -2685,7 +2819,8 @@ function recurringOrder(r) {
     ...PROTECTIONS[r.protection ?? "spread-guard"],
     limitPrice: r.limitPrice,
     maxSlippageBps: r.maxSlippageBps,
-    recipient: r.recipient
+    recipient: r.recipient,
+    minSlice: r.minSlice
   };
 }
 function twapOrder(t) {
@@ -2701,7 +2836,8 @@ function twapOrder(t) {
     ...PROTECTIONS[t.protection ?? "spread-guard"],
     limitPrice: t.limitPrice,
     maxSlippageBps: t.maxSlippageBps,
-    recipient: t.recipient
+    recipient: t.recipient,
+    minSlice: t.minSlice
   };
 }
 function twapSlices(durationSec) {
@@ -2978,6 +3114,7 @@ export {
   FREQUENCY_LABEL,
   LP_GAS,
   LpParamError,
+  MAX_MIN_PRICE_WAD,
   MAX_SLICES,
   MAX_SWAP_DEADLINE_SEC,
   MAX_SWAP_SLIPPAGE_BPS,

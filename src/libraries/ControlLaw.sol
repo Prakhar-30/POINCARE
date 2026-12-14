@@ -40,17 +40,32 @@ library ControlLaw {
     /// @dev    Compares the gap rather than computing `prev + dMax` up front, so no `dMax`
     ///         can overflow it: the sum is only formed when it is below `target`.
     function rateLimit(uint256 prev, uint256 target, uint256 dMax) internal pure returns (uint256) {
+        return rateLimit(prev, target, dMax, dMax);
+    }
+
+    /// @notice Move `prev` toward `target` by at most `dUp` when rising and at most `dDown` when
+    ///         falling. With `dUp == dDown` this is exactly the symmetric limit above.
+    /// @dev    (v2, after the 2026-10 reviews.) A separate, slower fall rate means one block of
+    ///         counter-flow can no longer wipe κ out: κ has to be walked down over several
+    ///         blocks, each of which an arbitrageur can trade against. Same overflow-free form.
+    function rateLimit(uint256 prev, uint256 target, uint256 dUp, uint256 dDown) internal pure returns (uint256) {
         if (target > prev) {
-            return target - prev > dMax ? prev + dMax : target;
+            return target - prev > dUp ? prev + dUp : target;
         }
-        uint256 down = prev > dMax ? prev - dMax : 0;
+        uint256 down = prev > dDown ? prev - dDown : 0;
         return target > down ? target : down;
     }
 
     /// @notice One step: ramp the evidence to a target, rate-limit from the previous κ,
     ///         clamp into [κ_min, κ_max].
     function step(uint256 prevKappa, int256 s, Config memory c) internal pure returns (uint256 kappa) {
-        kappa = rateLimit(prevKappa, targetKappa(s, c), c.dMax);
+        return step(prevKappa, s, c, c.dMax);
+    }
+
+    /// @notice As `step`, but κ falls by at most `dMaxDown` per step (rises by at most `c.dMax`).
+    ///         `dMaxDown == c.dMax` is exactly `step`.
+    function step(uint256 prevKappa, int256 s, Config memory c, uint256 dMaxDown) internal pure returns (uint256 kappa) {
+        kappa = rateLimit(prevKappa, targetKappa(s, c), c.dMax, dMaxDown);
         // A prev kappa outside the band (e.g. after a config change) could otherwise escape it.
         if (kappa < c.kappaMin) kappa = c.kappaMin;
         else if (kappa > c.kappaMax) kappa = c.kappaMax;
@@ -70,5 +85,20 @@ library ControlLaw {
     function volFee(uint256 sigmaWad, uint256 feeGamma, uint256 feeCap) internal pure returns (uint256 feeWad) {
         feeWad = FullMath.mulDiv(feeGamma, sigmaWad, WAD);
         if (feeWad > feeCap) feeWad = feeCap;
+    }
+
+    /// @notice As `volFee`, never below `feeFloor`: max(min(γ·σ̂, feeCap), feeFloor). The caller
+    ///         keeps `feeFloor <= feeCap`, so the result stays within the cap. `feeFloor == 0`
+    ///         is exactly `volFee`.
+    /// @dev    (v2, after the 2026-10 reviews.) When realized volatility is near zero the vol
+    ///         fee is near zero too, and a swap sandwiched inside the trader's slippage costs
+    ///         the attacker almost nothing. A small floor puts a price on that.
+    function volFee(uint256 sigmaWad, uint256 feeGamma, uint256 feeCap, uint256 feeFloor)
+        internal
+        pure
+        returns (uint256 feeWad)
+    {
+        feeWad = volFee(sigmaWad, feeGamma, feeCap);
+        if (feeWad < feeFloor) feeWad = feeFloor;
     }
 }

@@ -130,7 +130,7 @@ export const UNDERSTAND_PAGES: Page[] = [
           <li><B>Olympix</B>, sponsored by the Uniswap Foundation Security Fund: nine findings, none high, all fixed.</li>
           <li><B>SFS-Labs</B>, an independent scoped review: no critical, high or medium issues; the low findings fixed.</li>
         </Ul>
-        <P>Neither is a full audit. What each covered, and the full findings: <DocLink to="security">Security</DocLink>. The contracts are open source on <A href={REPO}>GitHub</A>.</P>
+        <P>Neither is a full audit. Both cover the contracts that are live today; protections added since, in the next version, are not covered by either. What each covered, what changed after, and the full findings: <DocLink to="security">Security</DocLink>. The contracts are open source on <A href={REPO}>GitHub</A>.</P>
 
         <H2>Limits you should know</H2>
         <Ul>

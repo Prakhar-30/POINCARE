@@ -41,6 +41,11 @@ import {PriceLib} from "./libraries/PriceLib.sol";
 ///         Curve base: `alphaWad` sets the symmetric virtual depth; offsets are anchored
 ///         at the first deposit as a₀ = α·reserve0, b₀ = α·reserve1 and thereafter scale
 ///         with LP share supply. 0 means plain constant-product.
+///
+///         v2 hardening (added after the 2026-10 Olympix scan and SFS-Labs scoped review, NOT
+///         covered by either): `dMaxDown`, `feeFloor`, `lpLockBlocks`, `flipGuard`. Each one is
+///         off at 0 / false, and with all four off the hook behaves exactly as the reviewed v1.
+///         See SECURITY.md, "Changes after the reviews".
 struct PoincareConfig {
     // detector
     int256 k; // CUSUM slack
@@ -60,6 +65,11 @@ struct PoincareConfig {
     uint256 feeCap; // hard cap, WAD fraction < WAD
     // curve base
     uint256 alphaWad; // symmetric virtual-depth multiplier; 0 == pure x*y=k
+    // v2 hardening (appended; all off at 0 / false == reviewed v1 behaviour)
+    uint256 dMaxDown; // max kappa FALL per block; 0 = same as dMax (symmetric, v1)
+    uint256 feeFloor; // vol-fee floor, <= feeCap; 0 = no floor (v1)
+    uint256 lpLockBlocks; // blocks freshly minted LP shares stay locked; 0 = no lock (v1)
+    bool flipGuard; // relabel the trend only once kappa is back at kappaMin (SFS-Labs N-1)
 }
 
 /// @title PoincareHook - adaptive custom-curve hook
@@ -105,6 +115,11 @@ contract PoincareHook is BaseCustomCurve, ERC20 {
 
     uint256 private constant WAD = 1e18;
 
+    /// @notice Longest LP lock a config may set (v2). About two hours of one-second blocks, a
+    ///         day of twelve-second ones: long enough to outlast any same-block or next-block
+    ///         strategy, short enough that a mistyped config cannot strand deposits.
+    uint256 public constant MAX_LP_LOCK_BLOCKS = 7_200;
+
     /// @dev Locked forever in a burn address on the first deposit, so the share supply
     ///      can never be driven to dust (first-depositor / inflation guard).
     uint256 public constant MINIMUM_LIQUIDITY = 1000;
@@ -139,6 +154,18 @@ contract PoincareHook is BaseCustomCurve, ERC20 {
     uint256 public immutable feeGamma;
     uint256 public immutable feeCap;
     uint256 public immutable alphaWad;
+
+    // v2 hardening (see PoincareConfig). `dMaxDown` is the effective fall rate: equal to `dMax`
+    // when the config leaves it 0, so the v1 path is the symmetric limit, unchanged.
+    uint256 public immutable dMaxDown;
+    uint256 public immutable feeFloor;
+    uint256 public immutable lpLockBlocks;
+    bool public immutable flipGuard;
+
+    /// @notice v2 JIT lock: the block from which an address's LP shares can be burned or moved
+    ///         again. Set to `block.number + lpLockBlocks` on every mint to that address; 0 (never
+    ///         written while `lpLockBlocks` is 0) means unlocked. Receiving shares never locks.
+    mapping(address => uint256) public lpUnlockBlock;
 
     /// @notice The one pool this hook will accept, fixed at construction. The inherited
     ///         initializer binds whichever key reaches it first, and deployment and
@@ -249,6 +276,15 @@ contract PoincareHook is BaseCustomCurve, ERC20 {
         require(cfg.clipWad > 0 && cfg.clipWad <= uint256(uint128(type(int128).max)), "clip cfg");
         require(!cfg.adaptive || cfg.sigmaFloor > 0, "sigmaFloor cfg");
         require(cfg.feeCap < WAD, "fee cfg");
+        // v2: a floor above the cap would make the fee ignore its own cap.
+        require(cfg.feeFloor <= cfg.feeCap, "fee cfg");
+        require(cfg.lpLockBlocks <= MAX_LP_LOCK_BLOCKS, "lock cfg");
+        // v2: a binding fall rate lets kappa lag its target, which is exactly when the SFS-Labs
+        // N-1 label flip could carry one side's kappa onto the other. So a config that makes the
+        // fall rate bind must also turn the flip guard on. (v1, dMaxDown == 0, is not affected.)
+        require(
+            cfg.dMaxDown == 0 || cfg.flipGuard || cfg.dMaxDown >= cfg.kappaMax - cfg.kappaMin, "control cfg"
+        );
 
         k = cfg.k;
         thresholdH = cfg.h;
@@ -264,6 +300,10 @@ contract PoincareHook is BaseCustomCurve, ERC20 {
         feeGamma = cfg.feeGamma;
         feeCap = cfg.feeCap;
         alphaWad = cfg.alphaWad;
+        dMaxDown = cfg.dMaxDown == 0 ? cfg.dMax : cfg.dMaxDown;
+        feeFloor = cfg.feeFloor;
+        lpLockBlocks = cfg.lpLockBlocks;
+        flipGuard = cfg.flipGuard;
     }
 
     /// @dev Bind only the pool fixed at construction, initialized by the address fixed with it;
@@ -327,7 +367,7 @@ contract PoincareHook is BaseCustomCurve, ERC20 {
 
         DetectorSnap memory s = _advanceDetector(r0, r1);
         uint256 spread = _spreadGiven(s.kappa, s.trend, params.zeroForOne);
-        uint256 feeWad = ControlLaw.volFee(s.sigma, feeGamma, feeCap);
+        uint256 feeWad = _volFee(s.sigma);
 
         bool exactInput = params.amountSpecified < 0;
         uint256 specifiedAmount = exactInput ? uint256(-params.amountSpecified) : uint256(params.amountSpecified);
@@ -459,7 +499,15 @@ contract PoincareHook is BaseCustomCurve, ERC20 {
         // directional; otherwise feed zero evidence so kappa ramps back down.
         int256 gatedEvidence = s.d >= dFloor ? evidence : int256(0);
 
-        s.kappa = ControlLaw.step(s.kappa, gatedEvidence, ControlLaw.Config(thresholdH, sMax, kappaMin, kappaMax, dMax));
+        // v2 flip guard (the fix SFS-Labs suggested for N-1). Evidence that now points the OTHER
+        // way first winds the current side's kappa down to kappaMin; only once it is there may
+        // the label flip. Otherwise, with a binding fall rate, kappa built for one side would be
+        // relabelled onto the other. Off (v1): the label follows live evidence immediately.
+        if (flipGuard && dir != s.trend && s.kappa > kappaMin) gatedEvidence = 0;
+
+        s.kappa = ControlLaw.step(
+            s.kappa, gatedEvidence, ControlLaw.Config(thresholdH, sMax, kappaMin, kappaMax, dMax), dMaxDown
+        );
 
         // Only re-label the trend on live evidence, so the label always matches the side
         // kappa was built for while it ramps down.
@@ -492,7 +540,7 @@ contract PoincareHook is BaseCustomCurve, ERC20 {
             s.sigma,
             s.kappa,
             s.trend,
-            ControlLaw.volFee(s.sigma, feeGamma, feeCap)
+            _volFee(s.sigma)
         );
     }
 
@@ -508,7 +556,13 @@ contract PoincareHook is BaseCustomCurve, ERC20 {
 
     /// @dev Vol fee from the stored sigma (current as of the last sample).
     function _storedFeeWad() internal view returns (uint256) {
-        return ControlLaw.volFee(DirectionalSignal.State(_ewmaNet, _ewmaTV).sigmaWad(lambda), feeGamma, feeCap);
+        return _volFee(DirectionalSignal.State(_ewmaNet, _ewmaTV).sigmaWad(lambda));
+    }
+
+    /// @dev The one place the vol fee is computed: min(feeGamma·σ̂, feeCap), floored at
+    ///      `feeFloor` (v2; 0 == the v1 fee exactly).
+    function _volFee(uint256 sigma) internal view returns (uint256) {
+        return ControlLaw.volFee(sigma, feeGamma, feeCap, feeFloor);
     }
 
     // liquidity (hook-owned; deposits at the current reserve ratio)
@@ -593,6 +647,8 @@ contract PoincareHook is BaseCustomCurve, ERC20 {
         } else {
             _mint(msg.sender, shares);
         }
+        // v2 JIT lock: the depositor's whole balance stays put for `lpLockBlocks` blocks.
+        if (lpLockBlocks != 0) lpUnlockBlock[msg.sender] = block.number + lpLockBlocks;
     }
 
     function _burn(RemoveLiquidityParams memory, BalanceDelta callerDelta, BalanceDelta, uint256 shares)
@@ -601,6 +657,17 @@ contract PoincareHook is BaseCustomCurve, ERC20 {
     {
         _bookLiquidity(callerDelta);
         _burn(msg.sender, shares);
+    }
+
+    /// @dev v2 JIT lock. Shares minted in the last `lpLockBlocks` blocks can neither be burned
+    ///      (removeLiquidity) nor transferred, so liquidity added just in front of a swap has to
+    ///      stay in through the following blocks' arbitrage instead of leaving in the same block.
+    ///      Mints are never blocked. Only the sender's own lock is checked and a transfer never
+    ///      locks its recipient, so no one can lock someone else's shares. Off (v1): one
+    ///      immutable read and nothing else.
+    function _update(address from, address to, uint256 value) internal override {
+        if (lpLockBlocks != 0 && from != address(0) && block.number < lpUnlockBlock[from]) revert("lp locked");
+        super._update(from, to, value);
     }
 
     /// @dev Apply a settled liquidity modification to the shadow reserves.
@@ -737,7 +804,7 @@ contract PoincareHook is BaseCustomCurve, ERC20 {
         (uint256 r0, uint256 r1) = _reserves();
         DetectorSnap memory s = _projectDetector(r0, r1);
         spreadWad = _spreadGiven(s.kappa, s.trend, zeroForOne);
-        feeWad = ControlLaw.volFee(s.sigma, feeGamma, feeCap);
+        feeWad = _volFee(s.sigma);
     }
 
     /// @notice Full projected detector state for this block (identity if already sampled).

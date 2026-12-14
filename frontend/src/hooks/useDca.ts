@@ -54,6 +54,12 @@ export const DCA_DEPLOYMENT: PoincareDeployment | null = hasDca
     )
   : null;
 
+/** The DCA contract's minimum planned slice for a side's input token (USDC to buy, WETH to sell),
+ *  when the deployment declares one (v2 contracts); the builders then refuse smaller slices the
+ *  way createOrder / editOrder would. */
+export const dcaMinSliceFor = (side: "buy" | "sell"): bigint | undefined =>
+  DCA_DEPLOYMENT?.dcaMinSlice?.[side === "buy" ? "usdc" : "weth"];
+
 export type DcaOrderWithNext = DcaOrder & { next: SlicePreview };
 
 /** The connected wallet's DCA orders, newest first, each with the contract's verdict on its next fill.

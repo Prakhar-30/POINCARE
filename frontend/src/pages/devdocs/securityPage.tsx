@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { Icon } from "@/components/ui/Icon";
 import { CONTRACTS, EXPLORER, CHAIN_NAME } from "@/config/contracts";
-import { REVIEWS, UNREVIEWED_NOTE, type Review } from "@/config/security";
+import { LATER_CHANGES, LATER_CHANGES_SCOPE, LATER_CHANGES_STATUS, REVIEWS, UNREVIEWED_NOTE, type Review } from "@/config/security";
 import { A, B, Callout, H2, P, Table, Ul } from "./ui";
 import { REPO, repoFile } from "./links";
 
@@ -40,6 +40,7 @@ function ReviewCard({ r }: { r: Review }) {
         <Row k="Findings">{r.findings}</Row>
         <Row k="Fixes">{r.fixes}</Row>
         {r.sponsor && <Row k="Sponsored by">{r.sponsor}</Row>}
+        {r.since && <Row k="Since then">{r.since} <a href="#changes-after-the-reviews" className="link-quiet" style={{ fontWeight: 600 }}>What changed</a></Row>}
         <Row k="Full report">{r.reportUrl ? <A href={r.reportUrl}>Read the report</A> : NOT_YET}</Row>
       </dl>
     </article>
@@ -56,7 +57,7 @@ const DEPLOYED: [string, string, string?][] = [
 export const SECURITY_PAGE = {
   slug: "security",
   title: "Security",
-  lede: "Poincaré runs on a test network. Its contracts have had an automated pre-audit scan and an independent scoped review, and every finding from both was fixed. Neither is a full audit. Here is exactly what was checked, and what was not.",
+  lede: "Poincaré runs on a test network. Its live contracts have had an automated pre-audit scan and an independent scoped review, and every finding from both was fixed. Neither is a full audit, and changes made since are not covered. Here is exactly what was checked, and what was not.",
   keywords: "security audit review olympix sfs labs scan scoped findings disclosure vulnerability report contracts addresses",
   body: () => (
     <>
@@ -73,6 +74,14 @@ export const SECURITY_PAGE = {
       <H2>Reviews</H2>
       {REVIEWS.map((r) => <ReviewCard key={r.reviewer} r={r} />)}
       <P>Each finding, its fix and the test that guards it are listed in <A href={repoFile("SECURITY.md")}>SECURITY.md</A>.</P>
+
+      <H2>Changes after the reviews</H2>
+      <Callout kind="warning" title="Not deployed, not reviewed">{LATER_CHANGES_STATUS}</Callout>
+      <P>Our own attack testing after both reviews led to these protections in the next version:</P>
+      <Ul>
+        {LATER_CHANGES.map((c) => <li key={c.title}><B>{c.title}.</B> {c.body}</li>)}
+      </Ul>
+      <P>{LATER_CHANGES_SCOPE} What each change means for every finding of both reviews is set out in <A href={repoFile("SECURITY.md")}>SECURITY.md</A>, under “Changes after the reviews”.</P>
 
       <H2>Deployed contracts</H2>
       <Table head={["Contract", "Address", "Note"]} rows={DEPLOYED.map(([name, addr, note]) => [

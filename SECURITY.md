@@ -2,19 +2,25 @@
 
 ## In scope
 
-All contracts under `src/` — 7 files, 1,369 lines (`wc -l`, comments included; the 2026-10
-SFS-Labs independent scoped review counted 1,298 the same way at its pinned commit), Solidity
-0.8.30, Foundry project (`via_ir = true` for the hook build):
+The core: 7 files under `src/`, 1,466 lines (`wc -l`, comments included; the 2026-10 SFS-Labs
+independent scoped review counted 1,298 the same way at its pinned commit, and the deployed
+build had 1,369), Solidity 0.8.30, Foundry project (`via_ir = true` for the hook build). Two of
+the seven grew after both reviews with the v2 hardening (*Changes after the reviews*, below):
 
-| Contract | Lines | Role |
-|---|---|---|
-| `src/PoincareHook.sol` | 748 | v4 hook: detector state, pricing, hook-owned liquidity, ERC-20 LP shares |
-| `src/PoincareLens.sol` | 126 | read-only quoter; must match hook execution to the wei |
-| `src/libraries/AsymmetricCurve.sol` | 172 | curve math: offset constant-product, fee + spread pipeline, detector mid |
-| `src/libraries/Cusum.sol` | 105 | two-sided CUSUM change detector |
-| `src/libraries/DirectionalSignal.sol` | 93 | EWMA directional efficiency + volatility estimate |
-| `src/libraries/ControlLaw.sol` | 74 | evidence to bounded, rate-limited spread intensity |
-| `src/libraries/PriceLib.sol` | 51 | log-price math |
+| Contract | Lines | Role | Changed after the reviews |
+|---|---|---|---|
+| `src/PoincareHook.sol` | 815 | v4 hook: detector state, pricing, hook-owned liquidity, ERC-20 LP shares | **yes (v2)** |
+| `src/PoincareLens.sol` | 126 | read-only quoter; must match hook execution to the wei | no |
+| `src/libraries/AsymmetricCurve.sol` | 172 | curve math: offset constant-product, fee + spread pipeline, detector mid | no |
+| `src/libraries/Cusum.sol` | 105 | two-sided CUSUM change detector | no |
+| `src/libraries/DirectionalSignal.sol` | 93 | EWMA directional efficiency + volatility estimate | no |
+| `src/libraries/ControlLaw.sol` | 104 | evidence to bounded, rate-limited spread intensity | **yes (v2)** |
+| `src/libraries/PriceLib.sol` | 51 | log-price math | no |
+
+Also in `src/`, and in scope for any new review, but outside both past reviews:
+`src/periphery/PoincareDCA.sol` (566 lines), the spread-aware DCA periphery ([`DCA.md`](./DCA.md)).
+It holds user escrow, trades through the canonical v4 router like any user, and has no special
+access to the hook.
 
 ## Out of scope
 
@@ -27,9 +33,10 @@ SFS-Labs independent scoped review counted 1,298 the same way at its pinned comm
 2. **No value creation.** No swap sequence (including round trips) may extract more than it puts in, net of fees. Rounding is always against the trader: fee rounds up, output rounds down, exact-out input rounds up. Output must stay strictly below the real reserve.
 3. **Offset anchoring.** Virtual depth offsets are anchored at the first deposit and scale only with LP share supply (homothetically, preserving the mid). They must never be re-anchored to current reserves — a per-swap re-anchoring variant is round-trip drainable and was removed by design.
 4. **Once-per-block sampling.** The detector samples at most once per block, on pre-swap reserves, so an atomic push-and-unwind within one block can never feed it.
-5. **Bounded asymmetry.** The spread intensity kappa stays within `[kappaMin, kappaMax]` and moves at most `dMax` per block; the vol fee is capped at `feeCap`.
+5. **Bounded asymmetry.** The spread intensity kappa stays within `[kappaMin, kappaMax]`, rises at most `dMax` per block and falls at most `dMaxDown` per block (v2; equal to `dMax` when unset, as in the reviewed build); the vol fee stays within `[feeFloor, feeCap]` (v2; `feeFloor = 0` in the reviewed build).
 6. **Quote fidelity.** `PoincareLens` quotes through the same libraries and per-block projection (`previewSpread` / `previewDetector`) as the swap path and must match execution exactly, including in a fresh block before the first swap.
 7. **Pool binding.** The hook binds only the PoolKey fixed at construction (`expectedPoolId`); any other key's `initialize` reverts, so nobody can bind a freshly deployed hook to a pool of their choosing before the intended one.
+8. **LP lock (v2).** With `lpLockBlocks > 0`, an address's LP shares can be neither burned nor transferred until `lpLockBlocks` blocks after its latest deposit. Mints are never blocked, a transfer never locks its recipient, and no address can set another address's lock. With `lpLockBlocks = 0` (the reviewed build) nothing is ever locked.
 
 ## Claim donations: closed by shadow accounting
 
@@ -100,14 +107,14 @@ fix: those regression tests pass unchanged, and the log-domain clamp and the zer
 |---|---|---|---|
 | L-1 | The inherited initializer binds whichever PoolKey arrives first, and deploy and initialize are separate transactions | **Fixed.** The constructor fixes both the intended key (`expectedPoolId`) and the one address allowed to initialize it (`initializer`); `_beforeInitialize` rejects any other sender or key. Both deploy paths pass their broadcaster and confirm `poolKey()` before publishing | `test_L1_unexpectedPoolKey_cannotBindHook`, `test_L1_outsiderCannotInitializeEvenTheIntendedKey`, `test_L1_constructorRejectsMalformedKey` |
 | L-2 | The detector's WAD mid quantizes small raw-unit ratios (near 10, one unit is a ~9.5% log-return) | **Fixed.** The detector samples the mid at `MID_SCALE = 1e36`. Every WAD price field (`lastSampledPriceWad`, `DetectorSample.priceWad`, and `priceWad` in `previewDetector()`'s `DetectorSnap`, at its original position) stays WAD and unchanged to the wei; the 1e36 `mid` is appended as the struct's last field | `test_L2_detectorReturnMatchesTrueMove_atSmallRawRatios`, `test_L2_wadMidWouldHaveAliasedTheSameMove`, `test_L2_zeroMid_skipsThenRecovers`, `test_L2_zeroMidAfterEstablishedBaseline_retainsStateThenRecovers`, `test_L2_previewDetectorKeepsWadPriceInPlace`, `testFuzz_L2_reportedPriceIsUnchanged` |
-| N-1 | The trend label can flip before evidence reaches `h`, leaving residual κ on the new side when `dMax < kappaMax` | **Not reachable in the deployed configuration; no code change.** See below | `DeployedConfig.t.sol::test_rateLimitNeverBinds` |
-| N-2 | `dMax == kappaMax`, so the rate limit never binds | **Intentional, and re-verified.** See below | `GammaFourYear.t.sol::test_compose_deployedDMaxSweep` (sweep-only: a no-op unless `POINCARE_SWEEP=1`) |
+| N-1 | The trend label can flip before evidence reaches `h`, leaving residual κ on the new side when `dMax < kappaMax` | **Not reachable in the deployed configuration; no code change.** See below. *v2 (unreviewed): reachable once the fall rate binds, and closed with the reviewer's suggested fix, the flip guard* | `DeployedConfig.t.sol::test_riseRateNeverBinds` (named `test_rateLimitNeverBinds` at the reviewed commit); v2: `test_v2_fallRateBindsWithFlipGuard`, `test_flipGuard_reversalWindsDownThenRelabels` |
+| N-2 | `dMax == kappaMax`, so the rate limit never binds | **Intentional, and re-verified.** See below. *v2 (unreviewed): still true for rises; falls are limited on purpose* | `GammaFourYear.t.sol::test_compose_deployedDMaxSweep` (sweep-only: a no-op unless `POINCARE_SWEEP=1`); v2: `test_v2_controls`, `test_v2_byYear` |
 | N-3 | `_liquidityLock` is a flag, not a nesting-safe counter | **Acknowledged; no reachable nesting today.** See below | — |
 | N-4 | A dust share burn can pay out zero of both tokens | **Fixed.** A burn that would pay nothing on either side reverts. Only reachable with deep virtual offsets (`alphaWad > 0`); at the deployed `alphaWad = 0` one share is always worth at least one unit (20,000 fuzzed sequences found no case) | `test_N4_dustBurnPayingNothing_reverts` |
 | N-5 | `rateLimit` could overflow on an extreme `dMax`; a `dFloor` above WAD makes the gate unreachable | **Fixed.** Overflow-free `rateLimit`; the constructor rejects `dFloor > WAD` | `testFuzz_N5_rateLimitNeverOverflows`, `test_N5_unboundedDMax_stillSwaps`, `test_N5_constructorRejectsUnreachableGate` |
 | N-6 | Arithmetic edge cases, and a stale NatSpec on reserves | **Comment fixed; arithmetic acknowledged.** See below | — |
 | N-7 | Fee-on-transfer and rebasing tokens need an explicit policy | **Documented.** See *Supported tokens* below | — |
-| N-8 | JIT liquidity and multi-block MEV economics not established | **Acknowledged residual risk.** See below | — |
+| N-8 | JIT liquidity and multi-block MEV economics not established | **Acknowledged residual risk.** See below. *v2 (unreviewed): an LP lock removes riskless same-block JIT; the rest stays residual* | v2: `test_lpLock_blocksSameBlockJit` |
 
 The reviewer's five client questions (same-block manipulation, round-trip draining,
 first-depositor inflation, Lens-versus-execution divergence, κ or fee beyond caps) all came back
@@ -180,6 +187,17 @@ So the limit stays non-binding, and `test_rateLimitNeverBinds` pins it. Anyone w
 it bind has to deal with N-1 first. Caveat: the study runs on 4-hour bars while the hook samples
 every block, so the ordering is the evidence here, not the exact basis points.
 
+**v2 update (after the review, not covered by it).** The attack simulation found that a
+non-binding limit has a cost the study above could not see on 4-hour bars: κ can fall from
+`kappaMax` to 0 in one block, so one small counter-trade switches the spread off for the next
+block (*spread dodge*, below). v2 therefore limits the **fall** only, with a separate
+`dMaxDown = 0.005` per block, and keeps the rise unlimited in practice (`dMax = kappaMax`). It
+deals with N-1 first, as the paragraph above requires: the flip guard (the reviewer's suggested
+fix) keeps the label until κ is back at `kappaMin`, and the constructor rejects a binding fall
+rate without it. The rise half of the old pin survives as `test_riseRateNeverBinds` (same
+assertion, renamed). Measured on the same four years, this asymmetric limit moves LP value by
++71 bps, where every symmetric tightening above lost value; see *Changes after the reviews*.
+
 ### N-3: the liquidity lock
 
 `lockLiquidity` sets the transient flag to 1 and clears it to 0, so a nested liquidity call would
@@ -224,9 +242,148 @@ unprofitable. The manipulation suite shows fake trends cost more than the spread
 under the scenarios it models. Fully adversarial MEV, adversarial JIT, and Unichain/Base
 sequencer ordering remain open economic questions. They are listed as residual risk, not closed.
 
+**v2 update (after the review, not covered by it).** An LP lock (`lpLockBlocks = 10`) now keeps
+a depositor's shares from being burned or transferred for ten blocks, so liquidity can no longer
+enter in front of a swap and leave in the same block. That narrows N-8; it does not close it. In
+the attack simulation a JIT position held through the lock still earned +0.54 WETH on one large
+swap when arbitrage reverted the price (unlocked: +1.16) and lost 0.63 WETH when the move was
+real. Multi-block and sequencer-ordered strategies stay residual risk.
+
+## Changes after the reviews (v2 hardening)
+
+> **Not reviewed, and not deployed yet.** Everything in this section was written after the
+> Olympix pre-audit scan (2026-07) and after the SFS-Labs scoped review and its follow-up
+> (`78d75e24`, `7699f626`). Neither covers any of it. The live contracts (*Deployment*, below)
+> are still the reviewed build. For a new review, the unreviewed contract code is exactly
+> `git diff 6a12b9e -- src/` (6a12b9e is the commit before v2).
+
+### Why
+
+In December 2026 the hook, the Lens and the DCA were put through an in-house attack simulation:
+55 scenarios, including fork tests against the live contracts. Solvency, no value creation and
+quote fidelity held in every one. Four economic weaknesses showed up that no review had claimed
+to cover. None touches LP principal; each lets someone take value meant for LPs or DCA users:
+
+| | Weakness | Where | On the reviewed build |
+|---|---|---|---|
+| A | **Spread dodge.** κ could fall from `kappaMax` to 0 in one block, so one small counter-trade in block N bought a spread-free with-trend fill in block N+1 | hook | a ~100 WETH with-trend trade paid no spread and saved 6.07 WETH net of the counter-trade (5.98 WETH against the live contracts on a fork); in a market still trending, up to 3.87 WETH |
+| B | **Same-block JIT.** Liquidity added in front of a swap and removed in the same block takes part of its fee and spread with no price risk (SFS-Labs N-8) | hook | +1.16 WETH on one large swap |
+| C | **DCA sandwich.** A slice bounded slippage only by a Lens quote taken inside its own transaction, which comes after any front-run | DCA | at `maxSlippageBps = 50` a sandwich took 4,878 bps of a slice (+3.17 WETH); +3.68 WETH against the live contracts on a fork |
+| D | **DCA dust, poison and double fills.** 1-wei slices kept the keeper paying gas every minute; a limit price near 2^256 made that order's `canExecute` revert; an edit restarted the slot count, so an owner could fill twice in one minute | DCA | — |
+
+The simulation itself is not committed (scratch harness); every v2 behaviour it relies on is
+pinned by committed tests, listed below.
+
+### What changed in the reviewed files
+
+Only two of the seven reviewed files change: `PoincareHook.sol` and `ControlLaw.sol`. Every new
+control is a constructor immutable that is off at zero, and with all four off the hook behaves
+exactly like the reviewed build: `V2Hardening.t.sol` fuzzes the new library code against a
+verbatim copy of the reviewed `rateLimit`, `step` and `volFee`, and every pre-existing hook and
+library test, both regression suites included, still passes (one config pin renamed, same
+assertion).
+
+| Change | Code | v2 deploy value | Off (reviewed build) | Fixes |
+|---|---|---|---|---|
+| Fall-rate limit | `ControlLaw.rateLimit` / `step` 4-argument overloads (the 3-argument ones delegate); `PoincareHook._projectDetector`; immutable `dMaxDown` | 0.005 per block; the rise stays 0.05, so κ needs at least 10 blocks to fall from its maximum to 0 | `dMaxDown = 0` means `dMax` (symmetric) | A |
+| Flip guard | `PoincareHook._projectDetector`; immutable `flipGuard` | on | `false` | N-1 under a binding fall rate |
+| Fee floor | `ControlLaw.volFee` 4-argument overload; `PoincareHook._volFee`, now the only fee path (the swap, the `DetectorSample` event, `_storedFeeWad`, `previewSpread`) | 5 bps; the cap stays 30 bps | `0` | prices sandwiches in quiet markets |
+| LP lock | `PoincareHook._mint` (sets `lpUnlockBlock`), new `_update` override; immutable `lpLockBlocks` | 10 blocks (about 10 s on Unichain) | `0` | B |
+
+New constructor checks: `feeFloor <= feeCap` (`fee cfg`), `lpLockBlocks <= MAX_LP_LOCK_BLOCKS
+= 7,200` (`lock cfg`), and a fall rate that can bind (`dMaxDown < kappaMax - kappaMin`) requires
+the flip guard (`control cfg`). `PoincareLens`, `AsymmetricCurve`, `Cusum`, `DirectionalSignal`
+and `PriceLib` are unchanged. The new fields are appended to `PoincareConfig` and the new views
+(`dMaxDown`, `feeFloor`, `lpLockBlocks`, `flipGuard`, `lpUnlockBlock`) are additions, so no
+existing view or event changes shape. The live hook cannot be switched over: its controls are
+immutables, so v2 ships as a new hook, pool and Lens.
+
+### What it means for the Olympix pre-audit scan
+
+The scan covered the July 2026 build. The hook's v2 lines are outside it. Finding by finding:
+
+| Finding | Touched by v2? | Regression test |
+|---|---|---|
+| M-1 reentrant swap during a withdrawal | The LP lock adds one check to the share burn and transfer path (`_update`), with no external call; `_liquidityLock` is untouched | passes unchanged |
+| M-2 mint priced off an under-funded side | Mint pricing untouched; the lock is written after the shares are minted | passes unchanged |
+| L-1, L-2 / L-4, L-3 / L-6, L-5 | No: Lens, PriceLib, the donation path and the offset seed are untouched | pass unchanged |
+| L-7 exact-out spread | No: the spread pipeline is untouched; the fee floor only raises the fee it is given | passes unchanged |
+
+### What it means for the SFS-Labs scoped review
+
+The review was pinned to `78d75e24` and covered the seven files. Two of them change, so its
+conclusions hold for the deployed build and for the unchanged files, not for the v2 lines:
+
+| Item | Effect of v2 |
+|---|---|
+| N-1 label flip with residual κ | **Becomes reachable, and is closed with the reviewer's suggested fix.** The reviewed build made N-1 unreachable by keeping the rate limit non-binding. v2 makes the fall bind on purpose, so κ can lag its target; the flip guard holds the label until κ is back at `kappaMin`, and the constructor rejects a binding fall rate without the guard. `test_v2_fallRateBindsWithFlipGuard`, `test_fallRate_counterMoveTakesAtMostDMaxDown`, `test_flipGuard_reversalWindsDownThenRelabels`, `test_config_bindingFallRateNeedsFlipGuard` |
+| N-2 the limit never binds | **True for rises, deliberately false for falls.** `test_riseRateNeverBinds` (renamed from `test_rateLimitNeverBinds`, same assertion); measured below |
+| N-3 `_liquidityLock` flag | The LP lock is a separate persistent mapping with no external call, so it adds no nesting; the N-3 argument is unchanged |
+| N-4 dust burn | Unchanged; the lock can only add a revert before a burn |
+| N-5 `rateLimit` overflow | The 4-argument `rateLimit` keeps the overflow-free form; `testFuzz_N5_rateLimitNeverOverflows` and `testFuzz_rateLimit_twoRatesBounded` |
+| N-8 JIT and MEV residual | **Narrowed, not closed** (see N-8 above). `test_lpLock_sameBlockWithdrawReverts`, `test_lpLock_blocksSameBlockJit`, `test_lpLock_recipientsAreNeverLocked`, `test_lpLock_newDepositExtendsTheLock` |
+| L-1, L-2, N-6, N-7 | Untouched |
+| Invariant 5, bounded asymmetry | Restated above; `invariant_feeWithinFloorAndCap` (a v2 invariant flavour, 128k calls) and `test_feeFloor_neverAboveCap` |
+| Invariant 6, quote fidelity | The Lens is unchanged and quotes through `previewSpread`, which runs the same `_projectDetector` and `_volFee` as the swap: `test_lens_matchesExecution_throughFlipGuard` |
+| Invariant 8, LP lock | New; listed above |
+
+The reviewer's client questions should be re-asked of the v2 lines, in particular whether the
+flip guard or the lock opens a griefing path. Our reading: the lock is only ever set on the
+depositor's own address, a transfer never locks its recipient, and `MAX_LP_LOCK_BLOCKS` bounds
+how long a misconfigured hook could hold deposits.
+
+### The DCA (outside both reviews)
+
+`PoincareDCA` was never in either scope, before or after v2. The v2 changes:
+
+- **Opening-price guard (C).** A slice will not fill after a swap earlier in the same block moved
+  the pool's mid against it by more than its `maxSlippageBps`; it reports the new status
+  `PriceMoved` (code 11, appended so earlier codes keep their numbers). The reference is the
+  hook's once-per-block sample, taken on the reserves the block's first swap saw, which nothing
+  inside the block can move. `maxSlippageBps = 10000` turns the guard off.
+- **Minimum slice (D).** Constructor immutables `minSlice0` / `minSlice1` (deploy script: 1 USDC
+  and 0.0005 WETH); `createOrder` and `editOrder` revert `slice size` below them.
+- **Limit cap (D).** `minPriceWad` above 2^128 − 1 reverts `minPrice` on create and edit.
+- **Edit spacing (D).** After `editOrder`, the new schedule's first fill waits `MIN_INTERVAL`
+  after the old schedule's last fill (`lastFillAt`).
+
+Tests: `test/dca/PoincareDCAV2.t.sol` (12). The 32 existing DCA tests pass; one edit test now
+asserts the spacing.
+
+### Measured
+
+| Scenario | Reviewed build | v2 |
+|---|---:|---:|
+| Spread dodge, one block (~100 WETH with-trend trade after a counter-trade) | no spread at the trade; saves 6.07 WETH | spread still 4.17%; the dodge costs 0.70 WETH **more** than trading honestly |
+| Spread dodge in a market still trending (external price +0.25% a block), held up to 24 blocks | saves up to 3.87 WETH | up to 1.04 WETH (−73%) |
+| Same-block JIT | +1.16 WETH, riskless | not possible; held 10 blocks: +0.54 if the price reverts, −0.63 if it does not |
+| DCA sandwich at `maxSlippageBps = 50` | user loses 4,878 bps of the slice; attacker +3.17 WETH | 6 of 10 front-runs refused; worst case user loses 26 bps; attacker +0.019 WETH |
+| DCA dust, poison and double-fill orders | accepted | refused |
+| Four years of ETH/USDC, LP value (4-hour bars, as in N-2) | 3,057,581 | 3,079,221 (+71 bps) |
+| Share of benign flow the pool keeps, same run | 31.2% | 28.8% |
+
+The four-year run is `GammaFourYear.t.sol::test_v2_controls` and `test_v2_byYear`
+(sweep-only). Year by year, each as a fresh pool, v2 is ahead by +36, +9, +50 and +50 bps.
+Choosing the fall rate: of 0.0025, 0.005 and 0.01 per block, 0.005 leaves the trending-market
+dodge the least (1.04 WETH, against 1.60 and 2.31); 0.01 keeps more benign flow (30.1%) but
+trails the reviewed build by 13 bps over the four years and leaves twice the dodge. The flip guard alone, with no fall limit, leaves
+the dodge at 3.87 WETH and costs 39 bps. The LP-value gain comes with less benign flow (28.8%
+against 31.2% of the modelled maximum), so it is not free, and the caveat from N-2 applies:
+4-hour bars rank configurations, they do not price them. The fee floor cannot show on 4-hour
+bars (the fee sits at its cap there); the per-block tests cover it. In a flat market, a dodge
+held for several blocks still saves most of what it did, because there the spread winds down by
+itself within 10 to 15 blocks and a patient honest trader gets much the same; v2 accepts that.
+
+### Deploying v2
+
+v2 needs a new hook, Lens, pool and DCA: the hook's controls are immutables, and the deploy
+script seeds a new pool (it creates new demo tokens). The deploy scripts already carry the v2
+values (`script/DeployPoincareUnichain.s.sol`, `script/DeployPoincareDCA.s.sol`). Until that
+happens, the app, the SDK defaults and every address in this file point at the reviewed build.
+
 ## Existing coverage
 
-243 passing Foundry tests in the default suite: unit, fuzz, invariant (solvency, no value creation; 4 invariants x 128k randomized calls, 0 reverts), adversarial manipulation simulations (fake-trend attacks must cost more than the spread advantage returns), and both regression suites above. The fork simulations (including quote-versus-execution through the canonical router, `FOUNDRY_PROFILE=fork`) need a Sepolia RPC and run separately.
+317 passing Foundry tests in the default suite: unit, fuzz, invariant (solvency, no value creation; 4 invariants x 128k randomized calls in each of two flavours, 0 reverts), adversarial manipulation simulations (fake-trend attacks must cost more than the spread advantage returns), both regression suites above, the DCA suite, and the v2 suites: `test/V2Hardening.t.sol` (20), `test/dca/PoincareDCAV2.t.sol` (12), three v2 pins in `DeployedConfig.t.sol`, and a v2 invariant flavour (5 invariants x 128k calls, 0 reverts). The 275 tests that existed before v2 all still pass; three were adjusted for it: one config pin renamed (`test_riseRateNeverBinds`), the DCA constructor's two new minimums (passed as 0), and one DCA edit test that now asserts the post-edit spacing. The fork simulations (including quote-versus-execution through the canonical router, `FOUNDRY_PROFILE=fork`) need a Sepolia RPC and run separately.
 
 ## Deployment
 
@@ -238,6 +395,9 @@ USDC/WETH dynamic-fee pool (tick spacing 60) it was pinned to, its `initializer`
 and it is seeded at 3,000,000 USDC : 1,000 WETH. Earlier builds ran there from 3 July,
 19 July and 18 September 2026 (block 62883477, hook `0xa5ABa524…AAa88`, which predates these
 fixes). Not on mainnet; no live funds at risk.
+
+The live hook, Lens and DCA are the reviewed build: none of the v2 changes above is deployed.
+v2 will be a new hook, Lens, pool and DCA at new addresses, and this section will list them.
 
 ## Contact
 

@@ -40,7 +40,7 @@ contract ForkDCALiveTest is Test {
         usdc = IDemoToken(vm.parseJsonAddress(json, ".currency0"));
         weth = IDemoToken(vm.parseJsonAddress(json, ".currency1"));
 
-        dca = new PoincareDCA(lens, IUniswapV4Router04(payable(AddressConstants.getV4SwapRouterAddress(block.chainid))), address(this));
+        dca = new PoincareDCA(lens, IUniswapV4Router04(payable(AddressConstants.getV4SwapRouterAddress(block.chainid))), address(this), 0, 0);
         dca.setKeeper(keeper, true);
 
         usdc.mint(user, 10_000e18);

@@ -18,6 +18,8 @@ const HOOK_READS = new Set([
   "directionalEfficiency", "sigmaWad", "currentFeeWad", "cusumState", "lastSampledPriceWad",
   "lastSampledBlock", "k", "thresholdH", "sMax", "kappaMin", "kappaMax", "dMax", "lambda",
   "dFloor", "adaptive", "poolKey",
+  // v2 hook only: calling these on the v1 deployment reverts, so read them with a fallback
+  "dMaxDown", "feeFloor", "lpLockBlocks", "flipGuard", "lpUnlockBlock",
 ]);
 
 const files = {

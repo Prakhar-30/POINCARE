@@ -68,6 +68,8 @@ type Common = {
   /** Unix seconds; omit to start now. */
   startTime?: number | bigint;
   recipient?: Address;
+  /** The DCA contract's minimum planned slice for this side's input token (v2); see DcaOrderInput. */
+  minSlice?: bigint;
 };
 
 /** A fixed amount every period, `count` times. The budget escrowed is amountPerBuy × count. */
@@ -84,6 +86,7 @@ export function recurringOrder(r: Common & { amountPerBuy: string | number | big
     limitPrice: r.limitPrice,
     maxSlippageBps: r.maxSlippageBps,
     recipient: r.recipient,
+    minSlice: r.minSlice,
   };
 }
 
@@ -105,6 +108,7 @@ export function twapOrder(t: Common & { total: string | number | bigint; duratio
     limitPrice: t.limitPrice,
     maxSlippageBps: t.maxSlippageBps,
     recipient: t.recipient,
+    minSlice: t.minSlice,
   };
 }
 

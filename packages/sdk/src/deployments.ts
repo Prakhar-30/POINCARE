@@ -19,6 +19,11 @@ export type PoincareDeployment = {
   dca?: Address;
   deployBlock: bigint;
   dcaDeployBlock?: bigint;
+  /**
+   * The DCA contract's minimum planned slice per input token, base units (v2 contracts:
+   * `minSlice0` / `minSlice1`). Undefined for a contract without minimums.
+   */
+  dcaMinSlice?: { usdc: bigint; weth: bigint };
 };
 
 /** Both pool tokens are 18-decimal on the testnet deployment. */

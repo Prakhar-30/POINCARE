@@ -60,3 +60,15 @@ describe("twapOrder (Binance Spot TWAP style)", () => {
     expect(p.deadline).toBe(NOW + 600n + 3600n);
   });
 });
+
+describe("plan builders carry the contract's minimum slice (v2)", () => {
+  it("recurring and TWAP plans below the minimum are rejected; at the minimum they pass", () => {
+    const min = 10n ** 18n; // 1 USDC
+    expect(() => buildOrderParams(recurringOrder({ side: "buy", amountPerBuy: "0.5", frequency: "1h", count: 4, minSlice: min }), NOW)).toThrow(
+      DcaParamError,
+    );
+    expect(() => buildOrderParams(recurringOrder({ side: "buy", amountPerBuy: "1", frequency: "1h", count: 4, minSlice: min }), NOW)).not.toThrow();
+    expect(() => buildOrderParams(twapOrder({ side: "buy", total: "3", durationSec: 3600, slices: 4, minSlice: min }), NOW)).toThrow(/slice size/);
+    expect(() => buildOrderParams(twapOrder({ side: "buy", total: "4", durationSec: 3600, slices: 4, minSlice: min }), NOW)).not.toThrow();
+  });
+});

@@ -89,8 +89,17 @@ Two independent reviews, all findings fixed, each fix with a regression test:
 - **SFS-Labs** (October 2026), an independent scoped review: no critical, high or medium issues;
   two low findings, both fixed.
 
-Neither is a full audit certification. Details, the supported-token policy and how to report a
-vulnerability: [`SECURITY.md`](./SECURITY.md).
+Neither is a full audit certification. Both reviews cover the contracts that are live today.
+
+**Changes after the reviews.** The next version adds protections that came out of our own attack
+testing: the trend spread winds down over several blocks instead of switching off in one, a
+small minimum fee in quiet markets, a short lock on new deposits against same-block liquidity
+sniping, and a DCA that will not fill right after someone moves the price against it in the same
+block. They touch two of the seven reviewed files (the hook and one library) and the DCA, so
+**neither review covers them**. They are in the source with their own tests, not deployed yet.
+What each change means for each review finding: [`SECURITY.md`](./SECURITY.md#changes-after-the-reviews-v2-hardening).
+
+Details, the supported-token policy and how to report a vulnerability: [`SECURITY.md`](./SECURITY.md).
 
 ## Limits
 

@@ -78,6 +78,10 @@ contract GammaFourYearTest is Test {
         uint256 pClip; // Huber clip on the log return
         uint256 pKappaMax; // max directional spread
         uint256 pDMax; // max kappa change per bar
+        // v2 hardening knobs (0 / false == the reviewed v1 pool, so every earlier number holds)
+        uint256 pDMaxDown; // max kappa FALL per bar; 0 = pDMax
+        bool flipGuard; // relabel only once kappa is back at 0
+        uint256 pFeeFloor; // vol-fee floor
         uint256 steps;
         // detector: only populated when the directional spread is enabled
         bool directional;
@@ -252,6 +256,7 @@ contract GammaFourYearTest is Test {
         f = FullMath.mulDiv(p.gamma, DirectionalSignal.sigmaWad(p.sig, p.pLambda), WAD);
         uint256 cap = p.feeCapP == 0 ? FEE_CAP : p.feeCapP;
         if (f > cap) f = cap;
+        if (f < p.pFeeFloor) f = p.pFeeFloor;
     }
 
     /// @dev THE AVELLANEDA-STOIKOV QUOTE, adapted to a pool.
@@ -543,8 +548,11 @@ contract GammaFourYearTest is Test {
         (Cusum.Trend dir, int256 ev) =
             cs.sPos >= cs.sNeg ? (Cusum.Trend.Up, cs.sPos) : (Cusum.Trend.Down, cs.sNeg);
         int256 gated = d >= p.pDFloor ? ev : int256(0);
+        // v2 flip guard, as in the hook: opposing evidence winds kappa to 0 before relabelling
+        if (p.flipGuard && dir != p.trend && p.kappa > 0) gated = 0;
+        uint256 down = p.pDMaxDown == 0 ? p.pDMax : p.pDMaxDown;
         p.kappa =
-            ControlLaw.step(p.kappa, gated, ControlLaw.Config(h_, sm_, 0, p.pKappaMax, p.pDMax));
+            ControlLaw.step(p.kappa, gated, ControlLaw.Config(h_, sm_, 0, p.pKappaMax, p.pDMax), down);
         if (gated > 0) p.trend = dir;
         if (p.kappa > 0) p.trendBars++;
     }
@@ -1596,6 +1604,79 @@ contract GammaFourYearTest is Test {
         c.kappaMax = 5e16;
         c.dMax = dMax;
         _cfg(name, c);
+    }
+
+    // ------------------------------------------------------------------------------------
+    // V2 HARDENING: WHAT DO THE NEW, OPT-IN CONTROLS COST LPs?
+    //
+    // The attack simulations found a "spread dodge": one block of counter-flow resets kappa,
+    // because the fall is not rate limited. v2 adds a separate fall rate (dMaxDown), the flip
+    // guard SFS-Labs proposed for N-1, and a vol-fee floor. This measures each against the
+    // deployed configuration on the same four years, so a security fix that quietly costs LPs
+    // shows up as a number. (The fee floor cannot show here: on four-hour bars the vol fee sits
+    // on its 30 bps cap almost every bar; it is measured on the per-block attack suite instead.)
+    function _v2Run(uint256 dMaxDown, bool guard, uint256 floor, uint256 t0, uint256 t1)
+        internal
+        view
+        returns (Pool memory p)
+    {
+        p = _seed(5e17);
+        p.r1 = FullMath.mulDiv(R0, WAD, prices[t0]);
+        p.lastP = FullMath.mulDiv(p.r1, WAD, p.r0);
+        p.feeCapP = 3e15;
+        p.directional = true;
+        p.pDFloor = 250e15;
+        p.pKappaMax = 5e16;
+        p.pDMax = 5e16;
+        p.pDMaxDown = dMaxDown;
+        p.flipGuard = guard;
+        p.pFeeFloor = floor;
+        for (uint256 t = t0; t < t1; t++) {
+            _step(p, _fairPool(t), (uint256(keccak256(abi.encode(t, "noise"))) & 1) == 0);
+        }
+    }
+
+    function _v2(string memory name, uint256 dMaxDown, bool guard, uint256 floor) internal view {
+        Pool memory p = _v2Run(dMaxDown, guard, floor, 0, prices.length);
+        uint256 lp = _lpValue(p, _fairPool(prices.length - 1));
+        console2.log(name);
+        console2.log("   LP  :", lp);
+        console2.log("   arb :", p.lvr);
+        console2.log("   flow:", (p.vol * 10_000) / (NU * p.steps));
+        console2.log("   spread bars:", p.trendBars);
+    }
+
+    function test_v2_controls() public view sweepOnly {
+        _v2("v1 as deployed", 0, false, 0);
+        _v2("flip guard only", 0, true, 0);
+        _v2("dMaxDown 0.025 + guard", 25e15, true, 0);
+        _v2("dMaxDown 0.01 + guard", 1e16, true, 0);
+        _v2("dMaxDown 0.0075 + guard", 75e14, true, 0);
+        _v2("dMaxDown 0.005 + guard", 5e15, true, 0);
+        _v2("dMaxDown 0.0025 + guard", 25e14, true, 0);
+    }
+
+    /// @dev Each year as a fresh pool, so one stretch cannot carry the four-year number.
+    function _v2Year(uint256 n, uint256 dMaxDown) internal view {
+        uint256 per = prices.length / 4;
+        uint256 t0 = n * per;
+        uint256 t1 = n == 3 ? prices.length : t0 + per;
+        Pool memory a = _v2Run(0, false, 0, t0, t1);
+        Pool memory b = _v2Run(dMaxDown, true, 0, t0, t1);
+        uint256 lpA = _lpValue(a, _fairPool(t1 - 1));
+        uint256 lpB = _lpValue(b, _fairPool(t1 - 1));
+        console2.log("year / dMaxDown:", n, dMaxDown);
+        console2.log("   v1 LP / flow:", lpA, (a.vol * 10_000) / (NU * a.steps));
+        console2.log("   v2 LP / flow:", lpB, (b.vol * 10_000) / (NU * b.steps));
+        if (lpB >= lpA) console2.log("   v2 ahead (bps):", ((lpB - lpA) * 10_000) / lpA);
+        else console2.log("   v2 BEHIND (bps):", ((lpA - lpB) * 10_000) / lpA);
+    }
+
+    function test_v2_byYear() public view sweepOnly {
+        for (uint256 n = 0; n < 4; n++) {
+            _v2Year(n, 1e16);
+            _v2Year(n, 5e15);
+        }
     }
 
     function test_compose_deployedDMaxSweep() public view sweepOnly {

@@ -19,7 +19,11 @@ on the with-trend (toxic) side while the stabilising side keeps trading at the b
 **Recognition and review.** A winner at the **Uniswap Hook Incubator 10 (UHI10)** hookathon, and
 **1st place in Uniswap's Continuity track at ETHGlobal Mumbai 2026**. Security-reviewed by
 **Olympix** (sponsored by the Uniswap Foundation Security Fund) and independently scoped and
-reviewed by **SFS-Labs**; every finding from both is fixed with a regression test. App:
+reviewed by **SFS-Labs**; every finding from both is fixed with a regression test. Hardening
+added after both reviews (v2: a fall-rate limit with the flip guard SFS-Labs suggested for N-1,
+a fee floor, an LP lock, and DCA sandwich guards) is in the source, tested, not yet deployed and
+**not covered by either review**; what it touches in each review is in
+[`SECURITY.md`](./SECURITY.md#changes-after-the-reviews-v2-hardening). App:
 [www.poincaretrade.in](https://www.poincaretrade.in).
 
 ---
@@ -27,7 +31,7 @@ reviewed by **SFS-Labs**; every finding from both is fixed with a regression tes
 ## Run it
 
 ```bash
-forge test                      # 243 tests: unit, fuzz, invariant, manipulation, calibration, regression
+forge test                      # 317 tests: unit, fuzz, invariant, manipulation, calibration, regression, DCA, v2
 FOUNDRY_PROFILE=fork forge test --match-path "test/sim/Fork*.t.sol"
                                 # 6 more, against a live Sepolia fork: quote-vs-execution
                                 # through the CANONICAL router. Needs SEPOLIA_RPC.
@@ -108,6 +112,7 @@ swapped that block (`test/PoincareLens.t.sol`).
 | The canonical `V4Quoter` also prices this pool correctly | `test/sim/ForkRouterLens.t.sol::test_canonicalQuoterAgreesWithLens`. We previously claimed it could not; that was wrong and is retracted (README §8) |
 | Detector overhead is affordable | `test/Gas.t.sol` — ~96k gas on the first swap of a block, 0 after |
 | Reported findings were fixed | `test/regression/OlympixFindings.t.sol` and `test/regression/SfsLabsFindings.t.sol` — one test per code finding, each fails pre-fix |
+| v2 hardening is off-by-default and closes what the attack simulation found | `test/V2Hardening.t.sol` (v1 equivalence fuzz against the reviewed code, fall rate, flip guard, fee floor, LP lock, spread dodge, Lens fidelity), `test/dca/PoincareDCAV2.t.sol` (same-block sandwich guard, minimum slice, limit cap, edit spacing), `PoincareInvariantV2Test` |
 
 ---
 
@@ -135,7 +140,7 @@ rather than a re-simulation. The demo pool's flow is script-driven (`frontend/re
 
 | Item | Status |
 |---|---|
-| Independent scoped review | **Done (2026-10).** An Olympix security review, sponsored by the Uniswap Foundation Security Fund, was run first and every finding fixed. An independent scoped review by SFS-Labs (Mathias Steinbach) followed, with a remediation follow-up: no Critical, High or Medium issue confirmed within the reviewed scope; its two Lows and the code-level Notes are fixed with regression tests, and the rest are dispositioned (`SECURITY.md`). It is not a certification. The fixes are live in the deployment above. |
+| Independent scoped review | **Done (2026-10).** An Olympix security review, sponsored by the Uniswap Foundation Security Fund, was run first and every finding fixed. An independent scoped review by SFS-Labs (Mathias Steinbach) followed, with a remediation follow-up: no Critical, High or Medium issue confirmed within the reviewed scope; its two Lows and the code-level Notes are fixed with regression tests, and the rest are dispositioned (`SECURITY.md`). It is not a certification. The fixes are live in the deployment above. The v2 hardening added since (`SECURITY.md`, *Changes after the reviews*) changes two of the seven reviewed files and the DCA, is not deployed, and needs its own review. |
 | Adaptive (σ-normalized) detector | Built, tested, backtested — but gated OFF in the live deployment until its quantitative manipulation-cost bound is derived (OPEN_ITEMS **V1**). |
 | Depth / curvature lever | **Closed (E1), not deferred.** The naive version is arb-drainable; we reproduced the drain, then built a round-trip-safe version anyway and measured it across four years of real ETH/USDC. It lost by roughly thirty to one. No depth-asymmetry mode exists in the codebase and none is planned; `test/DeployedConfig.t.sol` pins `alphaWad == 0`. See `AsymmetricCurve.sol`'s safety note. |
 | ERC-6909 claim donations | **Closed.** Reserves are shadow-accounted, so a donation moves nothing the hook prices from: not the detector's sampled price, not share pricing, not redemption. Donated claims are stranded. See `SECURITY.md` and `invariant_shadowReservesBackedByClaims`. |

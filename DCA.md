@@ -34,7 +34,7 @@ address as its default; `deployments/unichain-sepolia-dca.json` is the record.
 | `pauseOnTrend` | Hold while the detected trend runs **with** the order's side (the side the hook charges once its spread ramps); resume when it ends |
 | `catchUp` | After skipped slots, later slices grow to spread what is left over the slots left, so the order still completes by the deadline |
 | `minPriceWad` | Limit: output per 1 input, WAD. The SDK converts a USDC-per-WETH price (max for a buy, min for a sell) |
-| `maxSlippageBps` | Bound vs the Lens quote taken in the same transaction |
+| `maxSlippageBps` | Bound vs the Lens quote taken in the same transaction and, in v2, vs the price the block opened at (`10000` turns both off) |
 | `recipient` | Receives every fill (default: the owner) |
 
 ### What a slice checks, in order
@@ -46,10 +46,13 @@ Every fill calls `canExecute` logic on chain against the hook's projection of th
 2. This slot not filled yet (`slot = (now - start) / interval`). Only slots that open strictly
    before the deadline count (`lastSlot = (deadline - start - 1) / interval`); at the deadline instant
    the clock is clamped to the last slot.
-3. Spread on the order's side ≤ `maxSpreadBps` (bps, rounded up).
-4. If `pauseOnTrend`: the trend does not run with the order's side.
-5. Lens quote ≥ the limit price.
-6. Swap through the router with `amountOutMin = max(limit, quote × (1 − slippage))`; output goes straight to the recipient.
+3. *(v2)* Right after an edit, at least `MIN_INTERVAL` (60 s) since the order's last fill.
+4. Spread on the order's side ≤ `maxSpreadBps` (bps, rounded up).
+5. If `pauseOnTrend`: the trend does not run with the order's side.
+6. *(v2)* No swap earlier in this block has moved the pool's mid against the order by more than
+   `maxSlippageBps` (otherwise status `PriceMoved`; the slice waits for a later block).
+7. Lens quote ≥ the limit price.
+8. Swap through the router with `amountOutMin = max(limit, quote × (1 − slippage))`; output goes straight to the recipient.
 
 **Slice size:** `scheduleBudget / slices` (the budget, or what was left at the latest edit); with
 `catchUp`, never less than `remaining / slotsLeft`; the final planned slice takes the rounding remainder. The SDK's `planSlice` / `sliceAmount` mirror this
@@ -66,7 +69,7 @@ All owner-only; keepers and the contract owner cannot touch a user's order.
 | Call | Effect |
 |---|---|
 | `pause(id)` / `resume(id)` | Hold and release fills. A paused order can still be cancelled, and refunds after its deadline. With catch-up, the slots it missed are made up over the slots left |
-| `editOrder(id, p)` | Re-plan the **remaining** budget from now (or `p.startTime`): slices, interval, deadline, spread cap, trend pause, catch-up, slippage, limit. Validated like `createOrder`. Side, recipient and budget are fixed; a paused order stays paused |
+| `editOrder(id, p)` | Re-plan the **remaining** budget from now (or `p.startTime`): slices, interval, deadline, spread cap, trend pause, catch-up, slippage, limit. Validated like `createOrder` (in v2 that includes the minimum slice). Side, recipient and budget are fixed; a paused order stays paused. In v2 the new schedule's first fill waits 60 s after the old one's last |
 | `cancel(id)` | Refund what is left now |
 
 The order keeps `amountIn` (deposited, never changes), `remaining`, `refunded` (what cancel / expiry
@@ -85,9 +88,36 @@ returned) and `amountOut`, so what was swapped is `amountIn - remaining - refund
 - **Exact-amount approvals** everywhere (app, SDK, MCP, API), never unlimited.
 - `nonReentrant` on every state-changing entry; effects before the swap; exact-amount escrow check.
 - **Unaudited.** PoincareDCA is new periphery code. The hook and Lens it reads were reviewed; this
-  contract was not. It is covered by 32 unit/fuzz tests on the real PoolManager + router, a fork
-  test against the live Unichain Sepolia hook where every fill equals the Lens quote to the wei,
-  and the live run below.
+  contract was not, in either version. It is covered by 32 unit/fuzz tests on the real
+  PoolManager + router, 12 more for v2 (`test/dca/PoincareDCAV2.t.sol`), a fork test against the
+  live Unichain Sepolia hook where every fill equals the Lens quote to the wei, and the live run
+  below.
+
+## v2 (in the source, not deployed yet)
+
+An attack simulation in December 2026 found that a slice's slippage bound was taken from a Lens
+quote inside the slice's own transaction, which comes after any front-run. A sandwich at 0.5%
+max slippage took 4,878 bps of a slice in a local test and 3.68 WETH against the live contracts on
+a fork. v2 changes the contract (the live one at `0x1E2a…e50a` is still v1):
+
+| Change | What it does | Why, and what it measured |
+|---|---|---|
+| **Opening-price guard** | A slice will not fill after a swap earlier in the same block moved the pool's mid against it by more than `maxSlippageBps`; status `PriceMoved` (code 11). The reference is the hook's once-per-block sample, which nothing inside the block can move | v1 lost 4,878 bps of a slice to the sandwich above; v2 refused 6 of 10 front-runs, worst case 26 bps lost, attacker +0.019 WETH |
+| **Minimum slice** | `minSlice0` / `minSlice1`, fixed at deploy (script: 1 USDC and 0.0005 WETH); smaller planned slices revert `slice size` on create and edit | 1-wei slices made the keeper pay gas every minute |
+| **Limit cap** | `minPriceWad` above 2^128 − 1 reverts `minPrice` | a huge limit made that order's `canExecute` revert |
+| **Edit spacing** | After `editOrder`, the first fill waits 60 s after the last one (`lastFillAt(id)`) | an edit restarted the slot count, so an owner could fill twice in a minute |
+
+A multi-block push is outside the opening-price guard: the order's limit price (the app sets one
+15% from the current price when none is typed) and the keeper's own price guard cover that.
+
+**For integrators:** status code 11 is new and appended, so codes 0 to 10 keep their meaning; the
+SDK maps it to `"price-moved"`. The constructor gained two arguments
+(`(lens, router, owner, minSlice0, minSlice1)`). Set `dcaMinSlice` on the SDK deployment so the
+builders reject what the contract would.
+
+**Reviews:** neither the Olympix scan nor the SFS-Labs scoped review covered PoincareDCA, v1 or
+v2. The v2 DCA ships with the v2 hook, which changes two of the reviewed files; see
+[`SECURITY.md`](./SECURITY.md#changes-after-the-reviews-v2-hardening).
 
 The HTTP API and the MCP server never hold keys: writes come back as unsigned transactions. The MCP
 server only broadcasts when the user puts *their own* key in `POINCARE_PRIVATE_KEY` **and** the
@@ -128,8 +158,9 @@ KEEPER=0x<keeper address> FOUNDRY_PROFILE=deploy forge script script/DeployPoinc
   --rpc-url unichain_sepolia --private-key $PK --broadcast
 ```
 
-This writes `deployments/unichain-sepolia-dca.json` (contract address, owner, keeper, block). The
-broadcaster becomes the owner.
+This writes `deployments/unichain-sepolia-dca.json` (contract address, owner, keeper, block, and
+the v2 minimum slices). The broadcaster becomes the owner. The minimums default to 1 USDC and
+0.0005 WETH; `MIN_SLICE_USDC` / `MIN_SLICE_WETH` (base units) override them.
 
 ### 2. Point the app at it
 
@@ -179,7 +210,7 @@ The whole loop runs against a local fork, nothing touches the real chain:
 ```sh
 anvil --fork-url https://sepolia.unichain.org          # chain id stays 1301
 forge create src/periphery/PoincareDCA.sol:PoincareDCA --rpc-url http://127.0.0.1:8545 --private-key <anvil key> --broadcast \
-  --constructor-args <lens> <router> <owner>
+  --constructor-args <lens> <router> <owner> <minSlice0> <minSlice1>
 cast send <dca> "setKeeper(address,bool)" <keeper> true --rpc-url http://127.0.0.1:8545 --private-key <owner key>
 # create orders with the SDK against http://127.0.0.1:8545, then run the keeper under Deno:
 POINCARE_RPC_URL=http://127.0.0.1:8545 POINCARE_DCA_ADDRESS=<dca> KEEPER_PRIVATE_KEY=<anvil key> DCA_KEEPER_SECRET=test \
@@ -194,6 +225,7 @@ overwritten with a fork address.
 
 ```sh
 forge test --match-path test/dca/PoincareDCA.t.sol                          # 32 unit + fuzz
+forge test --match-path test/dca/PoincareDCAV2.t.sol                        # 12, the v2 rules
 FOUNDRY_PROFILE=fork forge test --match-path test/sim/ForkDCALive.t.sol     # live hook, fork
 pnpm --dir packages install && pnpm --dir packages check                    # SDK, API, MCP
 pnpm --dir packages/sdk test:live                                           # read-only, live chain

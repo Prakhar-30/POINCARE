@@ -42,6 +42,8 @@ export type Review = {
   fixes: string;
   reportUrl: string | null; // null = no public report link yet (TODO)
   sponsor?: string;
+  /** What changed in this review's scope after it, and whether the review covers that. */
+  since?: string;
 };
 
 export const REVIEWS: Review[] = [
@@ -56,20 +58,56 @@ export const REVIEWS: Review[] = [
     fixes: "All fixed, each with a regression test that fails on the old code.",
     reportUrl: null, // TODO: public link to the Olympix report
     sponsor: "Uniswap Foundation Security Fund",
+    since: "The next version of the pool contract, not deployed yet, changes code this scan covered. The scan does not cover those changes.",
   },
   {
     reviewer: "SFS-Labs",
     reviewerUrl: "https://github.com/SFS-Labs",
     kind: "Independent scoped review",
     kindNote: "A manual, pre-launch review of a fixed set of files at one commit. It is not a full audit, a certification or a guarantee.",
-    scope: "All seven contracts under src/: the hook, the Lens quoter and their five libraries",
+    scope: "The seven core contracts: the hook, the Lens quoter and their five libraries",
     commit: "78d75e24",
     date: "24 October 2026",
     findings: "No critical, high or medium issue confirmed within scope. Two low findings and eight notes.",
     fixes: "Both low findings fixed with regression tests; a follow-up on 26 October 2026 confirmed the fixes.",
     reportUrl: null, // TODO: public link to report POINCARE-MSR-78d75e24
+    since: "The next version, not deployed yet, changes two of the seven files reviewed: the hook and one of its libraries. One of the changes is the fix this review suggested for one of its notes. The review does not cover the changed code.",
   },
 ];
+
+/**
+ * Hardening added after both reviews (SECURITY.md, "Changes after the reviews"). Outcome-level on
+ * purpose: what each change does for an LP or a trader, not how the engine computes it. In the
+ * source with its own tests; not deployed and not reviewed. Update `LATER_CHANGES_STATUS` when
+ * the new contracts go live (and again if they are reviewed).
+ */
+export const LATER_CHANGES_STATUS =
+  "In the source code with their own tests. Not deployed yet: the live contracts are the reviewed ones. Neither review covers these changes.";
+export const LATER_CHANGES: { title: string; body: string }[] = [
+  {
+    title: "The trend spread winds down gradually",
+    body: "It now eases off over several blocks instead of switching off in one, so a single small counter-trade can no longer clear it for the next trade.",
+  },
+  {
+    title: "A minimum fee in quiet markets",
+    body: "A small fee applies even when the market is calm, so squeezing in around other people's swaps is never close to free.",
+  },
+  {
+    title: "A short lock on new deposits",
+    body: "New deposits stay in for about ten seconds (ten blocks) before they can be withdrawn or moved, so liquidity can no longer slip in front of a large swap and leave in the same block.",
+  },
+  {
+    title: "DCA fills wait out a moved price",
+    body: "A DCA fill waits for a later block if a trade earlier in the same block moved the price against it by more than its slippage, which limits what a sandwich around it can take.",
+  },
+  {
+    title: "DCA minimums",
+    body: "DCA plans have a minimum fill size, and an edited plan cannot fill twice in the same minute.",
+  },
+];
+/** Which reviewed code the changes touch, in plain words. */
+export const LATER_CHANGES_SCOPE =
+  "The first three change two of the seven files in the scoped review (the hook and one of its libraries) and code the pre-audit scan covered. The DCA changes are in a contract neither review read.";
 
 /** Neither review covered the DCA periphery; say so wherever the contracts are listed. */
 export const UNREVIEWED_NOTE = "The DCA contract has not been reviewed yet. Neither review covered it.";

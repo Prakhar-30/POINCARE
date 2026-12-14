@@ -30,8 +30,22 @@ import {Cusum} from "../libraries/Cusum.sol";
 ///         - `catchUp`       a slice after skipped slots grows to spread what is left over the
 ///                           slots left before the deadline, so the order still completes.
 ///         - `minPriceWad`   a limit price: out-token per in-token, WAD. `maxSlippageBps`
-///                           bounds the fill against the Lens quote taken in the same tx.
+///                           bounds the fill against the Lens quote taken in the same tx and,
+///                           since v2, against the price the block opened at (below).
 ///         - `deadline`      hard stop; whatever is unfilled after it goes back to the owner.
+///
+///         v2 (after the attack simulation; this contract was never in a review's scope):
+///         - A slice will not fill after a swap earlier in the SAME block has moved the pool's
+///           mid against the order by more than `maxSlippageBps` (status `PriceMoved`). v1
+///           bounded slippage only against a quote taken inside the slice's own transaction,
+///           which follows a sandwich's front-run. The hook samples the mid once per block on
+///           the reserves the block's first swap saw, so that sample is the price the block
+///           opened at, and nothing inside the block can move it.
+///         - Orders must plan slices of at least `minSlice0` / `minSlice1`, so a keeper is never
+///           made to pay gas for dust.
+///         - `minPriceWad` is capped at 2^128 - 1, so the limit check cannot overflow.
+///         - After `editOrder`, the first fill of the new schedule waits `MIN_INTERVAL` after
+///           the last fill of the old one.
 ///
 ///         Who can do what. Slices are triggered by an allowlisted keeper or by the order's
 ///         owner, and only when every condition above holds; the output goes straight from the
@@ -61,6 +75,9 @@ contract PoincareDCA is Ownable2Step, ReentrancyGuard {
     IERC20 public immutable token1;
     uint24 public immutable poolFee;
     int24 public immutable poolTickSpacing;
+    /// @notice v2: smallest planned slice an order may have, per input token (0 = no minimum).
+    uint256 public immutable minSlice0;
+    uint256 public immutable minSlice1;
 
     /// @notice Why an order can or cannot fill a slice right now (see `canExecute`).
     enum Status {
@@ -74,7 +91,8 @@ contract PoincareDCA is Ownable2Step, ReentrancyGuard {
         SpreadTooHigh, // spread on the order's side above maxSpreadBps
         TrendAgainst, //  pauseOnTrend and the trend runs with the order's side
         BelowLimit, //    the quote is below the order's limit price
-        Paused //         the owner paused the order (appended: earlier codes keep their values)
+        Paused, //        the owner paused the order (appended: earlier codes keep their values)
+        PriceMoved //     v2: a swap earlier in this block moved the mid against the order (appended)
     }
 
     struct OrderParams {
@@ -146,6 +164,8 @@ contract PoincareDCA is Ownable2Step, ReentrancyGuard {
     mapping(uint256 => Order) internal _orders;
     mapping(address => uint256[]) internal _ordersOf;
     mapping(address => bool) public isKeeper;
+    /// @notice v2: timestamp of an order's latest fill, for the post-edit spacing (0 = none).
+    mapping(uint256 => uint64) public lastFillAt;
 
     // Open (live) orders, so a keeper can find work without scanning history.
     uint256[] internal _open;
@@ -169,7 +189,17 @@ contract PoincareDCA is Ownable2Step, ReentrancyGuard {
     error NotExpired();
     error AlreadyInState();
 
-    constructor(PoincareLens _lens, IUniswapV4Router04 _router, address initialOwner) Ownable(initialOwner) {
+    /// @param _minSlice0 Smallest planned slice of a token0-in order (0 = none). Fixed for life.
+    /// @param _minSlice1 Smallest planned slice of a token1-in order (0 = none). Fixed for life.
+    constructor(
+        PoincareLens _lens,
+        IUniswapV4Router04 _router,
+        address initialOwner,
+        uint256 _minSlice0,
+        uint256 _minSlice1
+    ) Ownable(initialOwner) {
+        minSlice0 = _minSlice0;
+        minSlice1 = _minSlice1;
         lens = _lens;
         hook = _lens.hook();
         router = _router;
@@ -197,6 +227,7 @@ contract PoincareDCA is Ownable2Step, ReentrancyGuard {
     function createOrder(OrderParams calldata p) external nonReentrant returns (uint256 id) {
         uint64 start = p.startTime == 0 ? uint64(block.timestamp) : p.startTime;
         _validate(p, start);
+        _validateSize(p.zeroForOne, p.amountIn, p.slices, p.minPriceWad);
 
         IERC20 tokenIn = p.zeroForOne ? token0 : token1;
         uint256 before = tokenIn.balanceOf(address(this));
@@ -235,7 +266,7 @@ contract PoincareDCA is Ownable2Step, ReentrancyGuard {
         if (o.owner == address(0)) revert UnknownOrder();
         if (!isKeeper[msg.sender] && msg.sender != o.owner) revert NotAuthorized();
 
-        Preview memory pv = _preview(o);
+        Preview memory pv = _preview(id, o);
         if (pv.status != Status.Ready) revert NotExecutable(pv.status);
 
         // effects before the external swap
@@ -243,6 +274,7 @@ contract PoincareDCA is Ownable2Step, ReentrancyGuard {
         o.filled += 1;
         o.scheduleFilled += 1;
         o.lastSlotPlusOne = pv.slot + 1;
+        lastFillAt[id] = uint64(block.timestamp);
         bool done = o.remaining == 0;
         if (done) _removeOpen(id);
 
@@ -306,6 +338,7 @@ contract PoincareDCA is Ownable2Step, ReentrancyGuard {
         Order storage o = _ownedOpen(id);
         uint64 start = p.startTime == 0 ? uint64(block.timestamp) : p.startTime;
         _validateSchedule(o.remaining, p.slices, p.interval, start, p.deadline, p.maxSpreadBps, p.maxSlippageBps);
+        _validateSize(o.zeroForOne, o.remaining, p.slices, p.minPriceWad);
 
         o.slices = p.slices;
         o.interval = p.interval;
@@ -342,7 +375,7 @@ contract PoincareDCA is Ownable2Step, ReentrancyGuard {
     function canExecute(uint256 id) external view returns (Preview memory) {
         Order storage o = _orders[id];
         if (o.owner == address(0)) return Preview(Status.Unknown, 0, 0, 0, 0, 0, 0);
-        return _preview(o);
+        return _preview(id, o);
     }
 
     function ordersOf(address owner_) external view returns (uint256[] memory) {
@@ -385,6 +418,15 @@ contract PoincareDCA is Ownable2Step, ReentrancyGuard {
         if (deadline <= lastPlanned) revert InvalidParams("deadline");
     }
 
+    /// @dev v2 size rules shared by createOrder and editOrder: a planned slice must be at least the
+    ///      side's minimum, and the limit price must fit 128 bits so `amountIn * minPriceWad`
+    ///      (amountIn is uint128) can never overflow in `_preview`.
+    function _validateSize(bool zeroForOne, uint256 budget, uint32 slices, uint256 minPriceWad) internal view {
+        if (minPriceWad > type(uint128).max) revert InvalidParams("minPrice");
+        uint256 minSlice = zeroForOne ? minSlice0 : minSlice1;
+        if (slices != 0 && budget / slices < minSlice) revert InvalidParams("slice size");
+    }
+
     /// @dev An existing, still-open order owned by the caller.
     function _ownedOpen(uint256 id) internal view returns (Order storage o) {
         o = _orders[id];
@@ -393,7 +435,7 @@ contract PoincareDCA is Ownable2Step, ReentrancyGuard {
         if (o.cancelled || o.remaining == 0) revert OrderClosed();
     }
 
-    function _preview(Order storage o) internal view returns (Preview memory pv) {
+    function _preview(uint256 id, Order storage o) internal view returns (Preview memory pv) {
         if (o.cancelled) return _status(pv, Status.Cancelled);
         if (o.remaining == 0) return _status(pv, Status.Filled);
         if (block.timestamp > o.deadline) return _status(pv, Status.Expired);
@@ -416,12 +458,25 @@ contract PoincareDCA is Ownable2Step, ReentrancyGuard {
 
         pv.amountIn = _sliceAmount(o, slot, lastSlot);
         if (o.lastSlotPlusOne > slot) return _status(pv, Status.WaitingForSlot);
+        // v2: an edit restarts the slot count, so space the new schedule's first fill from the
+        // old schedule's last one (otherwise an edit could take two fills in the same minute).
+        if (o.scheduleFilled == 0) {
+            uint256 last = lastFillAt[id];
+            if (last != 0 && block.timestamp < last + MIN_INTERVAL) {
+                pv.nextSlotAt = last + MIN_INTERVAL < o.deadline ? uint64(last + MIN_INTERVAL) : 0;
+                return _status(pv, Status.WaitingForSlot);
+            }
+        }
 
         (uint256 spreadWad,) = hook.previewSpread(o.zeroForOne);
         pv.spreadBps = (spreadWad * BPS + WAD - 1) / WAD;
         if (pv.spreadBps > o.maxSpreadBps) return _status(pv, Status.SpreadTooHigh);
 
         if (o.pauseOnTrend && _trendWithSide(o.zeroForOne)) return _status(pv, Status.TrendAgainst);
+
+        if (o.maxSlippageBps < BPS && _movedAgainst(o.zeroForOne, o.maxSlippageBps)) {
+            return _status(pv, Status.PriceMoved);
+        }
 
         pv.quoteOut = lens.quoteExactInput(o.zeroForOne, pv.amountIn);
         uint256 limitOut = o.minPriceWad == 0 ? 0 : _mulDivUp(pv.amountIn, o.minPriceWad, WAD);
@@ -453,6 +508,23 @@ contract PoincareDCA is Ownable2Step, ReentrancyGuard {
     function _trendWithSide(bool zeroForOne) internal view returns (bool) {
         Cusum.Trend t = hook.previewDetector().trend;
         return (t == Cusum.Trend.Up && !zeroForOne) || (t == Cusum.Trend.Down && zeroForOne);
+    }
+
+    /// @dev v2 sandwich guard. True when a swap earlier in THIS block has moved the pool's mid
+    ///      against this side by more than `bps`: down for zeroForOne (selling token0 gets less
+    ///      token1), up for oneForZero. The reference is the hook's once-per-block sample, taken
+    ///      on the reserves the block's first swap saw, so it is the price the block opened at;
+    ///      no swap inside the block can move it. With no swap yet this block there is nothing
+    ///      in front of the slice, so nothing to check. Both prices are the same floor division
+    ///      of the same kind of reserves (`AsymmetricCurve.marginalPriceWad`), so they compare
+    ///      exactly. A multi-block move is outside this check; the keeper's own price guard and
+    ///      the order's limit price cover that.
+    function _movedAgainst(bool zeroForOne, uint256 bps) internal view returns (bool) {
+        if (hook.lastSampledBlock() != block.number) return false;
+        uint256 opened = hook.lastSampledPriceWad();
+        if (opened == 0) return false;
+        uint256 nowMid = lens.midPriceWad();
+        return zeroForOne ? nowMid * BPS < opened * (BPS - bps) : nowMid * BPS > opened * (BPS + bps);
     }
 
     function _close(uint256 id, Order storage o) internal returns (uint256 refunded) {

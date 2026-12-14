@@ -131,6 +131,7 @@ defaults to 50. `intervalSec` must be at least 60.
 | `spread-too-high` | Held: this side pays more than the order's cap. It fills when the spread drops; later fills catch up. |
 | `trend-against` | Held: trend pause is on and a trend runs with this side. |
 | `below-limit` | Held: the pool price is beyond the order's limit. |
+| `price-moved` | Held (next DCA version only): a trade earlier in this block moved the price against the order by more than its slippage; it tries again next block. |
 | `paused` | Paused by the owner; nothing fills until resumed. |
 | `expired` | Past the deadline; the rest can be refunded with `dca_close_expired`. |
 | `filled` / `cancelled` | Closed. If `refunded > 0`, part of the budget was returned, not spent. |
@@ -192,5 +193,7 @@ these goals, follow the same sequence:
 - Only suggest configuring `POINCARE_PRIVATE_KEY` with a **testnet** key the user is comfortable
   delegating. Never ask the user to paste a key into the chat.
 - PoincareDCA is unaudited periphery code on a testnet; the hook and Lens it reads were reviewed
-  (SFS-Labs scoped review, Olympix pre-audit scan). Say this if the user treats it as production.
+  (SFS-Labs scoped review, Olympix pre-audit scan). Protections added after both reviews are in
+  the next version, not deployed yet, and neither review covers them. Say this if the user treats
+  it as production.
 - Docs: https://www.poincaretrade.in/docs
