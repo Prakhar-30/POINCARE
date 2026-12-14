@@ -160,7 +160,10 @@ contract PoincareDCA is Ownable2Step, ReentrancyGuard {
         uint64 nextSlotAt; // when the next slot opens (0 if none before the deadline)
     }
 
-    uint256 public nextOrderId = 1;
+    uint64 public nextOrderId = 1;
+    /// @notice v3 emergency lock (owner): no new orders and no fills. Cancels and refunds stay
+    ///         open. Shares `nextOrderId`'s slot, so `createOrder` pays no extra cold read.
+    bool public paused;
     mapping(uint256 => Order) internal _orders;
     mapping(address => uint256[]) internal _ordersOf;
     mapping(address => bool) public isKeeper;
@@ -172,6 +175,7 @@ contract PoincareDCA is Ownable2Step, ReentrancyGuard {
     mapping(uint256 => uint256) internal _openIndexPlusOne;
 
     event KeeperSet(address indexed keeper, bool allowed);
+    event PausedSet(bool paused);
     event OrderCreated(uint256 indexed id, address indexed owner, bool zeroForOne, uint256 amountIn, uint32 slices, uint32 interval, uint64 startTime, uint64 deadline);
     event SliceExecuted(uint256 indexed id, uint64 slot, uint256 amountIn, uint256 amountOut, uint256 spreadBps, uint32 filled, uint256 remaining);
     event OrderCancelled(uint256 indexed id, uint256 refunded);
@@ -214,17 +218,23 @@ contract PoincareDCA is Ownable2Step, ReentrancyGuard {
         poolTickSpacing = key.tickSpacing;
     }
 
-    // ------------------------------------------------------------------ admin (keepers only)
+    // ------------------------------------------------------------------ admin (keepers, emergency lock)
 
     function setKeeper(address keeper, bool allowed) external onlyOwner {
         isKeeper[keeper] = allowed;
         emit KeeperSet(keeper, allowed);
     }
 
+    function setPaused(bool paused_) external onlyOwner {
+        paused = paused_;
+        emit PausedSet(paused_);
+    }
+
     // ------------------------------------------------------------------ orders
 
     /// @notice Escrow `p.amountIn` of the input token and open an order. Needs an allowance.
     function createOrder(OrderParams calldata p) external nonReentrant returns (uint256 id) {
+        if (paused) revert NotExecutable(Status.Paused);
         uint64 start = p.startTime == 0 ? uint64(block.timestamp) : p.startTime;
         _validate(p, start);
         _validateSize(p.zeroForOne, p.amountIn, p.slices, p.minPriceWad);
@@ -439,7 +449,7 @@ contract PoincareDCA is Ownable2Step, ReentrancyGuard {
         if (o.cancelled) return _status(pv, Status.Cancelled);
         if (o.remaining == 0) return _status(pv, Status.Filled);
         if (block.timestamp > o.deadline) return _status(pv, Status.Expired);
-        if (o.paused) return _status(pv, Status.Paused);
+        if (o.paused || paused) return _status(pv, Status.Paused);
         if (block.timestamp < o.startTime) {
             pv.nextSlotAt = o.startTime;
             return _status(pv, Status.NotStarted);

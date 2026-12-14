@@ -211,6 +211,16 @@ declare const hookAbi: readonly [{
     readonly stateMutability: "view";
 }, {
     readonly type: "function";
+    readonly name: "paused";
+    readonly inputs: readonly [];
+    readonly outputs: readonly [{
+        readonly name: "";
+        readonly type: "bool";
+        readonly internalType: "bool";
+    }];
+    readonly stateMutability: "view";
+}, {
+    readonly type: "function";
     readonly name: "poolKey";
     readonly inputs: readonly [];
     readonly outputs: readonly [{
@@ -327,6 +337,40 @@ declare const hookAbi: readonly [{
         readonly name: "feeWad";
         readonly type: "uint256";
         readonly internalType: "uint256";
+    }];
+    readonly stateMutability: "view";
+}, {
+    readonly type: "function";
+    readonly name: "protocolFeeShareBps";
+    readonly inputs: readonly [];
+    readonly outputs: readonly [{
+        readonly name: "";
+        readonly type: "uint16";
+        readonly internalType: "uint16";
+    }];
+    readonly stateMutability: "view";
+}, {
+    readonly type: "function";
+    readonly name: "protocolRevenue";
+    readonly inputs: readonly [];
+    readonly outputs: readonly [{
+        readonly name: "amount0";
+        readonly type: "uint256";
+        readonly internalType: "uint256";
+    }, {
+        readonly name: "amount1";
+        readonly type: "uint256";
+        readonly internalType: "uint256";
+    }];
+    readonly stateMutability: "view";
+}, {
+    readonly type: "function";
+    readonly name: "protocolSpreadShareBps";
+    readonly inputs: readonly [];
+    readonly outputs: readonly [{
+        readonly name: "";
+        readonly type: "uint16";
+        readonly internalType: "uint16";
     }];
     readonly stateMutability: "view";
 }, {
@@ -978,8 +1022,8 @@ declare const dcaAbi: readonly [{
     readonly inputs: readonly [];
     readonly outputs: readonly [{
         readonly name: "";
-        readonly type: "uint256";
-        readonly internalType: "uint256";
+        readonly type: "uint64";
+        readonly internalType: "uint64";
     }];
     readonly stateMutability: "view";
 }, {
@@ -1046,6 +1090,16 @@ declare const dcaAbi: readonly [{
     readonly stateMutability: "nonpayable";
 }, {
     readonly type: "function";
+    readonly name: "paused";
+    readonly inputs: readonly [];
+    readonly outputs: readonly [{
+        readonly name: "";
+        readonly type: "bool";
+        readonly internalType: "bool";
+    }];
+    readonly stateMutability: "view";
+}, {
+    readonly type: "function";
     readonly name: "pendingOwner";
     readonly inputs: readonly [];
     readonly outputs: readonly [{
@@ -1109,6 +1163,16 @@ declare const dcaAbi: readonly [{
         readonly internalType: "address";
     }, {
         readonly name: "allowed";
+        readonly type: "bool";
+        readonly internalType: "bool";
+    }];
+    readonly outputs: readonly [];
+    readonly stateMutability: "nonpayable";
+}, {
+    readonly type: "function";
+    readonly name: "setPaused";
+    readonly inputs: readonly [{
+        readonly name: "paused_";
         readonly type: "bool";
         readonly internalType: "bool";
     }];
@@ -1327,6 +1391,16 @@ declare const dcaAbi: readonly [{
         readonly type: "address";
         readonly indexed: true;
         readonly internalType: "address";
+    }];
+    readonly anonymous: false;
+}, {
+    readonly type: "event";
+    readonly name: "PausedSet";
+    readonly inputs: readonly [{
+        readonly name: "paused";
+        readonly type: "bool";
+        readonly indexed: false;
+        readonly internalType: "bool";
     }];
     readonly anonymous: false;
 }, {

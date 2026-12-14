@@ -23,7 +23,9 @@ reviewed by **SFS-Labs**; every finding from both is fixed with a regression tes
 added after both reviews (v2: a fall-rate limit with the flip guard SFS-Labs suggested for N-1,
 a fee floor, an LP lock, and DCA sandwich guards) is in the source, tested, not yet deployed and
 **not covered by either review**; what it touches in each review is in
-[`SECURITY.md`](./SECURITY.md#changes-after-the-reviews-v2-hardening). App:
+[`SECURITY.md`](./SECURITY.md#changes-after-the-reviews-v2-hardening). So is v3: a capped
+protocol share of the fee and spread, and an emergency pause that never blocks withdrawals
+([`SECURITY.md`](./SECURITY.md#v3-protocol-revenue-and-emergency-pause)). App:
 [www.poincaretrade.in](https://www.poincaretrade.in).
 
 ---
@@ -31,7 +33,7 @@ a fee floor, an LP lock, and DCA sandwich guards) is in the source, tested, not 
 ## Run it
 
 ```bash
-forge test                      # 317 tests: unit, fuzz, invariant, manipulation, calibration, regression, DCA, v2
+forge test                      # 339 tests: unit, fuzz, invariant, manipulation, calibration, regression, DCA, v2, v3
 FOUNDRY_PROFILE=fork forge test --match-path "test/sim/Fork*.t.sol"
                                 # 6 more, against a live Sepolia fork: quote-vs-execution
                                 # through the CANONICAL router. Needs SEPOLIA_RPC.
@@ -140,10 +142,10 @@ rather than a re-simulation. The demo pool's flow is script-driven (`frontend/re
 
 | Item | Status |
 |---|---|
-| Independent scoped review | **Done (2026-10).** An Olympix security review, sponsored by the Uniswap Foundation Security Fund, was run first and every finding fixed. An independent scoped review by SFS-Labs (Mathias Steinbach) followed, with a remediation follow-up: no Critical, High or Medium issue confirmed within the reviewed scope; its two Lows and the code-level Notes are fixed with regression tests, and the rest are dispositioned (`SECURITY.md`). It is not a certification. The fixes are live in the deployment above. The v2 hardening added since (`SECURITY.md`, *Changes after the reviews*) changes two of the seven reviewed files and the DCA, is not deployed, and needs its own review. |
+| Independent scoped review | **Done (2026-10).** An Olympix security review, sponsored by the Uniswap Foundation Security Fund, was run first and every finding fixed. An independent scoped review by SFS-Labs (Mathias Steinbach) followed, with a remediation follow-up: no Critical, High or Medium issue confirmed within the reviewed scope; its two Lows and the code-level Notes are fixed with regression tests, and the rest are dispositioned (`SECURITY.md`). It is not a certification. The fixes are live in the deployment above. The v2 hardening and v3 (protocol revenue, emergency pause) added since (`SECURITY.md`) change four of the seven reviewed files and the DCA, are not deployed, and need their own review. |
 | Adaptive (σ-normalized) detector | Built, tested, backtested — but gated OFF in the live deployment until its quantitative manipulation-cost bound is derived (OPEN_ITEMS **V1**). |
 | Depth / curvature lever | **Closed (E1), not deferred.** The naive version is arb-drainable; we reproduced the drain, then built a round-trip-safe version anyway and measured it across four years of real ETH/USDC. It lost by roughly thirty to one. No depth-asymmetry mode exists in the codebase and none is planned; `test/DeployedConfig.t.sol` pins `alphaWad == 0`. See `AsymmetricCurve.sol`'s safety note. |
-| ERC-6909 claim donations | **Closed.** Reserves are shadow-accounted, so a donation moves nothing the hook prices from: not the detector's sampled price, not share pricing, not redemption. Donated claims are stranded. See `SECURITY.md` and `invariant_shadowReservesBackedByClaims`. |
+| ERC-6909 claim donations | **Closed.** Reserves are shadow-accounted, so a donation moves nothing the hook prices from: not the detector's sampled price, not share pricing, not redemption. Donated claims were stranded; in v3 they count as protocol revenue. See `SECURITY.md` and `invariant_shadowReservesBackedByClaims`. |
 
 Full tracker, including everything closed and why: [`analysis/OPEN_ITEMS.md`](analysis/OPEN_ITEMS.md).
 

@@ -162,6 +162,11 @@ contract DeployPoincareUnichain is Script {
     uint256 constant FEE_FLOOR = 5e14;
     uint256 constant LP_LOCK_BLOCKS = 10;
 
+    // v3 protocol revenue (covered by neither review): 10% of the spread and of the vol fee,
+    // the smallest nonzero cut Uniswap v3's protocol fee allows. The hook caps both at 25%.
+    uint16 constant PROTOCOL_SPREAD_SHARE_BPS = 1_000;
+    uint16 constant PROTOCOL_FEE_SHARE_BPS = 1_000;
+
     // 1000 WETH : 3,000,000 USDC -> implied price 3000
     uint256 constant WETH_SEED = 1000e18;
     uint256 constant USDC_SEED = 3_000_000e18;
@@ -206,6 +211,7 @@ contract DeployPoincareUnichain is Script {
         PoolKey memory key = PoolKey(c0, c1, LPFeeLibrary.DYNAMIC_FEE_FLAG, 60, IHooks(address(0)));
         PoincareHook hook = _deployHook(pm, key);
         PoincareLens lens = new PoincareLens(hook);
+        _configureRevenue(hook);
 
         // The custom curve prices off reserves, not slot0, so the starting sqrtPrice is
         // cosmetic; 1:1 is fine.
@@ -272,11 +278,19 @@ contract DeployPoincareUnichain is Script {
                 | Hooks.BEFORE_SWAP_FLAG | Hooks.BEFORE_SWAP_RETURNS_DELTA_FLAG
         );
         PoincareConfig memory cfg = _config();
-        // The broadcaster initializes the pool below, so it is the only address allowed to.
-        bytes memory args = abi.encode(pm, cfg, key, msg.sender);
+        // The broadcaster initializes the pool below, so it is the only address allowed to. It
+        // also starts as owner, until SetupPoincareGovernance hands the hook to the Safe.
+        bytes memory args = abi.encode(pm, cfg, key, msg.sender, msg.sender);
         (address hookAddr, bytes32 salt) = HookMiner.find(CREATE2_FACTORY, flags, type(PoincareHook).creationCode, args);
-        hook = new PoincareHook{salt: salt}(pm, cfg, key, msg.sender);
+        hook = new PoincareHook{salt: salt}(pm, cfg, key, msg.sender, msg.sender);
         require(address(hook) == hookAddr, "hook address mismatch");
+    }
+
+    /// @dev Revenue on from the first swap. SetupPoincareGovernance moves the recipient and
+    ///      ownership to the Safe afterwards.
+    function _configureRevenue(PoincareHook hook) internal {
+        hook.setProtocolRecipient(vm.envOr("PROTOCOL_RECIPIENT", msg.sender));
+        hook.setProtocolShares(PROTOCOL_SPREAD_SHARE_BPS, PROTOCOL_FEE_SHARE_BPS);
     }
 
     function _log(Deployment memory d) internal pure {

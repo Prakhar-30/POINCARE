@@ -20,6 +20,8 @@ const HOOK_READS = new Set([
   "dFloor", "adaptive", "poolKey",
   // v2 hook only: calling these on the v1 deployment reverts, so read them with a fallback
   "dMaxDown", "feeFloor", "lpLockBlocks", "flipGuard", "lpUnlockBlock",
+  // v3 hook only, same fallback rule
+  "paused", "protocolRevenue", "protocolSpreadShareBps", "protocolFeeShareBps",
 ]);
 
 const files = {

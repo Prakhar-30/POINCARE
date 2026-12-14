@@ -59,19 +59,27 @@ contract GasTest is PoincareTestBase {
     }
 
     function test_gas_swapPath() public {
+        _measure();
+    }
+
+    /// @notice v3: the same path with both protocol shares on (the cut is two multiplications;
+    ///         the pause flag and shares share one slot).
+    function test_gas_swapPath_revenueOn() public {
+        hook.setProtocolShares(1_000, 1_000);
+        _measure();
+    }
+
+    function _measure() internal {
         // First swap of a NEW block: full detector update (sample + 2x CUSUM + EWMA + control law).
         vm.roll(block.number + 1);
         uint256 gasFirst = _swap(1 ether);
-
         // Second swap, SAME block: detector sampling is skipped (once-per-block).
         uint256 gasSecond = _swap(1 ether);
-
         console2.log("swap gas, first-of-block (with detector update)", gasFirst);
         console2.log("swap gas, same-block (detector skipped)", gasSecond);
         if (gasFirst > gasSecond) {
             console2.log("=> per-block detector update overhead (gas)", gasFirst - gasSecond);
         }
-
         // Generous budgets: the whole router+manager+hook swap, not just beforeSwap. The point is
         // to track the figures; the detector itself is O(1) and cheap.
         assertLt(gasFirst, 400_000, "first-of-block swap within budget");

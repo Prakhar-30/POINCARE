@@ -258,20 +258,22 @@ contract AsymmetricCurveTest is Test {
 
     function test_priced_zeroFeeZeroSpread_equalsBase() public pure {
         uint256 base = AsymmetricCurve.swapExactIn(100e18, 100e18, 0, 0, 10e18, true);
-        (uint256 out, uint256 feeAmt) = AsymmetricCurve.swapExactInPriced(100e18, 100e18, 0, 0, 10e18, true, 0, 0);
+        (uint256 out, uint256 feeAmt, uint256 spreadAmt) =
+            AsymmetricCurve.swapExactInPriced(100e18, 100e18, 0, 0, 10e18, true, 0, 0);
         assertEq(out, base, "no fee, no spread -> the base swap");
         assertEq(feeAmt, 0, "no fee charged");
+        assertEq(spreadAmt, 0, "no spread kept");
     }
 
     function test_priced_feeChargedOnInputSide() public pure {
         // 1% fee on a 10-token input: exactly 0.1 token withheld, output priced on 9.9.
-        (uint256 out, uint256 feeAmt) = AsymmetricCurve.swapExactInPriced(100e18, 100e18, 0, 0, 10e18, true, 0, 1e16);
+        (uint256 out, uint256 feeAmt,) = AsymmetricCurve.swapExactInPriced(100e18, 100e18, 0, 0, 10e18, true, 0, 1e16);
         assertEq(feeAmt, 1e17, "fee = ceil(amountIn * feeWad)");
         assertEq(out, AsymmetricCurve.swapExactIn(100e18, 100e18, 0, 0, 10e18 - 1e17, true), "output priced on the net input");
     }
 
     function test_priced_exactOut_feeSplitConsistent() public pure {
-        (uint256 amountIn, uint256 feeAmt) =
+        (uint256 amountIn, uint256 feeAmt,) =
             AsymmetricCurve.swapExactOutPriced(100e18, 100e18, 0, 0, 5e18, true, 1e17, 1e16);
         uint256 baseIn = AsymmetricCurve.swapExactOutWithSpread(100e18, 100e18, 0, 0, 5e18, true, 1e17);
         assertEq(amountIn - feeAmt, baseIn, "total input = curve+spread input + the fee on top");
@@ -294,7 +296,7 @@ contract AsymmetricCurveTest is Test {
     function pricedInExternal(uint256 x, uint256 y, uint256 a, uint256 b, uint256 amt, bool zfo, uint256 s, uint256 f)
         external
         pure
-        returns (uint256 out, uint256 fee)
+        returns (uint256 out, uint256 fee, uint256 spreadAmt)
     {
         return AsymmetricCurve.swapExactInPriced(x, y, a, b, amt, zfo, s, f);
     }
@@ -302,7 +304,7 @@ contract AsymmetricCurveTest is Test {
     function pricedOutExternal(uint256 x, uint256 y, uint256 a, uint256 b, uint256 amt, bool zfo, uint256 s, uint256 f)
         external
         pure
-        returns (uint256 amtIn, uint256 fee)
+        returns (uint256 amtIn, uint256 fee, uint256 spreadAmt)
     {
         return AsymmetricCurve.swapExactOutPriced(x, y, a, b, amt, zfo, s, f);
     }
@@ -348,7 +350,66 @@ contract AsymmetricCurveTest is Test {
         returns (uint256 out, bool ok)
     {
         if (AsymmetricCurve.swapExactIn(x, y, a, b, amt, zfo) >= (zfo ? y : x)) return (0, false);
-        (out,) = AsymmetricCurve.swapExactInPriced(x, y, a, b, amt, zfo, spread, fee);
+        (out,,) = AsymmetricCurve.swapExactInPriced(x, y, a, b, amt, zfo, spread, fee);
         ok = true;
+    }
+
+    // ---------------------------------------------------------------------
+    // v3: the priced pipeline also reports the margin it keeps (fee + spread amounts),
+    // without changing a single wei of what the trader pays or receives.
+    // ---------------------------------------------------------------------
+
+    /// @notice Exact-in: the unrolled pipeline returns exactly the old composition's output, and
+    ///         the spread it reports is exactly what the haircut withheld from the base output.
+    function testFuzz_pricedIn_spreadAmountIsTheHaircut(
+        uint256 x,
+        uint256 y,
+        uint256 a,
+        uint256 b,
+        uint256 amountIn,
+        uint256 spread,
+        uint256 fee,
+        bool zfo
+    ) public pure {
+        x = bound(x, 1e15, MAX);
+        y = bound(y, 1e15, MAX);
+        a = bound(a, 0, MAX);
+        b = bound(b, 0, MAX);
+        amountIn = bound(amountIn, 1e6, (zfo ? x : y) / 2);
+        spread = bound(spread, 0, 9e17);
+        fee = bound(fee, 0, 1e17);
+        (, bool ok) = _feasiblePricedIn(x, y, a, b, amountIn, zfo, spread, fee);
+        vm.assume(ok);
+
+        (uint256 out, uint256 feeAmt, uint256 spreadAmt) =
+            AsymmetricCurve.swapExactInPriced(x, y, a, b, amountIn, zfo, spread, fee);
+        assertEq(out, AsymmetricCurve.swapExactInWithSpread(x, y, a, b, amountIn - feeAmt, zfo, spread), "same output");
+        uint256 baseOut = AsymmetricCurve.swapExactIn(x, y, a, b, amountIn - feeAmt, zfo);
+        assertEq(out + spreadAmt, baseOut, "spread kept == base output - trader output");
+        if (spread == 0) assertEq(spreadAmt, 0, "no spread, nothing kept");
+    }
+
+    /// @notice Exact-out: same input as the old composition, and the reported spread is the
+    ///         extra output the curve moved: grossOut - amountOut.
+    function testFuzz_pricedOut_spreadAmountIsGrossMinusNet(
+        uint256 x,
+        uint256 y,
+        uint256 amountOut,
+        uint256 spread,
+        uint256 fee,
+        bool zfo
+    ) public pure {
+        x = bound(x, 1e15, MAX);
+        y = bound(y, 1e15, MAX);
+        amountOut = bound(amountOut, 1, (zfo ? y : x) / 2);
+        spread = bound(spread, 0, 4e17); // grossOut <= (reserve / 2) / 0.6 stays inside the reserve
+        fee = bound(fee, 0, 1e17);
+
+        (uint256 amtIn, uint256 feeAmt, uint256 spreadAmt) =
+            AsymmetricCurve.swapExactOutPriced(x, y, 0, 0, amountOut, zfo, spread, fee);
+        assertEq(amtIn - feeAmt, AsymmetricCurve.swapExactOutWithSpread(x, y, 0, 0, amountOut, zfo, spread), "same input");
+        uint256 grossOut = (amountOut * 1e18 + (1e18 - spread) - 1) / (1e18 - spread);
+        assertEq(spreadAmt, grossOut - amountOut, "spread kept == grossOut - amountOut");
+        if (spread == 0) assertEq(spreadAmt, 0, "no spread, nothing kept");
     }
 }

@@ -15,12 +15,13 @@ import {PoincareTestBase} from "../utils/PoincareTestBase.sol";
 /// @title PoincareHandler: randomized actor for the invariant run.
 /// @notice Performs bounded random swaps (exact-in/out, both directions), liquidity adds/removes,
 ///         and block rolls against the live hook. It keeps a ghost copy of the reserves updated
-///         purely from its OWN measured token-balance deltas (`expR -= handlerDelta`): since the
-///         handler is the only mutator during the run, the hook's reserves must always equal this
-///         independent accounting: that is the solvency / no-leak invariant. It also asserts the
-///         curve invariant never decreases on a swap (no value extraction by traders): for the deep-base
-///         deep base the invariant is the OFFSET product `(x+a)(y+b)` with the offsets in force
-///         during the swap (they only move on liquidity events, never inside a swap).
+///         purely from its OWN measured token-balance deltas (`expR -= handlerDelta`), net of any
+///         protocol revenue collected: since the handler is the only mutator, the hook's claims
+///         must always equal this independent accounting (solvency / no leak). It also asserts the
+///         LP curve invariant never decreases on a swap: the OFFSET product `(x+a)(y+b)` of the
+///         LP (shadow) reserves, with the offsets in force during the swap (they only move on
+///         liquidity events). With protocol revenue on, this is what shows the cut never
+///         touches principal.
 contract PoincareHandler is Test {
     using CurrencyLibrary for Currency;
 
@@ -69,9 +70,10 @@ contract PoincareHandler is Test {
         expR1 = uint256(int256(expR1) - (int256(b1After) - int256(b1Before)));
     }
 
-    /// @dev The curve invariant with the CURRENT offsets (constant within a swap).
+    /// @dev The LP curve invariant with the CURRENT offsets (constant within a swap).
     function _k(uint256 a, uint256 b) internal view returns (uint256) {
-        return (expR0 + a) * (expR1 + b);
+        (uint256 r0, uint256 r1) = hook.reserves();
+        return (r0 + a) * (r1 + b);
     }
 
     function swapExactIn(uint256 amtSeed, bool zeroForOne) public {
@@ -120,6 +122,15 @@ contract PoincareHandler is Test {
         } catch {}
     }
 
+    function collect() public {
+        address to = hook.protocolRecipient();
+        if (to == address(0)) return;
+        (uint256 t0, uint256 t1) = (c0.balanceOf(to), c1.balanceOf(to));
+        hook.collectProtocolRevenue();
+        expR0 -= c0.balanceOf(to) - t0;
+        expR1 -= c1.balanceOf(to) - t1;
+    }
+
     function roll(uint256 nSeed) public {
         vm.roll(block.number + bound(nSeed, 1, 4));
     }
@@ -146,12 +157,18 @@ abstract contract PoincareInvariantBase is PoincareTestBase {
     /// @dev The config flavor under test; supplied by the concrete suites below.
     function _config() internal pure virtual returns (PoincareConfig memory);
 
+    /// @dev Protocol shares (spread, fee) in bps; off unless a suite turns them on.
+    function _shares() internal pure virtual returns (uint16, uint16) {}
+
     function setUp() public {
         deployArtifactsAndLabel();
         (currency0, currency1) = deployCurrencyPair();
 
         hook = deployPoincare(_config(), 0x4444, currency0, currency1);
         poolKey = initPoincarePool(hook, currency0, currency1);
+        (uint16 spreadShare, uint16 feeShare) = _shares();
+        hook.setProtocolShares(spreadShare, feeShare);
+        hook.setProtocolRecipient(makeAddr("treasury"));
 
         // Seed the pool from the test contract (these shares stay locked here for the whole run,
         // so total supply never returns to zero).
@@ -173,27 +190,27 @@ abstract contract PoincareInvariantBase is PoincareTestBase {
         targetContract(address(handler));
     }
 
-    /// @notice Solvency / no-leak: the hook's reserves exactly equal the independent ghost
+    /// @notice Solvency / no-leak: the hook's claims exactly equal the independent ghost
     ///         accounting of every token flow. A settlement bug (mis-minted 6909 claims, a
     ///         favourable rounding, a lost token) would break this.
-    function invariant_reservesMatchGhostAccounting() public view {
-        (uint256 r0, uint256 r1) = hook.reserves();
-        assertEq(r0, handler.expR0(), "reserve0 must equal net token0 flow");
-        assertEq(r1, handler.expR1(), "reserve1 must equal net token1 flow");
+    function invariant_claimsMatchGhostAccounting() public view {
+        (uint256 c0, uint256 c1) = hook.claimReserves();
+        assertEq(c0, handler.expR0(), "claims0 must equal net token0 flow");
+        assertEq(c1, handler.expR1(), "claims1 must equal net token1 flow");
     }
 
-    /// @notice The shadow reserves the hook prices from must never exceed the ERC-6909
-    ///         claims that back them, or a payout would be unbacked. The handler never
-    ///         donates claims, so here the two must be exactly equal: any drift between
-    ///         what the hook booked and what it actually holds is an accounting bug, which
-    ///         is the failure mode shadow accounting introduces and this is what catches it.
+    /// @notice The shadow reserves the hook prices from must never exceed the claims that back
+    ///         them, or a payout would be unbacked. Without protocol shares (and the handler
+    ///         never donates) the two must be exactly equal.
     function invariant_shadowReservesBackedByClaims() public view {
         (uint256 r0, uint256 r1) = hook.reserves();
         (uint256 c0, uint256 c1) = hook.claimReserves();
         assertLe(r0, c0, "shadow reserve0 must be backed by claims");
         assertLe(r1, c1, "shadow reserve1 must be backed by claims");
-        assertEq(r0, c0, "shadow reserve0 must track claims exactly absent donations");
-        assertEq(r1, c1, "shadow reserve1 must track claims exactly absent donations");
+        if (hook.protocolSpreadShareBps() == 0 && hook.protocolFeeShareBps() == 0) {
+            assertEq(r0, c0, "shadow reserve0 must track claims exactly absent revenue");
+            assertEq(r1, c1, "shadow reserve1 must track claims exactly absent revenue");
+        }
     }
 
     /// @notice The pool can never be fully drained: both reserves stay strictly positive, so
@@ -256,5 +273,13 @@ contract PoincareInvariantV2Test is PoincareInvariantBase {
         uint256 f = hook.currentFeeWad();
         assertGe(f, hook.feeFloor(), "fee >= fee_floor");
         assertLe(f, hook.feeCap(), "fee <= fee_cap");
+    }
+}
+
+/// @notice v3 flavor: the full-feature config with both protocol shares at their 25% cap, and
+///         the handler collecting revenue mid-run.
+contract PoincareInvariantRevenueTest is PoincareInvariantFullTest {
+    function _shares() internal pure override returns (uint16, uint16) {
+        return (2_500, 2_500);
     }
 }

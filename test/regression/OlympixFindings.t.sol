@@ -165,9 +165,11 @@ contract OlympixFindingsTest is PoincareTestBase {
             "a donation must not change what existing LPs can redeem"
         );
 
-        // The donated claims are stranded: backing the pool, owned by nobody, unreachable.
-        // That is the intended end state, because it leaves no reason to donate at all.
-        assertGt(c0After, r0After, "donated claims sit above the shadow, unusable");
+        // The donated claims sit above the shadow, out of every LP's reach. In v3 they count
+        // as protocol revenue, so there is still no reason to donate.
+        assertGt(c0After, r0After, "donated claims sit above the shadow");
+        (uint256 p0,) = hook.protocolRevenue();
+        assertEq(p0, donation, "a donation is protocol revenue, not LP value");
     }
 
     /// @notice The shadow is what the hook prices from, so it must never exceed the claims

@@ -118,16 +118,28 @@ library AsymmetricCurve {
         bool zeroForOne,
         uint256 spreadWad
     ) internal pure returns (uint256 amountIn) {
-        uint256 grossOut = FullMath.mulDivRoundingUp(amountOut, WAD, WAD - spreadWad);
+        amountIn = swapExactOut(x, y, a, b, _grossOut(x, y, a, b, amountOut, zeroForOne, spreadWad), zeroForOne);
+    }
+
+    /// @dev Pre-haircut output that nets to `amountOut` after the spread (rounds UP).
+    function _grossOut(
+        uint256 x,
+        uint256 y,
+        uint256 a,
+        uint256 b,
+        uint256 amountOut,
+        bool zeroForOne,
+        uint256 spreadWad
+    ) private pure returns (uint256 grossOut) {
+        grossOut = FullMath.mulDivRoundingUp(amountOut, WAD, WAD - spreadWad);
         require(grossOut < (zeroForOne ? y + b : x + a), "AsymmetricCurve: spread output exceeds reserve");
-        amountIn = swapExactOut(x, y, a, b, grossOut, zeroForOne);
     }
 
     // Full pricing pipeline: vol fee -> curve -> spread. The single path both the hook's
     // swap and the Lens quote through, so they cannot drift. The fee is charged on the
-    // input side (matching the HookSwap event's fee-in-input-currency convention) and
-    // stays in reserves, accruing to LP shares with no extra accounting. Fee rounds UP,
-    // curve output DOWN, exact-out input UP: always against the trader.
+    // input side (matching the HookSwap event's fee-in-input-currency convention). Fee
+    // rounds UP, curve output DOWN, exact-out input UP: always against the trader. Both
+    // also return the margin the pool keeps, which the hook splits between LPs and protocol.
     //
     // Feasibility: with a deep base (b > 0) the curve can quote an output exceeding the
     // REAL reserve. That trade cannot settle, so both swap kinds reject against the real
@@ -136,6 +148,7 @@ library AsymmetricCurve {
     /// @notice Exact-input through fee + curve + spread.
     /// @return amountOut Output after fee and spread.
     /// @return feeAmount Fee charged, in the input currency.
+    /// @return spreadAmount Output withheld by the spread, in the output currency.
     function swapExactInPriced(
         uint256 x,
         uint256 y,
@@ -145,15 +158,19 @@ library AsymmetricCurve {
         bool zeroForOne,
         uint256 spreadWad,
         uint256 feeWad
-    ) internal pure returns (uint256 amountOut, uint256 feeAmount) {
+    ) internal pure returns (uint256 amountOut, uint256 feeAmount, uint256 spreadAmount) {
         feeAmount = FullMath.mulDivRoundingUp(amountIn, feeWad, WAD);
-        amountOut = swapExactInWithSpread(x, y, a, b, amountIn - feeAmount, zeroForOne, spreadWad);
+        // `swapExactInWithSpread`, unrolled to keep the base output.
+        uint256 baseOut = swapExactIn(x, y, a, b, amountIn - feeAmount, zeroForOne);
+        amountOut = FullMath.mulDiv(baseOut, WAD - spreadWad, WAD);
+        spreadAmount = baseOut - amountOut;
         require(amountOut < (zeroForOne ? y : x), "AsymmetricCurve: output exceeds reserve");
     }
 
     /// @notice Exact-output through fee + curve + spread.
     /// @return amountIn Total input including fee and spread.
     /// @return feeAmount Fee charged, in the input currency.
+    /// @return spreadAmount Output the curve moved beyond `amountOut`, in the output currency.
     function swapExactOutPriced(
         uint256 x,
         uint256 y,
@@ -163,9 +180,12 @@ library AsymmetricCurve {
         bool zeroForOne,
         uint256 spreadWad,
         uint256 feeWad
-    ) internal pure returns (uint256 amountIn, uint256 feeAmount) {
+    ) internal pure returns (uint256 amountIn, uint256 feeAmount, uint256 spreadAmount) {
         require(amountOut < (zeroForOne ? y : x), "AsymmetricCurve: output exceeds reserve");
-        uint256 baseIn = swapExactOutWithSpread(x, y, a, b, amountOut, zeroForOne, spreadWad);
+        // `swapExactOutWithSpread`, unrolled to keep the gross output.
+        uint256 grossOut = _grossOut(x, y, a, b, amountOut, zeroForOne, spreadWad);
+        uint256 baseIn = swapExactOut(x, y, a, b, grossOut, zeroForOne);
+        spreadAmount = grossOut - amountOut;
         amountIn = FullMath.mulDivRoundingUp(baseIn, WAD, WAD - feeWad);
         feeAmount = amountIn - baseIn;
     }

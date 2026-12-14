@@ -99,6 +99,14 @@ block. They touch two of the seven reviewed files (the hook and one library) and
 **neither review covers them**. They are in the source with their own tests, not deployed yet.
 What each change means for each review finding: [`SECURITY.md`](./SECURITY.md#changes-after-the-reviews-v2-hardening).
 
+**Protocol revenue and emergency pause (v3, also not reviewed or deployed).** The protocol can
+take a share of the fee and spread that traders already pay, capped at 25% and set to 10% at
+deploy; LPs keep the rest, and no trader pays more for it. An owner (meant to be a timelock
+behind a multisig) or a guardian can pause swaps and deposits in an emergency. Withdrawals are
+never paused. There is no upgrade path: in an incident the pool is paused, LPs withdraw, and a
+fixed version launches at a new address. Details:
+[`SECURITY.md`](./SECURITY.md#v3-protocol-revenue-and-emergency-pause).
+
 Details, the supported-token policy and how to report a vulnerability: [`SECURITY.md`](./SECURITY.md).
 
 ## Limits

@@ -217,7 +217,7 @@ contract PoincareHookTest is PoincareTestBase {
         // realized output equals the shared pipeline's, and is strictly below the no-fee out.
         (uint256 r0, uint256 r1) = feeHook.reserves();
         (uint256 spread, uint256 feeNow) = feeHook.previewSpread(true);
-        (uint256 wantOut,) = AsymmetricCurve.swapExactInPriced(r0, r1, 0, 0, 1 ether, true, spread, feeNow);
+        (uint256 wantOut,,) = AsymmetricCurve.swapExactInPriced(r0, r1, 0, 0, 1 ether, true, spread, feeNow);
         uint256 noFeeOut = AsymmetricCurve.swapExactInWithSpread(r0, r1, 0, 0, 1 ether, true, spread);
 
         uint256 before = currency1.balanceOf(address(this));

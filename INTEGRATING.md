@@ -130,6 +130,16 @@ deposits and moves shares in one transaction has to wait out the lock. The live 
 these views; treat a revert on `lpLockBlocks()` as "no lock". v2 also floors the volatility fee
 (`feeFloor()`, 5 bps; the cap is unchanged) and adds one DCA status, `PriceMoved` (code 11).
 
+**v3 (in the source, not deployed, not covered by either review).** Two things change for an
+integrator. While `paused()` is true, swaps and `addLiquidity` revert with `paused`;
+`removeLiquidity` and LP share transfers keep working. And a share of each swap's fee and spread
+(`protocolFeeShareBps()`, `protocolSpreadShareBps()`, at most 2,500 bps each) is kept for the
+protocol instead of being added to LP reserves. A trader's price is unchanged and the Lens still
+matches execution; `reserves()` is what LPs own, and `protocolRevenue()` is the rest of the
+hook's claims, paid out by `collectProtocolRevenue()`. The DCA has its own `paused()`: no new
+orders and no fills while it is set, cancels and refunds as usual. The v1 and v2 hooks have
+none of these views; treat a revert on `paused()` as "not paused".
+
 ---
 
 ## If you are on the Uniswap side

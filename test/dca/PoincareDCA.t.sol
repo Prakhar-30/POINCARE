@@ -754,4 +754,34 @@ contract PoincareDCATest is PoincareTestBase {
         assertEq(_t0().balanceOf(address(dca)), 0, "nothing stranded");
         if (catchUp && (skipMask >> (n - 1)) & 1 == 0) assertEq(refunded, 0, "catch-up finishes when the last slot runs");
     }
+
+    // ------------------------------------------------------------------ v3 emergency lock
+
+    function test_v3_lock_stopsCreateAndFills_keepsExits() public {
+        uint256 id = _create(_params(true, 4 ether, 4));
+        dca.setPaused(true);
+
+        assertEq(uint8(_status(id)), uint8(PoincareDCA.Status.Paused), "keepers see Paused");
+        bytes memory locked = abi.encodeWithSelector(PoincareDCA.NotExecutable.selector, PoincareDCA.Status.Paused);
+        vm.expectRevert(locked);
+        _exec(id);
+        PoincareDCA.OrderParams memory p = _params(true, 1 ether, 1);
+        vm.prank(user);
+        vm.expectRevert(locked);
+        dca.createOrder(p);
+
+        uint256 balBefore = _t0().balanceOf(user);
+        vm.prank(user);
+        assertEq(dca.cancel(id), 4 ether, "full refund while locked");
+        assertEq(_t0().balanceOf(user) - balBefore, 4 ether, "refund delivered");
+
+        dca.setPaused(false);
+        assertGt(_exec(_create(_params(true, 1 ether, 1))), 0, "fills resume");
+    }
+
+    function test_v3_lock_ownerOnly() public {
+        vm.prank(stranger);
+        vm.expectRevert(abi.encodeWithSelector(Ownable.OwnableUnauthorizedAccount.selector, stranger));
+        dca.setPaused(true);
+    }
 }

@@ -14,8 +14,10 @@ import {BeforeSwapDelta} from "@uniswap/v4-core/src/types/BeforeSwapDelta.sol";
 import {SwapParams} from "@uniswap/v4-core/src/types/PoolOperation.sol";
 
 import {ERC20} from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
+import {Ownable, Ownable2Step} from "@openzeppelin/contracts/access/Ownable2Step.sol";
 import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 import {FullMath} from "@uniswap/v4-core/src/libraries/FullMath.sol";
+import {CurrencySettler} from "@openzeppelin/uniswap-hooks/src/utils/CurrencySettler.sol";
 
 import {Cusum} from "./libraries/Cusum.sol";
 import {DirectionalSignal} from "./libraries/DirectionalSignal.sol";
@@ -107,8 +109,14 @@ struct PoincareConfig {
 ///         Re-anchoring offsets to current reserves per swap is round-trip drainable
 ///         (a two-swap counterexample empties the pool at alpha = 1) and must never
 ///         be reintroduced.
-contract PoincareHook is BaseCustomCurve, ERC20 {
+///
+///         v3 (after both reviews, covered by neither): the owner may route a capped share of the
+///         vol fee and the spread to a treasury, and the owner or a guardian may pause swaps and
+///         deposits in an emergency. Neither changes a trader's price, and withdrawals are never
+///         paused. See SECURITY.md, "v3: protocol revenue and emergency pause".
+contract PoincareHook is BaseCustomCurve, ERC20, Ownable2Step {
     using CurrencyLibrary for Currency;
+    using CurrencySettler for Currency;
     using PoolIdLibrary for PoolKey;
     using Cusum for Cusum.State;
     using DirectionalSignal for DirectionalSignal.State;
@@ -124,6 +132,10 @@ contract PoincareHook is BaseCustomCurve, ERC20 {
     ///      can never be driven to dust (first-depositor / inflation guard).
     uint256 public constant MINIMUM_LIQUIDITY = 1000;
 
+    /// @notice Cap on either protocol share, in bps: 25%, Uniswap v3's largest protocol cut.
+    uint256 public constant MAX_PROTOCOL_SHARE_BPS = 2_500;
+    uint256 private constant BPS = 10_000;
+
     /// @notice One record per sampled block: the full detector trace. Indexers and the
     ///         frontend replay detector history from these, with no trusted writer.
     event DetectorSample(
@@ -138,6 +150,12 @@ contract PoincareHook is BaseCustomCurve, ERC20 {
         Cusum.Trend trend,
         uint256 feeWad
     );
+
+    event ProtocolSharesSet(uint256 spreadShareBps, uint256 feeShareBps);
+    event ProtocolRecipientSet(address indexed recipient);
+    event ProtocolRevenueCollected(address indexed recipient, uint256 amount0, uint256 amount1);
+    event GuardianSet(address indexed guardian);
+    event PausedSet(bool paused);
 
     // configuration (injected, validated in the constructor)
     int256 public immutable k;
@@ -190,7 +208,11 @@ contract PoincareHook is BaseCustomCurve, ERC20 {
     uint128 private _ewmaTV; // slot 2
     uint64 private _kappa;
     Cusum.Trend private _trend;
-    uint64 private _lastSampledBlock; // slot 3
+    uint64 private _lastSampledBlock;
+    // v3 swap-path settings ride in slot 3, which every swap already reads.
+    uint16 public protocolSpreadShareBps;
+    uint16 public protocolFeeShareBps;
+    bool public paused; // slot 3
     uint256 private _lastSampledMid; // slot 4, at AsymmetricCurve.MID_SCALE resolution
 
     // Base-depth anchor, set once at the first deposit and supply-scaled after.
@@ -204,6 +226,11 @@ contract PoincareHook is BaseCustomCurve, ERC20 {
     ///      the supply of any real pair cannot approach.
     uint128 private _res0;
     uint128 private _res1;
+
+    address public protocolRecipient;
+
+    /// @notice May pause and unpause alongside the owner.
+    address public guardian;
 
     /// @dev The vol fee charged by this swap, carried from `_getUnspecifiedAmount` to
     ///      `_getSwapFeeAmount` for the `HookSwap` event. Transient: one swap, one value.
@@ -250,10 +277,15 @@ contract PoincareHook is BaseCustomCurve, ERC20 {
     /// @param key The pool this hook will serve. `hooks` may be left unset: the hook address
     ///        is not known before deployment when it is mined, and it can only be this hook.
     /// @param initializer_ The address that will call `PoolManager.initialize` for `key`.
-    constructor(IPoolManager _poolManager, PoincareConfig memory cfg, PoolKey memory key, address initializer_)
-        BaseHook(_poolManager)
-        ERC20("Poincare LP", "POIN-LP")
-    {
+    /// @param owner_ Sets the protocol split, recipient and guardian, and may pause. It cannot
+    ///        touch pricing, the detector or LP funds.
+    constructor(
+        IPoolManager _poolManager,
+        PoincareConfig memory cfg,
+        PoolKey memory key,
+        address initializer_,
+        address owner_
+    ) BaseHook(_poolManager) ERC20("Poincare LP", "POIN-LP") Ownable(owner_) {
         require(address(key.hooks) == address(0) || address(key.hooks) == address(this), "pool key cfg");
         require(key.currency0 < key.currency1, "pool key cfg");
         require(initializer_ != address(0), "pool key cfg");
@@ -328,11 +360,12 @@ contract PoincareHook is BaseCustomCurve, ERC20 {
         lockLiquidity
         returns (BalanceDelta delta)
     {
+        _requireNotPaused();
         return super.addLiquidity(params);
     }
 
     /// @dev Lock the whole removal so a native/callback payout recipient cannot reenter
-    ///      `_beforeSwap` before shares are burned.
+    ///      `_beforeSwap` before shares are burned. Never paused.
     function removeLiquidity(RemoveLiquidityParams calldata params)
         public
         override
@@ -342,13 +375,15 @@ contract PoincareHook is BaseCustomCurve, ERC20 {
         return super.removeLiquidity(params);
     }
 
-    /// @dev Block swaps while a liquidity modification is settling; see `_liquidityLock`.
+    /// @dev Block swaps while a liquidity modification is settling (see `_liquidityLock`) or
+    ///      while paused.
     function _beforeSwap(address sender, PoolKey calldata key, SwapParams calldata params, bytes calldata hookData)
         internal
         override
         returns (bytes4, BeforeSwapDelta, uint24)
     {
         require(_liquidityLock == 0, "reentrant swap");
+        _requireNotPaused();
         return super._beforeSwap(sender, key, params, hookData);
     }
 
@@ -366,39 +401,67 @@ contract PoincareHook is BaseCustomCurve, ERC20 {
         require(r0 > 0 && r1 > 0, "no liquidity");
 
         DetectorSnap memory s = _advanceDetector(r0, r1);
-        uint256 spread = _spreadGiven(s.kappa, s.trend, params.zeroForOne);
-        uint256 feeWad = _volFee(s.sigma);
 
         bool exactInput = params.amountSpecified < 0;
         uint256 specifiedAmount = exactInput ? uint256(-params.amountSpecified) : uint256(params.amountSpecified);
 
         uint256 feeAmount;
-        if (exactInput) {
-            (unspecifiedAmount, feeAmount) = AsymmetricCurve.swapExactInPriced(
-                r0, r1, s.offsetA, s.offsetB, specifiedAmount, params.zeroForOne, spread, feeWad
-            );
-        } else {
-            (unspecifiedAmount, feeAmount) = AsymmetricCurve.swapExactOutPriced(
-                r0, r1, s.offsetA, s.offsetB, specifiedAmount, params.zeroForOne, spread, feeWad
-            );
-        }
+        uint256 spreadAmount;
+        (unspecifiedAmount, feeAmount, spreadAmount) = _price(r0, r1, s, specifiedAmount, params.zeroForOne, exactInput);
         _swapFeeAmount = feeAmount;
 
         // Book the flow the caller is about to settle. `BaseCustomCurve._beforeSwap` takes
         // the input and settles the output immediately after this returns, for exactly
         // these two amounts, so the shadow moves with the claim balances rather than
-        // predicting them. `zeroForOne` fixes which side is which: token0 in, token1 out.
-        (uint256 amountIn, uint256 amountOut) =
-            exactInput ? (specifiedAmount, unspecifiedAmount) : (unspecifiedAmount, specifiedAmount);
-        _settleReserves(params.zeroForOne, amountIn, amountOut);
+        // predicting them.
+        _settleReserves(
+            params.zeroForOne,
+            exactInput ? specifiedAmount : unspecifiedAmount,
+            exactInput ? unspecifiedAmount : specifiedAmount,
+            feeAmount,
+            spreadAmount
+        );
     }
 
-    /// @dev Apply one swap's flow to the shadow reserves. The output is always strictly
-    ///      below the reserve it leaves (`AsymmetricCurve` rejects anything else), so the
-    ///      subtraction cannot underflow and the reserve cannot reach zero.
-    function _settleReserves(bool zeroForOne, uint256 amountIn, uint256 amountOut) private {
+    /// @dev Split out of `_getUnspecifiedAmount` to stay within the legacy codegen stack limit.
+    function _price(
+        uint256 r0,
+        uint256 r1,
+        DetectorSnap memory s,
+        uint256 specifiedAmount,
+        bool zeroForOne,
+        bool exactInput
+    ) private view returns (uint256, uint256, uint256) {
+        uint256 spread = _spreadGiven(s.kappa, s.trend, zeroForOne);
+        uint256 feeWad = _volFee(s.sigma);
+        return exactInput
+            ? AsymmetricCurve.swapExactInPriced(r0, r1, s.offsetA, s.offsetB, specifiedAmount, zeroForOne, spread, feeWad)
+            : AsymmetricCurve.swapExactOutPriced(r0, r1, s.offsetA, s.offsetB, specifiedAmount, zeroForOne, spread, feeWad);
+    }
+
+    /// @dev Apply one swap's flow to the shadow reserves, minus the protocol's cut: a share of
+    ///      the fee (input token) and of the spread (output token), never of principal, so the
+    ///      LP reserves stay on or above the curve the swap was priced on. The cut stays in the
+    ///      hook's claims but outside the shadow, which is what `protocolRevenue` reports.
+    ///      Output is strictly below its reserve (`AsymmetricCurve` enforces it).
+    function _settleReserves(
+        bool zeroForOne,
+        uint256 amountIn,
+        uint256 amountOut,
+        uint256 feeAmount,
+        uint256 spreadAmount
+    ) private {
         (uint256 r0, uint256 r1) = _reserves();
-        (r0, r1) = zeroForOne ? (r0 + amountIn, r1 - amountOut) : (r0 - amountOut, r1 + amountIn);
+        (uint256 rIn, uint256 rOut) = zeroForOne ? (r0, r1) : (r1, r0);
+        rIn += amountIn - feeAmount * protocolFeeShareBps / BPS;
+        uint256 spreadCut = spreadAmount * protocolSpreadShareBps / BPS;
+        unchecked {
+            // amountOut < rOut, so neither line underflows. With a deep base the spread can
+            // exceed what the real reserve holds, so the cut always leaves at least 1.
+            uint256 room = rOut - amountOut - 1;
+            rOut -= amountOut + (spreadCut < room ? spreadCut : room);
+        }
+        (r0, r1) = zeroForOne ? (rIn, rOut) : (rOut, rIn);
         _writeReserves(r0, r1);
     }
 
@@ -410,8 +473,8 @@ contract PoincareHook is BaseCustomCurve, ERC20 {
     }
 
     /// @inheritdoc BaseCustomCurve
-    /// @dev Reports the vol-fee amount for the `HookSwap` event only; the fee itself is
-    ///      charged inside `_getUnspecifiedAmount` and stays in reserves. That is also
+    /// @dev Reports the whole vol fee (LP and protocol shares) for the `HookSwap` event only;
+    ///      the fee itself is charged inside `_getUnspecifiedAmount`. That is also
     ///      where the number comes from: pricing already returns the exact split, so it is
     ///      carried across rather than recomputed.
     function _getSwapFeeAmount(SwapParams calldata, uint256)
@@ -421,6 +484,77 @@ contract PoincareHook is BaseCustomCurve, ERC20 {
         returns (uint256 swapFeeAmount)
     {
         return _swapFeeAmount;
+    }
+
+    // protocol revenue and emergency pause
+
+    function setProtocolShares(uint16 spreadShareBps, uint16 feeShareBps) external onlyOwner {
+        require(spreadShareBps <= MAX_PROTOCOL_SHARE_BPS && feeShareBps <= MAX_PROTOCOL_SHARE_BPS, "share cap");
+        protocolSpreadShareBps = spreadShareBps;
+        protocolFeeShareBps = feeShareBps;
+        emit ProtocolSharesSet(spreadShareBps, feeShareBps);
+    }
+
+    function setProtocolRecipient(address recipient) external onlyOwner {
+        require(recipient != address(0), "zero recipient");
+        protocolRecipient = recipient;
+        emit ProtocolRecipientSet(recipient);
+    }
+
+    function setGuardian(address guardian_) external onlyOwner {
+        guardian = guardian_;
+        emit GuardianSet(guardian_);
+    }
+
+    /// @notice Stop or resume swaps and deposits. Withdrawals and revenue collection stay open.
+    function setPaused(bool paused_) external {
+        require(msg.sender == guardian || msg.sender == owner(), "not pauser");
+        paused = paused_;
+        emit PausedSet(paused_);
+    }
+
+    /// @dev A renounced owner would freeze the recipient and guardian for good.
+    function renounceOwnership() public pure override {
+        revert("renounce disabled");
+    }
+
+    /// @notice Uncollected protocol revenue: every claim the hook holds beyond the LP reserves
+    ///         (the protocol's cuts, plus anything donated).
+    function protocolRevenue() public view returns (uint256 amount0, uint256 amount1) {
+        (uint256 c0, uint256 c1) = claimReserves();
+        (uint256 r0, uint256 r1) = _reserves();
+        return (c0 - r0, c1 - r1);
+    }
+
+    /// @notice Pay `protocolRevenue` to `protocolRecipient` as plain tokens. Anyone may call;
+    ///         the destination is the owner's. Holds the liquidity lock so a native-ETH
+    ///         recipient cannot reenter a swap mid-payout.
+    function collectProtocolRevenue() external lockLiquidity {
+        require(protocolRecipient != address(0), "no recipient");
+        poolManager.unlock("");
+    }
+
+    /// @dev An empty payload is a revenue payout: only `collectProtocolRevenue` sends one, and
+    ///      the PoolManager only calls back the contract that unlocked it.
+    function unlockCallback(bytes calldata rawData) public override onlyPoolManager returns (bytes memory) {
+        if (rawData.length != 0) return super.unlockCallback(rawData);
+        (uint256 amount0, uint256 amount1) = protocolRevenue();
+        address recipient = protocolRecipient;
+        PoolKey memory key = poolKey();
+        _payOut(key.currency0, recipient, amount0);
+        _payOut(key.currency1, recipient, amount1);
+        emit ProtocolRevenueCollected(recipient, amount0, amount1);
+        return "";
+    }
+
+    /// @dev Burn `amount` of the hook's claims and send the tokens to `to`.
+    function _payOut(Currency currency, address to, uint256 amount) private {
+        currency.settle(poolManager, address(this), amount, true);
+        currency.take(poolManager, to, amount, false);
+    }
+
+    function _requireNotPaused() private view {
+        require(!paused, "paused");
     }
 
     // detector core
@@ -698,21 +832,17 @@ contract PoincareHook is BaseCustomCurve, ERC20 {
     ///
     ///      The shadow only ever moves in `_settleReserves` (swaps) and `_bookLiquidity`
     ///      (add/remove), each applying the exact amount `BaseCustomCurve` settles in the
-    ///      same call. It can therefore never exceed the real claim balance, which is the
-    ///      safe direction: a payout is always backed. `invariant_shadowReservesBackedByClaims`
-    ///      asserts the two agree across randomized op sequences, so any drift fails a test
-    ///      rather than becoming a silent solvency gap.
+    ///      same call, less the protocol's cut. It can therefore never exceed the real claim
+    ///      balance, which is the safe direction: a payout is always backed.
+    ///      `invariant_shadowReservesBackedByClaims` asserts it across randomized op sequences.
     ///
-    ///      Consequence worth stating: donated claims are now stranded rather than accruing
-    ///      pro-rata to LPs. Nothing can withdraw them, because withdrawals are priced off
-    ///      the shadow. That removes the reason to donate at all, which is the point.
+    ///      Donated claims never reach LPs (withdrawals are priced off the shadow); they count
+    ///      as protocol revenue, which removes any reason to donate.
     function _reserves() internal view returns (uint256 r0, uint256 r1) {
         return (_res0, _res1);
     }
 
-    /// @notice The hook's live ERC-6909 claim balances, which back the shadow reserves.
-    /// @dev Exposed so the invariant suite, and anyone auditing, can compare the two. A
-    ///      difference is donated claims: harmless, unusable, and not counted anywhere.
+    /// @notice The hook's live ERC-6909 claim balances: LP reserves plus protocol revenue.
     function claimReserves() public view returns (uint256 c0, uint256 c1) {
         PoolKey memory key = poolKey();
         c0 = poolManager.balanceOf(address(this), key.currency0.toId());

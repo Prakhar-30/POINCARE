@@ -2,23 +2,24 @@
 
 ## In scope
 
-The core: 7 files under `src/`, 1,466 lines (`wc -l`, comments included; the 2026-10 SFS-Labs
+The core: 7 files under `src/`, 1,616 lines (`wc -l`, comments included; the 2026-10 SFS-Labs
 independent scoped review counted 1,298 the same way at its pinned commit, and the deployed
-build had 1,369), Solidity 0.8.30, Foundry project (`via_ir = true` for the hook build). Two of
-the seven grew after both reviews with the v2 hardening (*Changes after the reviews*, below):
+build had 1,369), Solidity 0.8.30, Foundry project (`via_ir = true` for the hook build). Four of
+the seven changed after both reviews, with the v2 hardening (*Changes after the reviews*) and
+v3 (*v3: protocol revenue and emergency pause*), both below:
 
 | Contract | Lines | Role | Changed after the reviews |
 |---|---|---|---|
-| `src/PoincareHook.sol` | 815 | v4 hook: detector state, pricing, hook-owned liquidity, ERC-20 LP shares | **yes (v2)** |
-| `src/PoincareLens.sol` | 126 | read-only quoter; must match hook execution to the wei | no |
-| `src/libraries/AsymmetricCurve.sol` | 172 | curve math: offset constant-product, fee + spread pipeline, detector mid | no |
+| `src/PoincareHook.sol` | 945 | v4 hook: detector state, pricing, hook-owned liquidity, ERC-20 LP shares, protocol revenue, pause | **yes (v2, v3)** |
+| `src/PoincareLens.sol` | 126 | read-only quoter; must match hook execution to the wei | **v3: destructuring only** |
+| `src/libraries/AsymmetricCurve.sol` | 192 | curve math: offset constant-product, fee + spread pipeline, detector mid | **v3: also returns the spread amount** |
 | `src/libraries/Cusum.sol` | 105 | two-sided CUSUM change detector | no |
 | `src/libraries/DirectionalSignal.sol` | 93 | EWMA directional efficiency + volatility estimate | no |
 | `src/libraries/ControlLaw.sol` | 104 | evidence to bounded, rate-limited spread intensity | **yes (v2)** |
 | `src/libraries/PriceLib.sol` | 51 | log-price math | no |
 
 Also in `src/`, and in scope for any new review, but outside both past reviews:
-`src/periphery/PoincareDCA.sol` (566 lines), the spread-aware DCA periphery ([`DCA.md`](./DCA.md)).
+`src/periphery/PoincareDCA.sol` (576 lines), the spread-aware DCA periphery ([`DCA.md`](./DCA.md)).
 It holds user escrow, trades through the canonical v4 router like any user, and has no special
 access to the hook.
 
@@ -29,7 +30,7 @@ access to the hook.
 
 ## Key invariants (violations are findings)
 
-1. **Solvency.** Reserves are shadow-accounted: the hook books every amount it settles rather than reading a live balance. The shadow must never exceed the ERC-6909 claims backing it, so every payout is covered. Absent donations the two are exactly equal, which `invariant_shadowReservesBackedByClaims` asserts across randomized sequences.
+1. **Solvency.** Reserves are shadow-accounted: the hook books every amount it settles rather than reading a live balance. The shadow must never exceed the ERC-6909 claims backing it, so every payout is covered. Absent donations and protocol revenue (v3) the two are exactly equal, which `invariant_shadowReservesBackedByClaims` asserts across randomized sequences; with revenue switched on, `invariant_claimsMatchGhostAccounting` checks the claims against an independent ledger of every flow.
 2. **No value creation.** No swap sequence (including round trips) may extract more than it puts in, net of fees. Rounding is always against the trader: fee rounds up, output rounds down, exact-out input rounds up. Output must stay strictly below the real reserve.
 3. **Offset anchoring.** Virtual depth offsets are anchored at the first deposit and scale only with LP share supply (homothetically, preserving the mid). They must never be re-anchored to current reserves — a per-swap re-anchoring variant is round-trip drainable and was removed by design.
 4. **Once-per-block sampling.** The detector samples at most once per block, on pre-swap reserves, so an atomic push-and-unwind within one block can never feed it.
@@ -37,6 +38,8 @@ access to the hook.
 6. **Quote fidelity.** `PoincareLens` quotes through the same libraries and per-block projection (`previewSpread` / `previewDetector`) as the swap path and must match execution exactly, including in a fresh block before the first swap.
 7. **Pool binding.** The hook binds only the PoolKey fixed at construction (`expectedPoolId`); any other key's `initialize` reverts, so nobody can bind a freshly deployed hook to a pool of their choosing before the intended one.
 8. **LP lock (v2).** With `lpLockBlocks > 0`, an address's LP shares can be neither burned nor transferred until `lpLockBlocks` blocks after its latest deposit. Mints are never blocked, a transfer never locks its recipient, and no address can set another address's lock. With `lpLockBlocks = 0` (the reviewed build) nothing is ever locked.
+9. **Protocol cut (v3).** The protocol's share comes only out of the fee and the spread a swap pays, never out of principal: the LP reserves after a swap are never below the curve the swap was priced on, and the price a swap pays does not depend on the share. Each share is at most `MAX_PROTOCOL_SHARE_BPS = 2,500`.
+10. **Exit is never paused (v3).** `removeLiquidity`, LP share transfers and `collectProtocolRevenue` do not check the pause flag.
 
 ## Claim donations: closed by shadow accounting
 
@@ -58,9 +61,10 @@ inflow is a donation. And `invariant_shadowReservesBackedByClaims` asserts equal
 128k randomized calls in both invariant flavours, so drift fails a test rather than becoming a
 silent solvency gap. `claimReserves()` exposes the live balances for comparison.
 
-Consequence worth stating plainly: donated claims are now **stranded**. They back the pool,
-they are owned by nobody, and nothing can withdraw them, because withdrawals are priced off
-the shadow. That is intended — it leaves no reason to donate at all.
+Consequence worth stating plainly: donated claims never reach LPs or the donor, because
+withdrawals are priced off the shadow. In the reviewed build and v2 they are **stranded**, owned
+by nobody. In v3 they count as protocol revenue, payable only to the owner-set recipient. Either
+way there is no reason to donate.
 
 ## Prior review: Olympix (2026-07)
 
@@ -79,7 +83,7 @@ fails on the pre-fix code and passes now:
 | M-2 LP mint priced off an under-funded side | price shares off the scarcer funded side (`min`), reject zero-counterpart adds | `test_M2_zeroCounterpartAdd_reverts`, `test_M2_balancedAdd_stillWorks` |
 | L-1 Lens quoted zero amounts the PoolManager would reject | Lens mirrors the `SwapAmountCannotBeZero` guard | `test_L1_lensZeroAmountQuote_reverts` |
 | L-2 / L-4 log-return domain: an extreme move could revert the swap | clamp the ratio into the `lnWad` domain; skip the sample when the mid floors to zero | `PriceLib.t.sol` |
-| L-3 / L-6 claim-donation resistance overstated in the docs | corrected the claim and documented the bounded residual (below) | `test_L3_claimDonation_isForfeitedToLPs` |
+| L-3 / L-6 claim-donation resistance overstated in the docs | corrected the claim and documented the bounded residual (below) | `test_L3_claimDonation_cannotMoveReservesOrDetector` |
 | L-5 first-deposit seed flooring a virtual offset to zero | reject seeds where either anchored offset rounds to zero | `test_L5_offsetSeedFloorsToZero_reverts` |
 | L-7 exact-out routing dodging part of the spread | exact-out spread made the exact inverse of the exact-in haircut | `test_L7_exactOutSpread_notCheaperThanExactInInverse` |
 
@@ -231,7 +235,7 @@ Not supported:
   those claims under-backed at the PoolManager.
 - **Tokens with transfer hooks** (ERC-777 style). They were not considered in this review.
 
-Claims donated to the hook are deliberately stranded (see above).
+Claims donated to the hook never reach LPs (see above).
 
 ### N-8: residual economic risk
 
@@ -381,9 +385,87 @@ script seeds a new pool (it creates new demo tokens). The deploy scripts already
 values (`script/DeployPoincareUnichain.s.sol`, `script/DeployPoincareDCA.s.sol`). Until that
 happens, the app, the SDK defaults and every address in this file point at the reviewed build.
 
+## v3: protocol revenue and emergency pause
+
+> **Not reviewed, and not deployed.** Written after v2, so covered by neither review. The
+> unreviewed contract code for v3 alone is `git diff 21baa5f -- src/`.
+
+### What it adds
+
+**Protocol revenue (a fee switch).** The owner sets two shares, each at most
+`MAX_PROTOCOL_SHARE_BPS = 2,500` (25%, the largest protocol cut Uniswap v3 allows):
+`protocolFeeShareBps` of the vol fee, taken in the input token, and `protocolSpreadShareBps` of
+the trend spread, taken in the output token. Both are 0 until set; the deploy script sets 1,000
+each (10%, Uniswap v3's smallest non-zero setting).
+
+The cut is booked in `_settleReserves`. Pricing runs exactly as before and now also returns the
+spread amount it charged (`AsymmetricCurve.swapExactInPriced` / `swapExactOutPriced`). The LP
+reserves then take the swap's flow minus the cut: the input side receives the input less the
+protocol's share of the fee, and the output side gives up the output plus the protocol's share
+of the spread, never more than leaves one unit behind. The cut is a share of what the trader paid
+above the curve, so the LP reserves stay on or above the curve the swap was priced on, and the
+trader's price for that swap does not change. The cut stays in the hook's ERC-6909 claims,
+outside the shadow; no per-swap storage is written for it. `protocolRevenue()` reports
+claims minus shadow, and `collectProtocolRevenue()` (anyone may call it) pays exactly that to
+`protocolRecipient`, which only the owner sets. The payout runs inside its own
+`PoolManager.unlock` under the same liquidity lock as add and remove, so a native-ETH recipient
+cannot reenter a swap mid-payout.
+
+**Emergency pause.** `setPaused` (owner or `guardian`) stops swaps (`_beforeSwap`) and
+`addLiquidity`. It never stops `removeLiquidity`, LP share transfers or revenue collection. The
+DCA gets its own owner-only `setPaused`: no new orders and no fills; cancels and refunds as usual.
+
+**Ownership.** `Ownable2Step`, with `renounceOwnership` disabled (a renounced owner would freeze
+the recipient and guardian). The owner can set the two shares within the cap, the recipient and
+the guardian, and pause. It cannot change pricing, the detector, any constructor parameter, or
+LP funds, and it cannot stop a withdrawal.
+
+**Multisig setup.** `script/SetupPoincareGovernance.s.sol` does the handover in one run: it
+deploys an OpenZeppelin `TimelockController` (2-day delay by default, as in Uniswap governance)
+whose only proposer, canceller and executor is a Safe, gives it the hook, makes the Safe the
+guardian and the revenue recipient, offers the DCA to the Safe directly (its pause and keeper
+list have to act at once), and leaves the deployer with no role anywhere. So a pause takes effect
+immediately, and a change to the split, recipient or guardian is public for two days before it
+applies, which is time for an LP to leave. `test/GovernanceSetup.t.sol` checks the end state and
+both paths. The script was also rehearsed on an Unichain Sepolia fork against a real 1-of-1 Safe
+v1.4.1: deploy, handover, the Safe accepting the DCA, pausing and unpausing both contracts, a
+split change refused before the delay and applied after it, and a collection.
+
+**No upgrade path, by design.** Nothing in the hook or the DCA is upgradeable. The recovery plan
+for a live issue is pause, fix, migrate: the guardian pauses the hook, a fixed hook is deployed
+at a new address, and LPs withdraw from the old pool (never paused) and deposit into the new one.
+
+### What it means for the reviews
+
+| Item | Effect of v3 |
+|---|---|
+| Olympix M-1 reentrant swap during a withdrawal | `collectProtocolRevenue` holds the same `lockLiquidity`, so a native-ETH revenue recipient cannot reenter a swap mid-payout: `test_collect_reentrantSwapIsBlocked` |
+| Olympix L-3 / L-6 claim donations | A donation still moves neither the reserves, the detector nor any LP's redemption; it is now counted as protocol revenue instead of stranded. `test_L3_claimDonation_cannotMoveReservesOrDetector` (one assertion added) |
+| Olympix L-7 exact-out spread | The spread pipeline is unchanged; it now also reports the spread amount. `testFuzz_pricedIn_spreadAmountIsTheHaircut`, `testFuzz_pricedOut_spreadAmountIsGrossMinusNet` |
+| SFS-Labs N-3 `_liquidityLock` flag | Collection sets the flag too, but only from outside an unlock, so it cannot nest with add or remove: each would need a second `unlock`, which reverts |
+| SFS-Labs N-8 JIT and MEV | Unchanged |
+| Invariant 1, solvency | `invariant_claimsMatchGhostAccounting` and `invariant_shadowReservesBackedByClaims` in every flavour, plus `PoincareInvariantRevenueTest`, which runs the full flavour with both shares at the 25% cap and collections mixed in |
+| Invariant 6, quote fidelity | The Lens prices exactly as before (only tuple destructuring changed): `testFuzz_revenue_traderPaysTheSame` swaps the same amount on a pool with the cut and one without, from the same state |
+
+### Measured
+
+Deploy profile (`via_ir`, 200 optimizer runs), `test/Gas.t.sol`:
+
+| | v2 | v3 |
+|---|---:|---:|
+| Swap, first in its block (detector update) | 180,034 gas | 180,799 (+765) |
+| Swap, later in the same block | 56,638 gas | 57,403 (+765) |
+| `PoincareHook` runtime size | 18,868 bytes | 21,169 (3,407 under EIP-170) |
+| `PoincareDCA` runtime size | 12,919 bytes | 13,188 |
+
+A swap costs the same with revenue on or off: the cut is computed either way, and no per-swap
+storage is written for it. The pause flag and both shares sit in the detector slot every swap
+already reads, so they add no cold storage read. In the DCA the flag shares `nextOrderId`'s
+slot, so `createOrder` reads no new slot; a fill reads one more.
+
 ## Existing coverage
 
-317 passing Foundry tests in the default suite: unit, fuzz, invariant (solvency, no value creation; 4 invariants x 128k randomized calls in each of two flavours, 0 reverts), adversarial manipulation simulations (fake-trend attacks must cost more than the spread advantage returns), both regression suites above, the DCA suite, and the v2 suites: `test/V2Hardening.t.sol` (20), `test/dca/PoincareDCAV2.t.sol` (12), three v2 pins in `DeployedConfig.t.sol`, and a v2 invariant flavour (5 invariants x 128k calls, 0 reverts). The 275 tests that existed before v2 all still pass; three were adjusted for it: one config pin renamed (`test_riseRateNeverBinds`), the DCA constructor's two new minimums (passed as 0), and one DCA edit test that now asserts the post-edit spacing. The fork simulations (including quote-versus-execution through the canonical router, `FOUNDRY_PROFILE=fork`) need a Sepolia RPC and run separately.
+339 passing Foundry tests in the default suite: unit, fuzz, invariant (solvency, no value creation; 4 invariants x 128k randomized calls in each of two flavours, 0 reverts), adversarial manipulation simulations (fake-trend attacks must cost more than the spread advantage returns), both regression suites above, the DCA suite, and the v2 suites: `test/V2Hardening.t.sol` (20), `test/dca/PoincareDCAV2.t.sol` (12), three v2 pins in `DeployedConfig.t.sol`, and a v2 invariant flavour (5 invariants x 128k calls, 0 reverts). The 275 tests that existed before v2 all still pass; three were adjusted for it: one config pin renamed (`test_riseRateNeverBinds`), the DCA constructor's two new minimums (passed as 0), and one DCA edit test that now asserts the post-edit spacing. v3 adds 22: `test/V3RevenueAndPause.t.sol` (9), `test/GovernanceSetup.t.sol` (4), two DCA lock tests, two curve fuzz tests for the spread amount, a revenue-on gas measurement, and a revenue invariant flavour (4 invariants x 128k calls with both shares at the 25% cap and collections mixed in, 0 reverts). Every earlier test still passes; the edits they needed are mechanical: the hook's constructor takes an owner, the priced curve functions return one more value, and the invariant suite now checks claims against a ledger that includes collections. The fork simulations (including quote-versus-execution through the canonical router, `FOUNDRY_PROFILE=fork`) need a Sepolia RPC and run separately.
 
 ## Deployment
 
@@ -396,8 +478,9 @@ and it is seeded at 3,000,000 USDC : 1,000 WETH. Earlier builds ran there from 3
 19 July and 18 September 2026 (block 62883477, hook `0xa5ABa524…AAa88`, which predates these
 fixes). Not on mainnet; no live funds at risk.
 
-The live hook, Lens and DCA are the reviewed build: none of the v2 changes above is deployed.
-v2 will be a new hook, Lens, pool and DCA at new addresses, and this section will list them.
+The live hook, Lens and DCA are the reviewed build: none of the v2 or v3 changes above is
+deployed. The next version will be a new hook, Lens, pool and DCA at new addresses, and this
+section will list them.
 
 ## Contact
 

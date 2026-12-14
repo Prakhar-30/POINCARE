@@ -74,7 +74,7 @@ abstract contract PoincareTestBase is BaseTest {
         address flags = poincareHookAddress(ns);
         deployCodeTo(
             "PoincareHook.sol:PoincareHook",
-            abi.encode(poolManager, cfg, poincareKey(currency0, currency1, address(0)), address(this)),
+            abi.encode(poolManager, cfg, poincareKey(currency0, currency1, address(0)), address(this), address(this)),
             flags
         );
         hook = PoincareHook(payable(flags));

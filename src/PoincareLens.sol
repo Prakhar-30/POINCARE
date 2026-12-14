@@ -37,7 +37,7 @@ contract PoincareLens {
         (uint256 r0, uint256 r1) = hook.reserves();
         (uint256 spread, uint256 fee) = hook.previewSpread(zeroForOne);
         (uint256 a, uint256 b) = hook.baseOffsets();
-        (amountOut,) = AsymmetricCurve.swapExactInPriced(r0, r1, a, b, amountIn, zeroForOne, spread, fee);
+        (amountOut,,) = AsymmetricCurve.swapExactInPriced(r0, r1, a, b, amountIn, zeroForOne, spread, fee);
     }
 
     /// @notice Quote an exact-output swap: given `amountOut`, the `amountIn` the trader must pay.
@@ -49,7 +49,7 @@ contract PoincareLens {
         (uint256 r0, uint256 r1) = hook.reserves();
         (uint256 spread, uint256 fee) = hook.previewSpread(zeroForOne);
         (uint256 a, uint256 b) = hook.baseOffsets();
-        (amountIn,) = AsymmetricCurve.swapExactOutPriced(r0, r1, a, b, amountOut, zeroForOne, spread, fee);
+        (amountIn,,) = AsymmetricCurve.swapExactOutPriced(r0, r1, a, b, amountOut, zeroForOne, spread, fee);
     }
 
     // market state
@@ -79,7 +79,7 @@ contract PoincareLens {
         (uint256 r0, uint256 r1) = hook.reserves();
         (uint256 spread, uint256 fee) = hook.previewSpread(zeroForOne);
         (uint256 a, uint256 b) = hook.baseOffsets();
-        (uint256 out,) = AsymmetricCurve.swapExactInPriced(r0, r1, a, b, amountIn, zeroForOne, spread, fee);
+        (uint256 out,,) = AsymmetricCurve.swapExactInPriced(r0, r1, a, b, amountIn, zeroForOne, spread, fee);
         if (out == 0 || amountIn == 0) return 0;
         return zeroForOne
             ? WAD * out / amountIn // token1 out / token0 in

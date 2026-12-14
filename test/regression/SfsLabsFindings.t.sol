@@ -102,7 +102,7 @@ contract SfsLabsFindingsTest is PoincareTestBase {
         vm.expectRevert(bytes("pool key cfg"));
         deployCodeTo(
             "PoincareHook.sol:PoincareHook",
-            abi.encode(poolManager, defaultConfig(), foreign, address(this)),
+            abi.encode(poolManager, defaultConfig(), foreign, address(this), address(this)),
             poincareHookAddress(0x6666)
         );
 
@@ -110,7 +110,7 @@ contract SfsLabsFindingsTest is PoincareTestBase {
         vm.expectRevert(bytes("pool key cfg"));
         deployCodeTo(
             "PoincareHook.sol:PoincareHook",
-            abi.encode(poolManager, defaultConfig(), poincareKey(currency0, currency1, address(0)), address(0)),
+            abi.encode(poolManager, defaultConfig(), poincareKey(currency0, currency1, address(0)), address(0), address(this)),
             poincareHookAddress(0x6667)
         );
     }
