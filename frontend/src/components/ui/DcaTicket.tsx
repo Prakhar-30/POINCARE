@@ -59,6 +59,8 @@ const toBpsUp = (frac: number) => Math.ceil(frac * 10_000 - 1e-9);
 const amountOrZero = (v: string) => (DEC.test(v) && Number(v) > 0 ? v.replace(/\.$/, "") : "0");
 const whenFmt = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 const when = (unixSec: number | bigint) => whenFmt.format(new Date(Number(unixSec) * 1000));
+/** Default price guard for plans with no limit of their own: 15% either side of today's price. */
+const AUTO_GUARD = 0.15;
 const cleanDecimal = (v: string) => v.replace(/,/g, ".").replace(/[^0-9.]/g, "");
 
 export function DcaTicket({
@@ -85,7 +87,12 @@ export function DcaTicket({
   const sideSpread = side === "buy" ? s.spreadZeroForOne : s.spreadOneForZero;
   const trendWithSide = (s.trend === "up" && side === "buy") || (s.trend === "down" && side === "sell");
 
-  const common = { side, protection, limitPrice: limit && Number(limit) > 0 ? limit : undefined, maxSlippageBps: Math.round(slip * 100) };
+  // Every plan carries a limit. Without one, a slice's only bound is a quote taken inside its own
+  // transaction, which a pushed pool passes. If the user sets none, guard at 15% from today's price.
+  const userLimit = limit && Number(limit) > 0 ? limit : undefined;
+  const autoLimit = s.price > 0 ? String(Math.round(s.price * (side === "buy" ? 1 + AUTO_GUARD : 1 - AUTO_GUARD))) : undefined;
+  const effLimit = userLimit ?? autoLimit;
+  const common = { side, protection, limitPrice: effLimit, maxSlippageBps: Math.round(slip * 100) };
   const input: DcaOrderInput =
     kind === "recurring"
       ? { ...recurringOrder({ ...common, amountPerBuy: amountOrZero(perBuy), frequency: freq, count }), catchUp }
@@ -102,7 +109,7 @@ export function DcaTicket({
       return { ok: false as const, p: null, first: null, now, error: e instanceof DcaParamError ? e.reason : "invalid" };
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [kind, side, perBuy, freq, count, total, windowSec, protection, limit, slip, catchUp, sideSpread, trendWithSide]);
+  }, [kind, side, perBuy, freq, count, total, windowSec, protection, effLimit, slip, catchUp, sideSpread, trendWithSide]);
 
   const totalNum = plan.ok ? Number(formatAmount(plan.p.amountIn)) : 0;
   const perNum = plan.ok ? totalNum / plan.p.slices : 0;
@@ -165,7 +172,7 @@ export function DcaTicket({
       {step === "review" && plan.ok ? (
         <Review
           plan={plan.p} first={plan.first} now={plan.now} side={side} kind={kind} freq={freq} windowSec={windowSec}
-          protection={protection} catchUp={catchUp} slip={slip} limit={limit} s={s} perNum={perNum} totalNum={totalNum}
+          protection={protection} catchUp={catchUp} slip={slip} limit={effLimit ?? ""} autoLimit={!userLimit} s={s} perNum={perNum} totalNum={totalNum}
           paySym={paySym} getSym={getSym} busy={busy} onBack={backToSetup} onConfirm={() => void onConfirm()}
         />
       ) : (
@@ -229,10 +236,10 @@ export function DcaTicket({
                   <div className="grid grid-cols-2" style={{ gap: 8 }}>
                     <div className="field" style={{ padding: "7px 10px", borderRadius: 12 }}>
                       <label htmlFor="dca-limit" style={{ display: "block", fontSize: 11, fontWeight: 600, color: "var(--muted)" }}>
-                        {side === "buy" ? "Max price" : "Min price"} <span style={{ fontWeight: 600 }}>(optional)</span>
+                        {side === "buy" ? "Max price" : "Min price"} <span style={{ fontWeight: 600 }}>{autoLimit ? `(auto ${fmtNum(Number(autoLimit), 0)})` : "(optional)"}</span>
                       </label>
                       <input id="dca-limit" name="dca-limit" value={limit} inputMode="decimal" autoComplete="off" spellCheck={false}
-                        placeholder={s.price > 0 ? `${fmtNum(s.price, 0)}…` : "USDC…"}
+                        placeholder={autoLimit ? `${fmtNum(Number(autoLimit), 0)}…` : "USDC…"}
                         onChange={(e) => setLimit(cleanDecimal(e.target.value))} className="w-full num-input"
                         style={{ background: "transparent", border: "none", fontSize: 14, fontWeight: 650, color: "var(--text)" }} />
                     </div>
@@ -273,10 +280,10 @@ export function DcaTicket({
 // Review
 
 function Review({
-  plan, first, now, side, kind, freq, windowSec, protection, catchUp, slip, limit, s, perNum, totalNum, paySym, getSym, busy, onBack, onConfirm,
+  plan, first, now, side, kind, freq, windowSec, protection, catchUp, slip, limit, autoLimit, s, perNum, totalNum, paySym, getSym, busy, onBack, onConfirm,
 }: {
   plan: DcaOrderParams; first: DcaStatus; now: number; side: Side; kind: "recurring" | "twap"; freq: Frequency; windowSec: number;
-  protection: Protection; catchUp: boolean; slip: number; limit: string; s: PoolState; perNum: number; totalNum: number;
+  protection: Protection; catchUp: boolean; slip: number; limit: string; autoLimit: boolean; s: PoolState; perNum: number; totalNum: number;
   paySym: string; getSym: string; busy: boolean; onBack: () => void; onConfirm: () => void;
 }) {
   const { isConnected } = useAccount();
@@ -328,7 +335,7 @@ function Review({
           <Row label={`First ${one}`}>{firstText}</Row>
           <Row label="Done by">{when(plan.deadline)}</Row>
           <Row label="Protection">{PROTECTION_TEXT[protection].title}{catchUp ? " · catches up" : ""}</Row>
-          <Row label="Limit">{limit && Number(limit) > 0 ? `${side === "buy" ? "Max" : "Min"} ${fmtNum(Number(limit), 2)} USDC/WETH` : "None"}</Row>
+          <Row label="Limit">{limit && Number(limit) > 0 ? `${side === "buy" ? "Max" : "Min"} ${fmtNum(Number(limit), 2)} USDC/WETH${autoLimit ? " · auto, 15% from now" : ""}` : "None"}</Row>
           <Row label={`Slippage per ${one}`}>{slip}%</Row>
           <Row label={`Fee per ${one}`}>{fmtPct(s.fee)} base fee{protection === "always" ? " + any trend spread" : ""}</Row>
           <Row label={paysSpread ? `≈ ${getSym} at today's price and spread` : `≈ ${getSym} at today's price`}>{estOut > 0 ? `${fmtNum(estOut, dp(getSym))} ${getSym}` : "—"}</Row>
