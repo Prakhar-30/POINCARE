@@ -7,17 +7,20 @@ Fetch the first day of real token launches from GeckoTerminal and write:
                            test/launch/LaunchBacktest.t.sol
   - launch/excluded.csv    every candidate left out, and why
 
-Universe: tokens on Base, Ethereum and Unichain that GeckoTerminal lists among the most-traded or
-trending pools on the day of the fetch, whose FIRST pool (their launch) opened between
-MIN_AGE_HOURS and MAX_AGE_DAYS earlier. Each token is replayed from its earliest pool against
-ETH or USDC, over its first 24 hours of trading: the day launch liquidity is most exposed. Most
+Universe: tokens on Base, Ethereum, Unichain, BNB Chain and Arbitrum that GeckoTerminal lists
+among the most-traded or trending pools on the day of the fetch, whose FIRST pool (their launch)
+opened between MIN_AGE_HOURS and MAX_AGE_DAYS earlier. Each token is replayed from its earliest
+pool against ETH, BNB or a dollar stablecoin, over its first 24 hours of trading: the day launch
+liquidity is most exposed. Most
 listed tokens are days old, picked up while launching; the older ones are there because they
 survived, so tokens.csv records each one's age and BACKTESTING.md reports the two groups.
 
 Only tokens whose price was being discovered count as launches: a token new to the chain that
 tracks an outside price (a tokenized stock, a bridged or wrapped asset, a stablecoin) moves a few
 basis points a bar, a launch moves percent. The cut is MIN_MEDIAN_MOVE_BPS on the median
-5-minute move.
+5-minute move. Tokenized stocks can still move percent on their first day while their pool walks
+from a wrong opening price to the stock's, so known issuers of tracking tokens are left out by
+address (TRACKERS).
 
 No API key needed. The public endpoint allows a few calls a minute; GT_CACHE=<dir> keeps every
 response so a re-run only fetches what it has not seen.
@@ -35,11 +38,14 @@ FETCH_S = 36 * 3600  # data read from pool creation; trading must start in the f
 MIN_AGE_HOURS, MAX_AGE_DAYS = 36, 120
 MIN_TRADED_BARS = BARS // 3  # bars with at least one trade
 MIN_MEDIAN_MOVE_BPS = 50  # median 5-minute move of a token in price discovery
-QUOTES = {"WETH", "ETH", "USDC"}
+QUOTES = {"WETH", "ETH", "WBNB", "BNB", "USDC", "USDT"}
+TRACKERS = {"0xb2000000000000000000": "Coinbase tokenized stock or wrapped asset"}  # address prefix
 DEXES = {
     "base": ["uniswap-v4-base", "uniswap-v3-base", "uniswap-v2-base", "aerodrome-base"],
     "eth": ["uniswap-v4-ethereum", "uniswap_v3", "uniswap_v2"],
     "unichain": ["uniswap-v4-unichain", "uniswap-v3-unichain", "uniswap-v2-unichain"],
+    "bsc": [],
+    "arbitrum": [],
 }
 
 
@@ -180,11 +186,12 @@ def main():
     rows.sort(key=lambda r: r["created"])
     kept, excluded = [], []
     for row in rows:
-        series, traded = first_day(row)
+        tracker = next((why for prefix, why in TRACKERS.items() if row["token"].startswith(prefix)), None)
+        series, traded = first_day(row) if not tracker else (None, 0)
         move = median_move_bps(series) if series else 0
-        reason = ("trading started over 12 hours after the pool opened" if series is None
-                  else f"{traded} traded bars" if traded < MIN_TRADED_BARS
-                  else f"median 5-minute move {move:.0f} bps" if move < MIN_MEDIAN_MOVE_BPS else None)
+        reason = (tracker or "trading started over 12 hours after the pool opened") if series is None else (
+            f"{traded} traded bars" if traded < MIN_TRADED_BARS
+            else f"median 5-minute move {move:.0f} bps" if move < MIN_MEDIAN_MOVE_BPS else None)
         if reason:
             print(f"skip {row['symbol']}: {reason}", file=sys.stderr)
             excluded.append({**row, "reason": reason})
