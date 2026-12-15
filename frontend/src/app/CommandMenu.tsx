@@ -56,7 +56,7 @@ export function CommandMenu({ setTab, open, setOpen }: { setTab: (t: Tab) => voi
   const q = query.trim().toLowerCase();
   const shown = q ? commands.filter((c) => c.label.toLowerCase().includes(q)) : commands;
 
-  // global keys: ⌘K / Ctrl+K toggles the menu; 1-4 switch screens while not typing
+  // global keys: ⌘K / Ctrl+K toggles the menu; the number keys switch screens while not typing
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {

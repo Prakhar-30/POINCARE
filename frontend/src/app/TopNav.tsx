@@ -9,7 +9,7 @@ import { Icon, type IconName } from "@/components/ui/Icon";
 import { useIsMobile } from "@/hooks/useMediaQuery";
 import { MOD } from "@/lib/platform";
 
-export type Tab = "dashboard" | "trade" | "pool" | "analytics";
+export type Tab = "dashboard" | "trade" | "pool" | "launch" | "analytics";
 
 /** Each section is a real link (/app?tab=…), so Cmd/Ctrl-click and middle-click open it in a new
  *  tab. A plain click still goes through setTab, which also scrolls back to the top. */
@@ -20,6 +20,7 @@ export const TABS: { id: Tab; label: string; icon: IconName }[] = [
   { id: "dashboard", label: "Dashboard", icon: "dashboard" },
   { id: "trade", label: "Trade", icon: "swap" },
   { id: "pool", label: "Pool", icon: "pool" },
+  { id: "launch", label: "Launch", icon: "spark" },
   { id: "analytics", label: "Analytics", icon: "analytics" },
 ];
 
@@ -128,11 +129,11 @@ export function TopNav({ tab, setTab, openMenu }: { tab: Tab; setTab: (t: Tab) =
   );
 }
 
-/** Phones: the four sections as a thumb-reach tab bar, fixed above the home indicator. */
+/** Phones: the sections as a thumb-reach tab bar, fixed above the home indicator. */
 export function BottomNav({ tab, setTab }: { tab: Tab; setTab: (t: Tab) => void }) {
   return (
     <nav aria-label="App sections" className="bottom-nav">
-      <ul className="grid grid-cols-4">
+      <ul className="grid" style={{ gridTemplateColumns: `repeat(${TABS.length}, minmax(0, 1fr))` }}>
         {TABS.map((t) => {
           const active = t.id === tab;
           return (

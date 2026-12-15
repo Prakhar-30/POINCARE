@@ -1330,3 +1330,20 @@ a.lx-card:hover {
 .ticket-tab[aria-pressed="false"]:hover {
   color: var(--text) !important;
 }
+
+/* Launch pools: list rows brighten on hover; the pair picker keeps the field look. */
+.launch-row {
+  transition: background-color 0.15s ease-out;
+}
+.launch-row:hover:not([aria-pressed="true"]) {
+  background: var(--surface-2);
+}
+.launch-select {
+  appearance: none;
+  background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(135deg, var(--muted) 50%, transparent 50%);
+  background-position: calc(100% - 17px) 55%, calc(100% - 12px) 55%;
+  background-size: 5px 5px;
+  background-repeat: no-repeat;
+  padding-right: 32px !important;
+  border-radius: 12px;
+}

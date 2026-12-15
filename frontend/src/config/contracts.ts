@@ -29,6 +29,9 @@ type Deployment = {
   /** The hook this one replaced after an emergency migration, or empty. LPs still in it are
    *  offered a withdraw-and-redeposit on the Pool screen; its withdrawals are never paused. */
   previousHook: string;
+  /** PoincareLaunchFactory: pools for newly launched tokens. Empty until deployed: the Launch
+   *  screen then says so. VITE_POINCARE_LAUNCH_FACTORY overrides it for local testing. */
+  launchFactory: string;
 };
 
 export const DEPLOYMENTS: Record<number, Deployment> = {
@@ -47,6 +50,7 @@ export const DEPLOYMENTS: Record<number, Deployment> = {
     deployBlock: 66190311n,
     dca: "0x1E2ad927D95F284fB588eAA3f56D031f92AAe50a",
     previousHook: "",
+    launchFactory: "",
   },
   // Additional chains slot in here once a deployment exists (entry shape above);
   // Monad testnet was evaluated and dropped for now: no canonical Uniswap v4 there.
@@ -77,11 +81,12 @@ export function setActiveChain(chainId: number) {
 const DEPLOYMENT = DEPLOYMENTS[ACTIVE_CHAIN_ID];
 export const CHAIN_NAME = DEPLOYMENT.name;
 
-const dcaOverride = (import.meta.env.VITE_POINCARE_DCA_ADDRESS as string | undefined)?.trim() ?? "";
+const addressOverride = (v: string | undefined, fallback: string) => (/^0x[0-9a-fA-F]{40}$/.test(v?.trim() ?? "") ? v!.trim() : fallback);
 
 export const CONTRACTS = {
   ...DEPLOYMENT,
-  dca: /^0x[0-9a-fA-F]{40}$/.test(dcaOverride) ? dcaOverride : DEPLOYMENT.dca,
+  dca: addressOverride(import.meta.env.VITE_POINCARE_DCA_ADDRESS, DEPLOYMENT.dca),
+  launchFactory: addressOverride(import.meta.env.VITE_POINCARE_LAUNCH_FACTORY, DEPLOYMENT.launchFactory),
   currency0: DEPLOYMENT.usdc,
   currency1: DEPLOYMENT.weth,
   fee: 0x800000, // DYNAMIC_FEE_FLAG
@@ -91,6 +96,7 @@ export const CONTRACTS = {
 export const hasLens = CONTRACTS.lens.length === 42;
 export const hasFaucet = CONTRACTS.faucet.length === 42;
 export const hasDca = CONTRACTS.dca.length === 42;
+export const hasLaunchFactory = CONTRACTS.launchFactory.length === 42;
 
 /** PoolKey tuple for router/manager calls: (currency0, currency1, fee, tickSpacing, hooks). */
 export const POOL_KEY = {
@@ -182,6 +188,26 @@ export const HOOK_ABI = [
   { type: "function", name: "paused", stateMutability: "view", inputs: [], outputs: [{ type: "bool" }] },
   { type: "function", name: "protocolFeeShareBps", stateMutability: "view", inputs: [], outputs: [{ type: "uint16" }] },
   { type: "function", name: "protocolSpreadShareBps", stateMutability: "view", inputs: [], outputs: [{ type: "uint16" }] },
+  {
+    type: "function", name: "poolKey", stateMutability: "view", inputs: [],
+    outputs: [{ name: "currency0", type: "address" }, { name: "currency1", type: "address" }, { name: "fee", type: "uint24" }, { name: "tickSpacing", type: "int24" }, { name: "hooks", type: "address" }],
+  },
+] as const;
+
+/** The low 14 bits every Poincaré hook address carries: v4 reads a hook's permissions from them
+ *  (before initialize, add and remove liquidity, swap, and swap-returns-delta). */
+export const HOOK_FLAGS = 0x2a88;
+
+/** PoincareLaunchFactory. Native ETH is the zero address. */
+export const LAUNCH_FACTORY_ABI = [
+  { type: "function", name: "tokens", stateMutability: "view", inputs: [], outputs: [{ type: "address[]" }] },
+  { type: "function", name: "quotes", stateMutability: "view", inputs: [], outputs: [{ type: "address[]" }] },
+  { type: "function", name: "pools", stateMutability: "view", inputs: [], outputs: [{ type: "address[]" }] },
+  { type: "function", name: "listed", stateMutability: "view", inputs: [{ name: "token", type: "address" }], outputs: [{ type: "bool" }] },
+  { type: "function", name: "isQuote", stateMutability: "view", inputs: [{ name: "quote", type: "address" }], outputs: [{ type: "bool" }] },
+  { type: "function", name: "poolOf", stateMutability: "view", inputs: [{ name: "token", type: "address" }, { name: "quote", type: "address" }], outputs: [{ type: "address" }] },
+  { type: "function", name: "initCodeHash", stateMutability: "view", inputs: [{ name: "token", type: "address" }, { name: "quote", type: "address" }], outputs: [{ type: "bytes32" }] },
+  { type: "function", name: "createPool", stateMutability: "nonpayable", inputs: [{ name: "token", type: "address" }, { name: "quote", type: "address" }, { name: "salt", type: "bytes32" }], outputs: [{ name: "hook", type: "address" }] },
 ] as const;
 
 /** PoincareLens: quotes that match hook execution to the wei (incl. the projected

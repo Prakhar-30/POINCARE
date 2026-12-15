@@ -21,6 +21,11 @@ export function humanizeError(e: unknown): string {
   // v2 DCA: each planned fill must meet the contract's minimum size
   if (m.includes("slice size"))
     return "Each fill is below the minimum size. Raise the amount or use fewer fills.";
+  // launch factory
+  if (m.includes("pool exists"))
+    return "This pool was opened a moment ago. Reload to add liquidity to it.";
+  if (m.includes("not listed"))
+    return "This token or quote is not listed for launch pools.";
   if (m.includes("deadline"))
     return "The transaction deadline passed before it confirmed. Try again.";
   if (m.includes("nonce"))

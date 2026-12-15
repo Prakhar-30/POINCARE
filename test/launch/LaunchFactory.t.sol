@@ -91,7 +91,8 @@ contract LaunchFactoryTest is PoincareTestBase {
         (PoincareHook hook, PoolKey memory key) = _create();
         assertEq(address(factory.poolOf(address(token), quote)), address(hook));
         assertTrue(factory.isPool(hook));
-        assertEq(factory.poolCount(), 1);
+        assertEq(factory.pools().length, 1);
+        assertEq(address(factory.pools()[0]), address(hook));
         assertEq(Ownable(address(hook)).owner(), address(factory), "factory owns the hook");
         assertEq(hook.feeFloor(), PoincareLaunchConfig.get().feeFloor, "launch fee");
         assertEq(hook.kappaMax(), PoincareLaunchConfig.get().kappaMax, "launch spread cap");
@@ -250,6 +251,20 @@ contract LaunchFactoryTest is PoincareTestBase {
         vm.prank(guardian);
         factory.setListed(address(token), false);
         assertGt(_swap(key, 1e18, true), 0);
+    }
+
+    /// @dev Clients enumerate tokens and quotes from the factory; a repeat listing adds no entry.
+    function test_tokensAndQuotesAreEnumerable() public {
+        vm.startPrank(guardian);
+        factory.setListed(address(token), true);
+        factory.setListed(address(token), false);
+        vm.stopPrank();
+        factory.setQuote(quote, true);
+        assertEq(factory.tokens().length, 1);
+        assertEq(factory.tokens()[0], address(token));
+        assertFalse(factory.listed(address(token)), "delisted");
+        assertEq(factory.quotes().length, 1);
+        assertEq(Currency.unwrap(factory.quotes()[0]), Currency.unwrap(quote));
     }
 
     // ------------------------------------------------------------------ deploy script

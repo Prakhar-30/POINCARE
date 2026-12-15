@@ -2,7 +2,8 @@ import { useRef, useState } from "react";
 import { useAccount, usePublicClient } from "wagmi";
 import { useSigner, type Signer } from "@/hooks/useSigner";
 import { zeroHash } from "viem";
-import { CONTRACTS, ERC20_ABI, EXPLORER, HOOK_ABI, HOOK_LP_ABI } from "@/config/contracts";
+import { CONTRACTS, EXPLORER, HOOK_ABI, HOOK_LP_ABI } from "@/config/contracts";
+import { allowanceOf, approveExact } from "@/lib/approve";
 import { fromWei, toWei } from "@/lib/units";
 import { recordLpEvent } from "@/lib/db";
 import { resolveGas, GAS, nextNonce, waitForSuccess } from "@/lib/gas";
@@ -13,8 +14,6 @@ import { fmtNum } from "@/lib/format";
 import { DEFAULT_SWAP_SLIPPAGE_BPS, depositTaken, minOutFor, withdrawalOut } from "@/lib/poincare-sdk";
 
 export type LiquidityStatus = "idle" | "busy" | "success" | "error";
-
-const erc20 = (address: `0x${string}`) => ({ address, abi: ERC20_ABI } as const);
 
 /** Hook-owned add/remove liquidity. The hook executes the `transferFrom` inside its
  *  unlock callback (it pays the PoolManager itself), so the HOOK, not the PoolManager,
@@ -49,17 +48,10 @@ export function useLiquidity(onDone?: () => void, hookAddress: string = CONTRACT
   }
 
   /** Approve exactly what the hook needs for this token, never infinite. */
-  async function approveExact(walletClient: Signer, stepKey: string, token: `0x${string}`, need: bigint) {
+  async function approveStep(walletClient: Signer, stepKey: string, token: `0x${string}`, need: bigint) {
     if (!address || !publicClient) return;
-    const allowance = (await publicClient.readContract({ ...erc20(token), functionName: "allowance", args: [address, hook] })) as bigint;
-    if (allowance >= need) {
-      stepper.complete(stepKey);
-      return;
-    }
     stepper.activate(stepKey);
-    const gas = await resolveGas(publicClient, { ...erc20(token), functionName: "approve", args: [hook, need], account: address }, GAS.approve);
-    const h = await walletClient.writeContract({ ...erc20(token), functionName: "approve", args: [hook, need], gas, nonce: await nextNonce(publicClient, address) });
-    await waitForSuccess(publicClient, h);
+    await approveExact(publicClient, walletClient, address, token, hook, need);
     stepper.complete(stepKey);
   }
 
@@ -74,8 +66,8 @@ export function useLiquidity(onDone?: () => void, hookAddress: string = CONTRACT
 
     let current = "add";
     try {
-      const al0 = (await publicClient.readContract({ ...erc20(CONTRACTS.usdc as `0x${string}`), functionName: "allowance", args: [address, hook] })) as bigint;
-      const al1 = (await publicClient.readContract({ ...erc20(CONTRACTS.weth as `0x${string}`), functionName: "allowance", args: [address, hook] })) as bigint;
+      const al0 = await allowanceOf(publicClient, CONTRACTS.usdc as `0x${string}`, address, hook);
+      const al1 = await allowanceOf(publicClient, CONTRACTS.weth as `0x${string}`, address, hook);
 
       stepper.begin([
         ...(al0 < a0 ? [{ key: "approve0", label: "Approve USDC" }] : []),
@@ -85,9 +77,9 @@ export function useLiquidity(onDone?: () => void, hookAddress: string = CONTRACT
       setStatus("busy");
 
       current = "approve0";
-      await approveExact(walletClient, "approve0", CONTRACTS.usdc as `0x${string}`, a0);
+      await approveStep(walletClient, "approve0", CONTRACTS.usdc as `0x${string}`, a0);
       current = "approve1";
-      await approveExact(walletClient, "approve1", CONTRACTS.weth as `0x${string}`, a1);
+      await approveStep(walletClient, "approve1", CONTRACTS.weth as `0x${string}`, a1);
 
       current = "add";
       stepper.activate("add");

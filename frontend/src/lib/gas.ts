@@ -1,4 +1,4 @@
-import type { Hash, PublicClient, TransactionReceipt } from "viem";
+import type { Abi, Chain, ContractFunctionArgs, ContractFunctionName, EstimateContractGasParameters, Hash, PublicClient, TransactionReceipt } from "viem";
 
 /**
  * Wait for a transaction and REJECT it if it reverted.
@@ -32,13 +32,17 @@ export async function waitForSuccess(publicClient: PublicClient, hash: Hash): Pr
  * A gas limit is only a ceiling; the sender still pays for gas actually used,
  * so a generous fallback costs nothing extra when the call is cheap.
  */
-export async function resolveGas(
+export async function resolveGas<
+  const abi extends Abi | readonly unknown[],
+  functionName extends ContractFunctionName<abi, "nonpayable" | "payable">,
+  args extends ContractFunctionArgs<abi, "nonpayable" | "payable", functionName>,
+>(
   publicClient: PublicClient,
-  params: Parameters<PublicClient["estimateContractGas"]>[0],
+  params: EstimateContractGasParameters<abi, functionName, args, Chain>,
   fallback: bigint,
 ): Promise<bigint> {
   try {
-    const est = await publicClient.estimateContractGas(params);
+    const est = await publicClient.estimateContractGas(params as Parameters<PublicClient["estimateContractGas"]>[0]);
     const buffered = est + est / 4n; // +25% headroom
     return buffered > fallback ? buffered : fallback; // never below the safe floor
   } catch {
@@ -53,6 +57,7 @@ export const GAS = {
   addLiquidity: 3_000_000n,
   removeLiquidity: 2_500_000n,
   mint: 400_000n,
+  createPool: 6_000_000n, // ~4.6M measured: the hook is deployed fresh
 } as const;
 
 /**

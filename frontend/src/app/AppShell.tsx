@@ -7,6 +7,7 @@ import { useIsMobile } from "@/hooks/useMediaQuery";
 import { Dashboard } from "./screens/Dashboard";
 import { Trade } from "./screens/Trade";
 import { Pool } from "./screens/Pool";
+import { Launch } from "./screens/Launch";
 import { Analytics } from "./screens/Analytics";
 import { AppFooter } from "./AppFooter";
 import { CommandMenu } from "./CommandMenu";
@@ -80,6 +81,7 @@ export function AppShell() {
         {tab === "dashboard" && <Dashboard />}
         {tab === "trade" && <Trade />}
         {tab === "pool" && <Pool />}
+        {tab === "launch" && <Launch />}
         {tab === "analytics" && <Analytics />}
       </main>
       <AppFooter />

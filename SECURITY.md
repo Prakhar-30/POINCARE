@@ -506,6 +506,9 @@ token is listed. Every pool is an unmodified `PoincareHook` running the launch s
 3. Liquidity is added to the hook directly, as on any Poincaré pool. The first deposit sets the
    price.
 
+`tokens()`, `quotes()` and `pools()` let the app list everything without reading event logs.
+The app's Launch screen does steps 2 and 3 in one flow and mines the salt in the browser.
+
 ### Roles
 
 | Role | Holder after `script/DeployPoincareLaunchFactory.s.sol` | Can | Cannot |
@@ -552,15 +555,18 @@ informational for the factory beyond these, each by design.
 
 ### Tests
 
-`test/launch/LaunchFactory.t.sol` (11): the blueprints, a launch pool's setting, owner and
+`test/launch/LaunchFactory.t.sol` (12): the blueprints, a launch pool's setting, owner and
 initializer, native ETH, listed-only and one pool per pair, salts without the flags, no
 re-initialization, default and per-pool revenue, the guardian's pause (swaps and deposits stop,
 withdrawals go through), a stranger can call no admin function, delisting leaves live pools
-alone, and the deploy script handing every role to the Safe and timelock.
+alone, the token and quote lists, and the deploy script handing every role to the Safe and
+timelock. The app's path (salt mined in the browser, `createPool`, approvals, a deposit with native
+ETH and one against a token) was also run against a fork of Unichain Sepolia: about 4.6M gas to
+open a pool, reserves exactly as deposited.
 
 ## Existing coverage
 
-359 passing Foundry tests in the default suite: unit, fuzz, invariant (solvency, no value creation; 4 invariants x 128k randomized calls in each of two flavours, 0 reverts), adversarial manipulation simulations (fake-trend attacks must cost more than the spread advantage returns), both regression suites above, the DCA suite, and the v2 suites: `test/V2Hardening.t.sol` (20), `test/dca/PoincareDCAV2.t.sol` (12), three v2 pins in `DeployedConfig.t.sol`, and a v2 invariant flavour (5 invariants x 128k calls, 0 reverts). The 275 tests that existed before v2 all still pass; three were adjusted for it: one config pin renamed (`test_riseRateNeverBinds`), the DCA constructor's two new minimums (passed as 0), and one DCA edit test that now asserts the post-edit spacing. v3 adds 23: `test/V3RevenueAndPause.t.sol` (9), `test/GovernanceSetup.t.sol` (4), three DCA lock tests, two curve fuzz tests for the spread amount, a revenue-on gas measurement, and a revenue invariant flavour (4 invariants x 128k calls with both shares at the 25% cap and collections mixed in, 0 reverts). The launch setting (`src/periphery/PoincareLaunchConfig.sol`) adds 8: the manipulation suite re-run on it (3), its pin to the backtest variant, and the four launch-replay parts, which pass without running unless `POINCARE_LAUNCH=1`. The launch factory adds 11 (*Launch pools*). Every earlier test still passes; the edits they needed are mechanical: the hook's constructor takes an owner, the priced curve functions return one more value, and the invariant suite now checks claims against a ledger that includes collections. The fork simulations (including quote-versus-execution through the canonical router, `FOUNDRY_PROFILE=fork`) need a Sepolia RPC and run separately.
+360 passing Foundry tests in the default suite: unit, fuzz, invariant (solvency, no value creation; 4 invariants x 128k randomized calls in each of two flavours, 0 reverts), adversarial manipulation simulations (fake-trend attacks must cost more than the spread advantage returns), both regression suites above, the DCA suite, and the v2 suites: `test/V2Hardening.t.sol` (20), `test/dca/PoincareDCAV2.t.sol` (12), three v2 pins in `DeployedConfig.t.sol`, and a v2 invariant flavour (5 invariants x 128k calls, 0 reverts). The 275 tests that existed before v2 all still pass; three were adjusted for it: one config pin renamed (`test_riseRateNeverBinds`), the DCA constructor's two new minimums (passed as 0), and one DCA edit test that now asserts the post-edit spacing. v3 adds 23: `test/V3RevenueAndPause.t.sol` (9), `test/GovernanceSetup.t.sol` (4), three DCA lock tests, two curve fuzz tests for the spread amount, a revenue-on gas measurement, and a revenue invariant flavour (4 invariants x 128k calls with both shares at the 25% cap and collections mixed in, 0 reverts). The launch setting (`src/periphery/PoincareLaunchConfig.sol`) adds 8: the manipulation suite re-run on it (3), its pin to the backtest variant, and the four launch-replay parts, which pass without running unless `POINCARE_LAUNCH=1`. The launch factory adds 12 (*Launch pools*). Every earlier test still passes; the edits they needed are mechanical: the hook's constructor takes an owner, the priced curve functions return one more value, and the invariant suite now checks claims against a ledger that includes collections. The fork simulations (including quote-versus-execution through the canonical router, `FOUNDRY_PROFILE=fork`) need a Sepolia RPC and run separately.
 
 ## Deployment
 

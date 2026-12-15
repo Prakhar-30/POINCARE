@@ -39,7 +39,11 @@ contract PoincareLaunchFactory is Ownable2Step {
     mapping(Currency quote => bool) public isQuote;
     mapping(address token => mapping(Currency quote => PoincareHook)) public poolOf;
     mapping(PoincareHook => bool) public isPool;
-    PoincareHook[] public pools;
+    PoincareHook[] private _pools;
+    /// @dev Every token and quote ever allowed, in order, so a client can enumerate them; `listed`
+    ///      and `isQuote` say which still are. An entry repeats after a removal and re-adding.
+    address[] private _tokens;
+    Currency[] private _quotes;
 
     uint256 private constant PIECE = 24_575; // EIP-170 limit minus the STOP byte
     uint160 private constant SQRT_PRICE_1_1 = 79228162514264337593543950336;
@@ -93,7 +97,7 @@ contract PoincareLaunchFactory is Ownable2Step {
         require(address(hook) != address(0), "deploy");
         poolOf[token][quote] = hook;
         isPool[hook] = true;
-        pools.push(hook);
+        _pools.push(hook);
 
         key.hooks = IHooks(address(hook));
         poolManager.initialize(key, SQRT_PRICE_1_1); // pricing runs off reserves; the start is cosmetic
@@ -110,8 +114,16 @@ contract PoincareLaunchFactory is Ownable2Step {
         return keccak256(_initCode(_key(token, quote)));
     }
 
-    function poolCount() external view returns (uint256) {
-        return pools.length;
+    function pools() external view returns (PoincareHook[] memory) {
+        return _pools;
+    }
+
+    function tokens() external view returns (address[] memory) {
+        return _tokens;
+    }
+
+    function quotes() external view returns (Currency[] memory) {
+        return _quotes;
     }
 
     function _key(address token, Currency quote) private pure returns (PoolKey memory) {
@@ -139,6 +151,7 @@ contract PoincareLaunchFactory is Ownable2Step {
     // ------------------------------------------------------------------ admin
 
     function setListed(address token, bool listed_) external onlyGuardianOrOwner {
+        if (listed_ && !listed[token]) _tokens.push(token);
         listed[token] = listed_;
         emit Listed(token, listed_);
     }
@@ -149,6 +162,7 @@ contract PoincareLaunchFactory is Ownable2Step {
     }
 
     function setQuote(Currency quote, bool allowed) external onlyOwner {
+        if (allowed && !isQuote[quote]) _quotes.push(quote);
         isQuote[quote] = allowed;
         emit QuoteSet(quote, allowed);
     }
