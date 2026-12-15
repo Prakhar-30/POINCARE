@@ -19,7 +19,7 @@ v3 (*v3: protocol revenue and emergency pause*), both below:
 | `src/libraries/PriceLib.sol` | 51 | log-price math | no |
 
 Also in `src/`, and in scope for any new review, but outside both past reviews:
-`src/periphery/PoincareDCA.sol` (576 lines), the spread-aware DCA periphery ([`DCA.md`](./DCA.md)).
+`src/periphery/PoincareDCA.sol` (579 lines), the spread-aware DCA periphery ([`DCA.md`](./DCA.md)).
 It holds user escrow, trades through the canonical v4 router like any user, and has no special
 access to the hook.
 
@@ -435,6 +435,31 @@ split change refused before the delay and applied after it, and a collection.
 for a live issue is pause, fix, migrate: the guardian pauses the hook, a fixed hook is deployed
 at a new address, and LPs withdraw from the old pool (never paused) and deposit into the new one.
 
+### Internal pre-audit pass (2026-12)
+
+Not a substitute for an external review. Method: Slither 0.11.6 over `src/` (dependencies and
+tests excluded), a line-by-line read of the v3 diff and of the DCA's state-changing paths, and a
+Foundry test for anything that changed behaviour.
+
+| # | Severity | Finding | Status |
+|---|---|---|---|
+| I-1 | Low | `PoincareDCA.canExecute` reported `Ready` while the hook was paused, so a keeper would send fills that revert inside the swap | Fixed: the view reports `Paused`; the write path is unchanged (the hook refuses the swap itself). `test_v3_hookPause_reportedAsPaused` fails without the fix |
+| I-2 | Info | Between the deploy script and `SetupPoincareGovernance`, the deployer key is the hook's owner | Operational: run the handover right after deploying; the end state is checked on chain by the script's last `require` |
+
+Slither's 31 results, triaged against the code; none is a vulnerability:
+
+| Detector | Where | Why it is not a finding |
+|---|---|---|
+| reentrancy-balance (High) | `PoincareDCA.createOrder` | The balance check around `safeTransferFrom` is the fee-on-transfer guard; the call is `nonReentrant` and the token is one of the pool's two, fixed at construction |
+| reentrancy-no-eth (Medium) | `PoincareDCA.executeSlice` writes `amountOut` after the router call | Every effect that gates a fill is written before the call; `amountOut` is a statistic, the function is `nonReentrant`, and the recipient cannot be edited |
+| incorrect-equality (Medium) | `block.number == _lastSampledBlock`, `remaining == 0` | Both are exact by design |
+| unused-return (Medium, 8) | tuple reads, `poolManager.unlock` in collection | The ignored values are not needed; the unlock callback returns nothing |
+| missing-zero-check (Low) | `setGuardian` | Zero is how the guardian is removed |
+| reentrancy-benign (Low) | `PoincareDCA.createOrder` writes the order after the transfer in | Same call as above: `nonReentrant`, fixed token, exact-amount check |
+| timestamp (Low, 5) | DCA schedule | Slots and deadlines are meant to be wall-clock |
+| cyclomatic-complexity (Info) | `PoincareHook._projectDetector` | One detector step with its documented branches; covered by the unit, fuzz and invariant suites |
+| dead-code (Info, 11) | hook internals | Called through `BaseCustomCurve`, which the run filtered out |
+
 ### What it means for the reviews
 
 | Item | Effect of v3 |
@@ -456,7 +481,7 @@ Deploy profile (`via_ir`, 200 optimizer runs), `test/Gas.t.sol`:
 | Swap, first in its block (detector update) | 180,034 gas | 180,799 (+765) |
 | Swap, later in the same block | 56,638 gas | 57,403 (+765) |
 | `PoincareHook` runtime size | 18,868 bytes | 21,169 (3,407 under EIP-170) |
-| `PoincareDCA` runtime size | 12,919 bytes | 13,188 |
+| `PoincareDCA` runtime size | 12,919 bytes | 13,359 |
 
 A swap costs the same with revenue on or off: the cut is computed either way, and no per-swap
 storage is written for it. The pause flag and both shares sit in the detector slot every swap
@@ -465,7 +490,7 @@ slot, so `createOrder` reads no new slot; a fill reads one more.
 
 ## Existing coverage
 
-339 passing Foundry tests in the default suite: unit, fuzz, invariant (solvency, no value creation; 4 invariants x 128k randomized calls in each of two flavours, 0 reverts), adversarial manipulation simulations (fake-trend attacks must cost more than the spread advantage returns), both regression suites above, the DCA suite, and the v2 suites: `test/V2Hardening.t.sol` (20), `test/dca/PoincareDCAV2.t.sol` (12), three v2 pins in `DeployedConfig.t.sol`, and a v2 invariant flavour (5 invariants x 128k calls, 0 reverts). The 275 tests that existed before v2 all still pass; three were adjusted for it: one config pin renamed (`test_riseRateNeverBinds`), the DCA constructor's two new minimums (passed as 0), and one DCA edit test that now asserts the post-edit spacing. v3 adds 22: `test/V3RevenueAndPause.t.sol` (9), `test/GovernanceSetup.t.sol` (4), two DCA lock tests, two curve fuzz tests for the spread amount, a revenue-on gas measurement, and a revenue invariant flavour (4 invariants x 128k calls with both shares at the 25% cap and collections mixed in, 0 reverts). Every earlier test still passes; the edits they needed are mechanical: the hook's constructor takes an owner, the priced curve functions return one more value, and the invariant suite now checks claims against a ledger that includes collections. The fork simulations (including quote-versus-execution through the canonical router, `FOUNDRY_PROFILE=fork`) need a Sepolia RPC and run separately.
+340 passing Foundry tests in the default suite: unit, fuzz, invariant (solvency, no value creation; 4 invariants x 128k randomized calls in each of two flavours, 0 reverts), adversarial manipulation simulations (fake-trend attacks must cost more than the spread advantage returns), both regression suites above, the DCA suite, and the v2 suites: `test/V2Hardening.t.sol` (20), `test/dca/PoincareDCAV2.t.sol` (12), three v2 pins in `DeployedConfig.t.sol`, and a v2 invariant flavour (5 invariants x 128k calls, 0 reverts). The 275 tests that existed before v2 all still pass; three were adjusted for it: one config pin renamed (`test_riseRateNeverBinds`), the DCA constructor's two new minimums (passed as 0), and one DCA edit test that now asserts the post-edit spacing. v3 adds 23: `test/V3RevenueAndPause.t.sol` (9), `test/GovernanceSetup.t.sol` (4), three DCA lock tests, two curve fuzz tests for the spread amount, a revenue-on gas measurement, and a revenue invariant flavour (4 invariants x 128k calls with both shares at the 25% cap and collections mixed in, 0 reverts). Every earlier test still passes; the edits they needed are mechanical: the hook's constructor takes an owner, the priced curve functions return one more value, and the invariant suite now checks claims against a ledger that includes collections. The fork simulations (including quote-versus-execution through the canonical router, `FOUNDRY_PROFILE=fork`) need a Sepolia RPC and run separately.
 
 ## Deployment
 

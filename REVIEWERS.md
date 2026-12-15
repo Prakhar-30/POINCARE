@@ -33,7 +33,7 @@ protocol share of the fee and spread, and an emergency pause that never blocks w
 ## Run it
 
 ```bash
-forge test                      # 339 tests: unit, fuzz, invariant, manipulation, calibration, regression, DCA, v2, v3
+forge test                      # 340 tests: unit, fuzz, invariant, manipulation, calibration, regression, DCA, v2, v3
 FOUNDRY_PROFILE=fork forge test --match-path "test/sim/Fork*.t.sol"
                                 # 6 more, against a live Sepolia fork: quote-vs-execution
                                 # through the CANONICAL router. Needs SEPOLIA_RPC.

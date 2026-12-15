@@ -779,6 +779,18 @@ contract PoincareDCATest is PoincareTestBase {
         assertGt(_exec(_create(_params(true, 1 ether, 1))), 0, "fills resume");
     }
 
+    function test_v3_hookPause_reportedAsPaused() public {
+        uint256 id = _create(_params(true, 4 ether, 4));
+        hook.setPaused(true);
+        assertEq(uint8(_status(id)), uint8(PoincareDCA.Status.Paused), "keepers skip a paused pool");
+        vm.expectRevert(); // the hook refuses the swap itself
+        _exec(id);
+
+        hook.setPaused(false);
+        assertEq(uint8(_status(id)), uint8(PoincareDCA.Status.Ready), "ready again");
+        assertGt(_exec(id), 0, "fills resume");
+    }
+
     function test_v3_lock_ownerOnly() public {
         vm.prank(stranger);
         vm.expectRevert(abi.encodeWithSelector(Ownable.OwnableUnauthorizedAccount.selector, stranger));

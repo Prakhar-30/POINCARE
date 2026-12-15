@@ -91,7 +91,7 @@ contract PoincareDCA is Ownable2Step, ReentrancyGuard {
         SpreadTooHigh, // spread on the order's side above maxSpreadBps
         TrendAgainst, //  pauseOnTrend and the trend runs with the order's side
         BelowLimit, //    the quote is below the order's limit price
-        Paused, //        the owner paused the order (appended: earlier codes keep their values)
+        Paused, //        the order, this contract or the hook is paused (appended: earlier codes keep their values)
         PriceMoved //     v2: a swap earlier in this block moved the mid against the order (appended)
     }
 
@@ -385,7 +385,10 @@ contract PoincareDCA is Ownable2Step, ReentrancyGuard {
     function canExecute(uint256 id) external view returns (Preview memory) {
         Order storage o = _orders[id];
         if (o.owner == address(0)) return Preview(Status.Unknown, 0, 0, 0, 0, 0, 0);
-        return _preview(id, o);
+        Preview memory pv = _preview(id, o);
+        // A paused hook reverts the swap itself, so the write path needs no check; keepers do.
+        if (pv.status == Status.Ready && hook.paused()) pv.status = Status.Paused;
+        return pv;
     }
 
     function ordersOf(address owner_) external view returns (uint256[] memory) {

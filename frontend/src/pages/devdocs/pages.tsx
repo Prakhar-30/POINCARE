@@ -716,7 +716,7 @@ curl -s "${API_BASE}/lp/remove/build?owner=0xYourWallet&percent=50"`} />
           ["cancelled", "2", "Cancelled by its owner; the rest was refunded"],
           ["filled", "3", "Nothing left: completed, or the rest was refunded (check refunded)"],
           ["expired", "4", "Past the deadline; anyone may refund the rest to the owner"],
-          ["paused", "10", "Paused by its owner; nothing fills until it is resumed"],
+          ["paused", "10", "Paused by its owner, or (next version) the DCA or the pool is locked in an emergency; nothing fills until it is released"],
           ["not-started", "5", "Before the start time"],
           ["waiting-for-slot", "6", "This slot already filled; the next opens at nextSlotAt"],
           ["spread-too-high", "7", "This side's spread is above the order's cap: held"],
