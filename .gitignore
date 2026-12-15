@@ -42,3 +42,7 @@ cache-deploy/
 # npm packaging: LICENSE is copied in at pack time; local pack output
 packages/*/LICENSE
 .npm-pack/
+
+# local audit runs
+.solidity-auditor/
+.audit-*/
