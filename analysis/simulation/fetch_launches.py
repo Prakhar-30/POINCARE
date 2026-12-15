@@ -12,10 +12,15 @@ against ETH or USDC. Each token is replayed from its launch pool. Tokens that ha
 trading are not in these lists, so the sample leans toward tokens that survived; see
 BACKTESTING.md.
 
+Only tokens whose price was being discovered in that week count as launches: a token new to the
+chain that tracks an outside price (a tokenized stock, a bridged or wrapped asset, a stablecoin)
+moves a few basis points a bar, a launch moves percent. The cut is MIN_MEDIAN_MOVE_BPS on the
+median 5-minute move; launch/excluded.csv lists every token left out and why.
+
 No API key needed. The public endpoint allows a few calls a minute; GT_CACHE=<dir> keeps every
 response so a re-run only fetches what it has not seen.
 """
-import csv, hashlib, json, os, sys, time, urllib.error, urllib.request
+import csv, hashlib, json, math, os, sys, time, urllib.error, urllib.request
 from datetime import datetime, timezone
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -26,6 +31,7 @@ BAR_S = 300  # 5-minute bars
 BARS = 7 * 24 * 12  # first week
 MIN_AGE_DAYS, MAX_AGE_DAYS = 8, 120
 MIN_TRADED_BARS = 300  # bars with at least one trade in the first week
+MIN_MEDIAN_MOVE_BPS = 50  # median 5-minute move of a token in price discovery
 QUOTES = {"WETH", "ETH", "USDC"}
 DEXES = {
     "base": ["uniswap-v4-base", "uniswap-v3-base", "uniswap-v2-base", "aerodrome-base"],
@@ -148,6 +154,19 @@ def first_week(row):
     return series, sum(start + i * BAR_S in closes for i in range(BARS))
 
 
+def median_move_bps(series):
+    """Median absolute 5-minute log move over the bars that moved (forward-filled bars do not)."""
+    moves = sorted(abs(math.log(b / a)) for a, b in zip(series, series[1:]) if a != b)
+    return moves[len(moves) // 2] * 1e4 if moves else 0
+
+
+def write(path, cols, rows):
+    with open(path, "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=cols, extrasaction="ignore")
+        w.writeheader()
+        w.writerows(rows)
+
+
 def main():
     os.makedirs(OUT, exist_ok=True)
     now = time.time()
@@ -159,24 +178,27 @@ def main():
             if row:
                 rows.append(row)
     rows.sort(key=lambda r: r["created"])
-    kept = []
+    kept, excluded = [], []
     for row in rows:
         series, traded = first_week(row)
-        if series is None or traded < MIN_TRADED_BARS:
-            print(f"skip {row['symbol']}: {traded} traded bars", file=sys.stderr)
+        move = median_move_bps(series) if series else 0
+        reason = (f"{traded} traded bars" if traded < MIN_TRADED_BARS
+                  else f"median 5-minute move {move:.0f} bps" if move < MIN_MEDIAN_MOVE_BPS else None)
+        if reason:
+            print(f"skip {row['symbol']}: {reason}", file=sys.stderr)
+            excluded.append({**row, "reason": reason})
             continue
         n, p0 = len(kept), series[0]
         with open(os.path.join(OUT, f"t{n:02d}.txt"), "w") as f:
             f.write("\n".join(str(int(round(p / p0 * 1e18))) for p in series) + "\n")
-        row.update(id=n, traded_bars=traded, launched=datetime.fromtimestamp(row["created"], timezone.utc).strftime("%Y-%m-%d %H:%M"),
+        row.update(id=n, traded_bars=traded, median_move_bps=round(move), launched=datetime.fromtimestamp(row["created"], timezone.utc).strftime("%Y-%m-%d %H:%M"),
                    end_vs_start=round(series[-1] / p0, 6), max_vs_start=round(max(series) / p0, 6), min_vs_start=round(min(series) / p0, 6))
         kept.append(row)
         print(f"t{n:02d} {row['chain']} {row['symbol']}: {traded} traded bars, week end {row['end_vs_start']}x", file=sys.stderr)
-    cols = ["id", "chain", "symbol", "token", "pool", "dex", "launched", "traded_bars", "end_vs_start", "max_vs_start", "min_vs_start"]
-    with open(os.path.join(OUT, "tokens.csv"), "w", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=cols, extrasaction="ignore")
-        w.writeheader()
-        w.writerows(kept)
+    cols = ["id", "chain", "symbol", "token", "pool", "dex", "launched", "traded_bars", "median_move_bps",
+            "end_vs_start", "max_vs_start", "min_vs_start"]
+    write(os.path.join(OUT, "tokens.csv"), cols, kept)
+    write(os.path.join(OUT, "excluded.csv"), ["chain", "symbol", "token", "pool", "dex", "reason"], excluded)
     print(f"wrote {len(kept)} tokens to {OUT} ({datetime.now(timezone.utc):%Y-%m-%d})", file=sys.stderr)
 
 
