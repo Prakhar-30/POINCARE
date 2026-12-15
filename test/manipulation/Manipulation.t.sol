@@ -41,7 +41,7 @@ contract ManipulationTest is PoincareTestBase {
         deployArtifactsAndLabel();
         (currency0, currency1) = deployCurrencyPair();
 
-        hook = deployPoincare(defaultConfig(), 0x4444, currency0, currency1);
+        hook = deployPoincare(_config(), 0x4444, currency0, currency1);
         poolKey = initPoincarePool(hook, currency0, currency1);
 
         IERC20Minimal(Currency.unwrap(currency0)).approve(address(hook), type(uint256).max);
@@ -49,6 +49,15 @@ contract ManipulationTest is PoincareTestBase {
         hook.addLiquidity(
             BaseCustomAccounting.AddLiquidityParams(100 ether, 100 ether, 0, 0, DEADLINE, MIN_TICK, MAX_TICK, bytes32(0))
         );
+    }
+
+    /// @dev The configurations under attack; a derived suite re-runs every attack on its own.
+    function _config() internal pure virtual returns (PoincareConfig memory) {
+        return defaultConfig();
+    }
+
+    function _adaptiveConfig() internal pure virtual returns (PoincareConfig memory) {
+        return adaptiveConfig();
     }
 
     function _sellExactIn(PoolKey memory key, uint256 amountIn, bool zeroForOne) internal returns (uint256 out) {
@@ -176,7 +185,7 @@ contract ManipulationTest is PoincareTestBase {
     }
 
     function _deployAdaptivePool() internal returns (PoincareHook aHook, PoolKey memory aKey) {
-        aHook = deployPoincare(adaptiveConfig(), 0x5555, currency0, currency1);
+        aHook = deployPoincare(_adaptiveConfig(), 0x5555, currency0, currency1);
         aKey = initPoincarePool(aHook, currency0, currency1);
         IERC20Minimal(Currency.unwrap(currency0)).approve(address(aHook), type(uint256).max);
         IERC20Minimal(Currency.unwrap(currency1)).approve(address(aHook), type(uint256).max);

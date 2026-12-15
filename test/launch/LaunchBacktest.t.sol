@@ -15,7 +15,7 @@ import {DeployPoincareUnichain} from "../../script/DeployPoincareUnichain.s.sol"
 import {PoincareTestBase} from "../utils/PoincareTestBase.sol";
 
 /// @title LaunchBacktest: real token launches through the real hook
-/// @notice Replays each token's first week (5-minute closes, `analysis/simulation/fetch_launches.py`)
+/// @notice Replays each token's first day of trading (5-minute closes, `analysis/simulation/fetch_launches.py`)
 ///         against the PoincareHook contract on a local v4 PoolManager, one pool per variant:
 ///         plain fixed-fee pools (the same contract with the spread off and the fee pinned), the
 ///         deployed ETH/USDC configuration, and the launch candidates. token0 is the launched
@@ -268,7 +268,7 @@ contract LaunchBacktestTest is PoincareTestBase {
 
     function _load(uint256 t) internal {
         delete prices;
-        string memory file = string.concat(dir, "t", t < 10 ? "0" : "", vm.toString(t), ".txt");
+        string memory file = string.concat(dir, "t", t < 10 ? "00" : t < 100 ? "0" : "", vm.toString(t), ".txt");
         while (true) {
             string memory line = vm.readLine(file);
             if (bytes(line).length == 0) break;

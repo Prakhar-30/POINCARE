@@ -1,21 +1,23 @@
 #!/usr/bin/env python3
 """
-Fetch the first week of real token launches from GeckoTerminal and write:
+Fetch the first day of real token launches from GeckoTerminal and write:
   - launch/tokens.csv      one row per token: id, chain, symbol, launch pool, launch time, moves
-  - launch/tNN.txt         one price per line, 5-minute closes in the quote token, scaled so the
+  - launch/tNNN.txt        one price per line, 5-minute closes in the quote token, scaled so the
                            first close is 1e18 (the replay only uses returns), consumed by
                            test/launch/LaunchBacktest.t.sol
+  - launch/excluded.csv    every candidate left out, and why
 
-Universe: tokens on Base and Ethereum that GeckoTerminal lists among the most-traded or
-trending pools today, whose FIRST pool (their launch) opened MIN_AGE_DAYS to MAX_AGE_DAYS ago
-against ETH or USDC. Each token is replayed from its launch pool. Tokens that have since stopped
-trading are not in these lists, so the sample leans toward tokens that survived; see
-BACKTESTING.md.
+Universe: tokens on Base, Ethereum and Unichain that GeckoTerminal lists among the most-traded or
+trending pools on the day of the fetch, whose FIRST pool (their launch) opened between
+MIN_AGE_HOURS and MAX_AGE_DAYS earlier. Each token is replayed from its earliest pool against
+ETH or USDC, over its first 24 hours of trading: the day launch liquidity is most exposed. Most
+listed tokens are days old, picked up while launching; the older ones are there because they
+survived, so tokens.csv records each one's age and BACKTESTING.md reports the two groups.
 
-Only tokens whose price was being discovered in that week count as launches: a token new to the
-chain that tracks an outside price (a tokenized stock, a bridged or wrapped asset, a stablecoin)
-moves a few basis points a bar, a launch moves percent. The cut is MIN_MEDIAN_MOVE_BPS on the
-median 5-minute move; launch/excluded.csv lists every token left out and why.
+Only tokens whose price was being discovered count as launches: a token new to the chain that
+tracks an outside price (a tokenized stock, a bridged or wrapped asset, a stablecoin) moves a few
+basis points a bar, a launch moves percent. The cut is MIN_MEDIAN_MOVE_BPS on the median
+5-minute move.
 
 No API key needed. The public endpoint allows a few calls a minute; GT_CACHE=<dir> keeps every
 response so a re-run only fetches what it has not seen.
@@ -28,14 +30,16 @@ OUT = os.path.join(HERE, "launch")
 API = "https://api.geckoterminal.com/api/v2"
 CACHE = os.environ.get("GT_CACHE")
 BAR_S = 300  # 5-minute bars
-BARS = 7 * 24 * 12  # first week
-MIN_AGE_DAYS, MAX_AGE_DAYS = 8, 120
-MIN_TRADED_BARS = 300  # bars with at least one trade in the first week
+BARS = 24 * 12  # first day of trading
+FETCH_S = 36 * 3600  # data read from pool creation; trading must start in the first 12 hours
+MIN_AGE_HOURS, MAX_AGE_DAYS = 36, 120
+MIN_TRADED_BARS = BARS // 3  # bars with at least one trade
 MIN_MEDIAN_MOVE_BPS = 50  # median 5-minute move of a token in price discovery
 QUOTES = {"WETH", "ETH", "USDC"}
 DEXES = {
     "base": ["uniswap-v4-base", "uniswap-v3-base", "uniswap-v2-base", "aerodrome-base"],
     "eth": ["uniswap-v4-ethereum", "uniswap_v3", "uniswap_v2"],
+    "unichain": ["uniswap-v4-unichain", "uniswap-v3-unichain", "uniswap-v2-unichain"],
 }
 
 
@@ -90,8 +94,8 @@ def sides(pool, inc):
 
 
 def candidates(net, now):
-    """Tokens seen in today's lists, keyed by address, minus those with a listed pool older than
-    the window (their first pool is older still), which saves a lookup per established token."""
+    """Tokens seen in the lists, keyed by address, minus those with a listed pool older than the
+    window (their first pool is older still), which saves a lookup per established token."""
     seen, old = {}, set()
     for path in lists(net):
         d = get(f"{path}&include=base_token,quote_token")
@@ -117,34 +121,30 @@ def launch_pool(net, token, now):
     if not pools:
         return None
     first = min(ts(p["attributes"]["pool_created_at"]) for p in pools)
-    if not MIN_AGE_DAYS <= (now - first) / 86400 <= MAX_AGE_DAYS:
+    if not MIN_AGE_HOURS * 3600 <= now - first <= MAX_AGE_DAYS * 86400:
         return None
     quoted = [(ts(p["attributes"]["pool_created_at"]), p) for p in pools if sides(p, inc)]
     if not quoted:
         return None
     created, p = min(quoted, key=lambda x: x[0])
+    if created + FETCH_S > now:
+        return None
     tok, side = sides(p, inc)
     return {"chain": net, "symbol": tok["symbol"], "token": token, "pool": p["attributes"]["address"],
-            "dex": p["relationships"]["dex"]["data"]["id"], "side": side, "created": created}
+            "dex": p["relationships"]["dex"]["data"]["id"], "side": side, "created": created,
+            "age_days": round((now - first) / 86400, 1)}
 
 
-def first_week(row):
-    """5-minute closes in the quote token from the first trade, forward-filled over quiet bars."""
-    end = row["created"] + (BARS + 1) * BAR_S
-    closes, before = {}, end
-    while True:
-        ohlcv = get(
-            f"networks/{row['chain']}/pools/{row['pool']}/ohlcv/minute?aggregate=5&limit=1000"
-            f"&before_timestamp={before}&currency=token&token={row['side']}"
-        ).get("data", {}).get("attributes", {}).get("ohlcv_list", [])
-        if not ohlcv:
-            break
-        closes.update({t: c for t, _o, _h, _l, c, _v in ohlcv if row["created"] - BAR_S <= t < end and c > 0})
-        oldest = min(x[0] for x in ohlcv)
-        if oldest <= row["created"] or len(ohlcv) < 1000:
-            break
-        before = oldest
-    if not closes:
+def first_day(row):
+    """5-minute closes in the quote token over the first day of trading, forward-filled over quiet
+    bars, and how many bars traded. None if trading started too late to fit the fetched span."""
+    end = row["created"] + FETCH_S
+    ohlcv = get(
+        f"networks/{row['chain']}/pools/{row['pool']}/ohlcv/minute?aggregate=5&limit=1000"
+        f"&before_timestamp={end}&currency=token&token={row['side']}"
+    ).get("data", {}).get("attributes", {}).get("ohlcv_list", [])
+    closes = {t: c for t, _o, _h, _l, c, _v in ohlcv if row["created"] - BAR_S <= t < end and c > 0}
+    if not closes or min(closes) + BARS * BAR_S > end:
         return None, 0
     start = min(closes)
     series, last = [], None
@@ -180,25 +180,26 @@ def main():
     rows.sort(key=lambda r: r["created"])
     kept, excluded = [], []
     for row in rows:
-        series, traded = first_week(row)
+        series, traded = first_day(row)
         move = median_move_bps(series) if series else 0
-        reason = (f"{traded} traded bars" if traded < MIN_TRADED_BARS
+        reason = ("trading started over 12 hours after the pool opened" if series is None
+                  else f"{traded} traded bars" if traded < MIN_TRADED_BARS
                   else f"median 5-minute move {move:.0f} bps" if move < MIN_MEDIAN_MOVE_BPS else None)
         if reason:
             print(f"skip {row['symbol']}: {reason}", file=sys.stderr)
             excluded.append({**row, "reason": reason})
             continue
         n, p0 = len(kept), series[0]
-        with open(os.path.join(OUT, f"t{n:02d}.txt"), "w") as f:
+        with open(os.path.join(OUT, f"t{n:03d}.txt"), "w") as f:
             f.write("\n".join(str(int(round(p / p0 * 1e18))) for p in series) + "\n")
         row.update(id=n, traded_bars=traded, median_move_bps=round(move), launched=datetime.fromtimestamp(row["created"], timezone.utc).strftime("%Y-%m-%d %H:%M"),
                    end_vs_start=round(series[-1] / p0, 6), max_vs_start=round(max(series) / p0, 6), min_vs_start=round(min(series) / p0, 6))
         kept.append(row)
-        print(f"t{n:02d} {row['chain']} {row['symbol']}: {traded} traded bars, week end {row['end_vs_start']}x", file=sys.stderr)
-    cols = ["id", "chain", "symbol", "token", "pool", "dex", "launched", "traded_bars", "median_move_bps",
+        print(f"t{n:03d} {row['chain']} {row['symbol']}: {traded} traded bars, median move {move:.0f} bps, day end {row['end_vs_start']}x", file=sys.stderr)
+    cols = ["id", "chain", "symbol", "token", "pool", "dex", "launched", "age_days", "traded_bars", "median_move_bps",
             "end_vs_start", "max_vs_start", "min_vs_start"]
     write(os.path.join(OUT, "tokens.csv"), cols, kept)
-    write(os.path.join(OUT, "excluded.csv"), ["chain", "symbol", "token", "pool", "dex", "reason"], excluded)
+    write(os.path.join(OUT, "excluded.csv"), ["chain", "symbol", "token", "pool", "dex", "age_days", "reason"], excluded)
     print(f"wrote {len(kept)} tokens to {OUT} ({datetime.now(timezone.utc):%Y-%m-%d})", file=sys.stderr)
 
 
