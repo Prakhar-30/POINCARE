@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.26;
 
-import {PoincareConfig} from "../src/PoincareHook.sol";
+import {PoincareConfig} from "../PoincareHook.sol";
 
 /// @title The configuration for a newly launched token's pool
 /// @notice Chosen on the first day of real launches (`test/launch/LaunchBacktest.t.sol`,

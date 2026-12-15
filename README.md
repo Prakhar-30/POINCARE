@@ -108,6 +108,11 @@ never paused. There is no upgrade path: in an incident the pool is paused, LPs w
 fixed version launches at a new address. Details:
 [`SECURITY.md`](./SECURITY.md#v3-protocol-revenue-and-emergency-pause).
 
+**Launch pools (not reviewed or deployed).** Teams launching a token can open a Poincaré pool
+for it next to the ones they already run, once the token is listed: same hook, tuned for a
+token's first days. The factory that opens them holds no funds and cannot touch pricing or
+withdrawals. Details: [`SECURITY.md`](./SECURITY.md#launch-pools-poincarelaunchfactory-not-reviewed-not-deployed).
+
 Details, the supported-token policy and how to report a vulnerability: [`SECURITY.md`](./SECURITY.md).
 
 ## Limits

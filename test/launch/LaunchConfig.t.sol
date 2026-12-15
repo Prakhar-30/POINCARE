@@ -2,7 +2,7 @@
 pragma solidity ^0.8.26;
 
 import {PoincareConfig} from "../../src/PoincareHook.sol";
-import {PoincareLaunchConfig} from "../../script/PoincareLaunchConfig.sol";
+import {PoincareLaunchConfig} from "../../src/periphery/PoincareLaunchConfig.sol";
 import {ManipulationTest} from "../manipulation/Manipulation.t.sol";
 
 /// @title Every manipulation attack, re-run on the launch configuration

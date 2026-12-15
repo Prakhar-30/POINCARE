@@ -3,6 +3,7 @@ pragma solidity ^0.8.26;
 
 import {Script, console2} from "forge-std/Script.sol";
 import {TimelockController} from "@openzeppelin/contracts/governance/TimelockController.sol";
+import {Ownable2Step} from "@openzeppelin/contracts/access/Ownable2Step.sol";
 
 import {PoincareHook} from "../src/PoincareHook.sol";
 import {PoincareDCA} from "../src/periphery/PoincareDCA.sol";
@@ -25,22 +26,34 @@ abstract contract PoincareGovernance {
         uint256 delay,
         address self
     ) internal returns (TimelockController timelock) {
+        hook.setProtocolRecipient(recipient);
+        hook.setGuardian(safe);
+        timelock = _toTimelock(hook, safe, delay, self);
+
+        if (address(dca) != address(0)) dca.transferOwnership(safe);
+
+        require(hook.owner() == address(timelock) && timelock.getMinDelay() == delay, "handover");
+    }
+
+    /// @dev Give `target` to a new TimelockController whose only proposer, canceller and executor
+    ///      is `safe`, with `delay`. The caller (`self`) must own `target`.
+    function _toTimelock(Ownable2Step target, address safe, uint256 delay, address self)
+        internal
+        returns (TimelockController timelock)
+    {
         require(safe.code.length > 0, "safe is not a contract");
 
         // Zero delay and the deployer as a temporary member, so the timelock can accept the
-        // hook and then set its real delay within this run.
+        // target and then set its real delay within this run.
         address[] memory members = new address[](2);
         (members[0], members[1]) = (safe, self);
         timelock = new TimelockController(0, members, members, address(0));
 
-        hook.setProtocolRecipient(recipient);
-        hook.setGuardian(safe);
-        hook.transferOwnership(address(timelock));
-
+        target.transferOwnership(address(timelock));
         address[] memory targets = new address[](2);
-        (targets[0], targets[1]) = (address(hook), address(timelock));
+        (targets[0], targets[1]) = (address(target), address(timelock));
         bytes[] memory calls = new bytes[](2);
-        calls[0] = abi.encodeCall(hook.acceptOwnership, ());
+        calls[0] = abi.encodeCall(target.acceptOwnership, ());
         calls[1] = abi.encodeCall(timelock.updateDelay, (delay));
         uint256[] memory values = new uint256[](2);
         timelock.scheduleBatch(targets, values, calls, 0, 0, 0);
@@ -49,10 +62,6 @@ abstract contract PoincareGovernance {
         timelock.renounceRole(timelock.PROPOSER_ROLE(), self);
         timelock.renounceRole(timelock.CANCELLER_ROLE(), self);
         timelock.renounceRole(timelock.EXECUTOR_ROLE(), self);
-
-        if (address(dca) != address(0)) dca.transferOwnership(safe);
-
-        require(hook.owner() == address(timelock) && timelock.getMinDelay() == delay, "handover");
     }
 }
 

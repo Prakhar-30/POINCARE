@@ -21,7 +21,8 @@ v3 (*v3: protocol revenue and emergency pause*), both below:
 Also in `src/`, and in scope for any new review, but outside both past reviews:
 `src/periphery/PoincareDCA.sol` (579 lines), the spread-aware DCA periphery ([`DCA.md`](./DCA.md)).
 It holds user escrow, trades through the canonical v4 router like any user, and has no special
-access to the hook.
+access to the hook. Also outside both reviews: `src/periphery/PoincareLaunchFactory.sol` and
+`src/periphery/PoincareLaunchConfig.sol`, the launch pools (*Launch pools* below).
 
 ## Out of scope
 
@@ -488,9 +489,78 @@ storage is written for it. The pause flag and both shares sit in the detector sl
 already reads, so they add no cold storage read. In the DCA the flag shares `nextOrderId`'s
 slot, so `createOrder` reads no new slot; a fill reads one more.
 
+## Launch pools: `PoincareLaunchFactory` (not reviewed, not deployed)
+
+New tokens get their own Poincaré pools, opened by the token's team or anyone else once the
+token is listed. Every pool is an unmodified `PoincareHook` running the launch setting
+(`src/periphery/PoincareLaunchConfig.sol`, chosen in [`BACKTESTING.md`](./BACKTESTING.md)).
+
+### Flow
+
+1. The guardian lists a token (`setListed`) after checking it: a standard ERC-20, no
+   fee-on-transfer or rebasing (*Supported tokens*), and the real contract, not an impostor.
+2. Anyone calls `createPool(token, quote, salt)` for a listed token and an allowed quote (native
+   ETH plus the quotes set at deploy). One pool per pair. The factory deploys the hook with
+   `create2` (the salt must give an address carrying the hook's permission flags, mined off chain
+   against `initCodeHash`), initializes the pool, and applies the default protocol cut.
+3. Liquidity is added to the hook directly, as on any Poincaré pool. The first deposit sets the
+   price.
+
+### Roles
+
+| Role | Holder after `script/DeployPoincareLaunchFactory.s.sol` | Can | Cannot |
+|---|---|---|---|
+| Owner | `TimelockController`, 2-day delay, Safe as sole proposer and executor | allowed quotes, guardian, default and per-pool protocol cut (the hook caps each share at 25%) and recipient | pricing, the launch setting, LP funds, withdrawals; renouncing ownership |
+| Guardian | the Safe | list or delist tokens, pause or unpause a pool | anything else |
+| Anyone | | open a pool for a listed pair, add and remove liquidity, trade | |
+
+The factory owns every pool's hook and is the initializer of each, so no externally owned
+account holds a role on any pool, and the deployer keeps none after the script. The factory
+holds no funds: LP assets stay in each hook, under the same accounting as the reviewed build.
+Delisting stops new pools only; live pools keep running.
+
+### Hook size
+
+The hook's creation code (24,995 bytes) exceeds the EIP-170 contract size limit, so the factory
+cannot embed it. The constructor writes it once into contracts of at most 24,576 bytes, each
+starting with a STOP byte so a call to one does nothing, and `createPool` reassembles them.
+`test_blueprints_underSizeLimitAndInert` checks the sizes, the STOP byte and that the pieces add
+up to the hook's creation code.
+
+### Residual risks
+
+| Risk | Note |
+|---|---|
+| First-deposit price | Anyone can make the first deposit into a fresh pool and so set its starting price, as on any new pool. Arbitrage moves it to market, at the first depositor's cost; a team's own deposit is protected by its minimum amounts. The app opens the pool and deposits back to back, and warns when a pool already has liquidity. |
+| Token checks | Listing is a manual check by the guardian. A wrong listing exposes only the pool of that token; delisting stops further pools but cannot close a live one (LPs can always withdraw). |
+| Pool creation cost | About 4.6M gas (deploy profile), paid by whoever opens the pool. |
+| Front-run `createPool` | Someone else opening the pool first yields the same pool: same code, setting and owner. |
+| Unreviewed code | The factory is new and outside both reviews. It should be reviewed before mainnet. |
+
+### Static analysis
+
+Slither, run over `src/` (dependencies, tests and scripts filtered): nothing above
+informational for the factory beyond these, each by design.
+
+| Detector | Location | Disposition |
+|---|---|---|
+| reentrancy (events after call) | `createPool` emits after `poolManager.initialize` and the hook setters | Storage is written before the calls; the callees are the canonical PoolManager and the hook just deployed |
+| unused-return | `poolManager.initialize` | The returned tick is not needed |
+| missing-zero-check | `setGuardian`, `setDefaultRevenue` | Zero removes the guardian, or leaves new pools without a cut |
+| calls-loop | `setRevenue` | Owner-only, over pools the owner chooses |
+| assembly | `_store`, `_initCode`, `createPool` | `create`, `create2`, `mcopy` and `extcodecopy`, each covered by the tests |
+
+### Tests
+
+`test/launch/LaunchFactory.t.sol` (11): the blueprints, a launch pool's setting, owner and
+initializer, native ETH, listed-only and one pool per pair, salts without the flags, no
+re-initialization, default and per-pool revenue, the guardian's pause (swaps and deposits stop,
+withdrawals go through), a stranger can call no admin function, delisting leaves live pools
+alone, and the deploy script handing every role to the Safe and timelock.
+
 ## Existing coverage
 
-348 passing Foundry tests in the default suite: unit, fuzz, invariant (solvency, no value creation; 4 invariants x 128k randomized calls in each of two flavours, 0 reverts), adversarial manipulation simulations (fake-trend attacks must cost more than the spread advantage returns), both regression suites above, the DCA suite, and the v2 suites: `test/V2Hardening.t.sol` (20), `test/dca/PoincareDCAV2.t.sol` (12), three v2 pins in `DeployedConfig.t.sol`, and a v2 invariant flavour (5 invariants x 128k calls, 0 reverts). The 275 tests that existed before v2 all still pass; three were adjusted for it: one config pin renamed (`test_riseRateNeverBinds`), the DCA constructor's two new minimums (passed as 0), and one DCA edit test that now asserts the post-edit spacing. v3 adds 23: `test/V3RevenueAndPause.t.sol` (9), `test/GovernanceSetup.t.sol` (4), three DCA lock tests, two curve fuzz tests for the spread amount, a revenue-on gas measurement, and a revenue invariant flavour (4 invariants x 128k calls with both shares at the 25% cap and collections mixed in, 0 reverts). The launch setting (`script/PoincareLaunchConfig.sol`) adds 8: the manipulation suite re-run on it (3), its pin to the backtest variant, and the four launch-replay parts, which pass without running unless `POINCARE_LAUNCH=1`. Every earlier test still passes; the edits they needed are mechanical: the hook's constructor takes an owner, the priced curve functions return one more value, and the invariant suite now checks claims against a ledger that includes collections. The fork simulations (including quote-versus-execution through the canonical router, `FOUNDRY_PROFILE=fork`) need a Sepolia RPC and run separately.
+359 passing Foundry tests in the default suite: unit, fuzz, invariant (solvency, no value creation; 4 invariants x 128k randomized calls in each of two flavours, 0 reverts), adversarial manipulation simulations (fake-trend attacks must cost more than the spread advantage returns), both regression suites above, the DCA suite, and the v2 suites: `test/V2Hardening.t.sol` (20), `test/dca/PoincareDCAV2.t.sol` (12), three v2 pins in `DeployedConfig.t.sol`, and a v2 invariant flavour (5 invariants x 128k calls, 0 reverts). The 275 tests that existed before v2 all still pass; three were adjusted for it: one config pin renamed (`test_riseRateNeverBinds`), the DCA constructor's two new minimums (passed as 0), and one DCA edit test that now asserts the post-edit spacing. v3 adds 23: `test/V3RevenueAndPause.t.sol` (9), `test/GovernanceSetup.t.sol` (4), three DCA lock tests, two curve fuzz tests for the spread amount, a revenue-on gas measurement, and a revenue invariant flavour (4 invariants x 128k calls with both shares at the 25% cap and collections mixed in, 0 reverts). The launch setting (`src/periphery/PoincareLaunchConfig.sol`) adds 8: the manipulation suite re-run on it (3), its pin to the backtest variant, and the four launch-replay parts, which pass without running unless `POINCARE_LAUNCH=1`. The launch factory adds 11 (*Launch pools*). Every earlier test still passes; the edits they needed are mechanical: the hook's constructor takes an owner, the priced curve functions return one more value, and the invariant suite now checks claims against a ledger that includes collections. The fork simulations (including quote-versus-execution through the canonical router, `FOUNDRY_PROFILE=fork`) need a Sepolia RPC and run separately.
 
 ## Deployment
 

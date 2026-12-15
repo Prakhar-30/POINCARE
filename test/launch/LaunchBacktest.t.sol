@@ -12,7 +12,7 @@ import {MockERC20} from "solmate/src/test/utils/mocks/MockERC20.sol";
 import {PoincareHook, PoincareConfig} from "../../src/PoincareHook.sol";
 import {AsymmetricCurve} from "../../src/libraries/AsymmetricCurve.sol";
 import {DeployPoincareUnichain} from "../../script/DeployPoincareUnichain.s.sol";
-import {PoincareLaunchConfig} from "../../script/PoincareLaunchConfig.sol";
+import {PoincareLaunchConfig} from "../../src/periphery/PoincareLaunchConfig.sol";
 import {PoincareTestBase} from "../utils/PoincareTestBase.sol";
 
 /// @title LaunchBacktest: real token launches through the real hook

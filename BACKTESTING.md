@@ -279,7 +279,7 @@ POINCARE_LAUNCH=1 FOUNDRY_PROFILE=sweep forge test --match-path test/launch/Laun
 python analysis/simulation/launch_summary.py
 ```
 
-The setting itself is `script/PoincareLaunchConfig.sol`.
+The setting itself is `src/periphery/PoincareLaunchConfig.sol`.
 
 ---
 
