@@ -1,0 +1,184 @@
+#!/usr/bin/env python3
+"""
+Fetch the first week of real token launches from GeckoTerminal and write:
+  - launch/tokens.csv      one row per token: id, chain, symbol, launch pool, launch time, moves
+  - launch/tNN.txt         one price per line, 5-minute closes in the quote token, scaled so the
+                           first close is 1e18 (the replay only uses returns), consumed by
+                           test/launch/LaunchBacktest.t.sol
+
+Universe: tokens on Base and Ethereum that GeckoTerminal lists among the most-traded or
+trending pools today, whose FIRST pool (their launch) opened MIN_AGE_DAYS to MAX_AGE_DAYS ago
+against ETH or USDC. Each token is replayed from its launch pool. Tokens that have since stopped
+trading are not in these lists, so the sample leans toward tokens that survived; see
+BACKTESTING.md.
+
+No API key needed. The public endpoint allows a few calls a minute; GT_CACHE=<dir> keeps every
+response so a re-run only fetches what it has not seen.
+"""
+import csv, hashlib, json, os, sys, time, urllib.error, urllib.request
+from datetime import datetime, timezone
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+OUT = os.path.join(HERE, "launch")
+API = "https://api.geckoterminal.com/api/v2"
+CACHE = os.environ.get("GT_CACHE")
+BAR_S = 300  # 5-minute bars
+BARS = 7 * 24 * 12  # first week
+MIN_AGE_DAYS, MAX_AGE_DAYS = 8, 120
+MIN_TRADED_BARS = 300  # bars with at least one trade in the first week
+QUOTES = {"WETH", "ETH", "USDC"}
+DEXES = {
+    "base": ["uniswap-v4-base", "uniswap-v3-base", "uniswap-v2-base", "aerodrome-base"],
+    "eth": ["uniswap-v4-ethereum", "uniswap_v3", "uniswap_v2"],
+}
+
+
+def lists(net):
+    yield from (f"networks/{net}/pools?sort=h24_tx_count_desc&page={p}" for p in range(1, 11))
+    yield from (f"networks/{net}/pools?sort=h24_volume_usd_desc&page={p}" for p in range(1, 11))
+    yield from (f"networks/{net}/trending_pools?page={p}" for p in range(1, 11))
+    for dex in DEXES[net]:
+        yield from (f"networks/{net}/dexes/{dex}/pools?sort=h24_tx_count_desc&page={p}" for p in range(1, 11))
+
+
+def get(path):
+    url = f"{API}/{path}"
+    key = os.path.join(CACHE, hashlib.sha1(url.encode()).hexdigest() + ".json") if CACHE else None
+    if key and os.path.exists(key):
+        return json.load(open(key))
+    for attempt in range(8):
+        time.sleep(2.2)
+        try:
+            req = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": "launch-backtest"})
+            data = json.load(urllib.request.urlopen(req, timeout=40))
+            break
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                data = {}
+                break
+            if e.code != 429:
+                raise
+            time.sleep(15 * (attempt + 1))
+        except (urllib.error.URLError, TimeoutError):
+            time.sleep(10)
+    else:
+        raise SystemExit(f"gave up on {url}")
+    if key:
+        os.makedirs(CACHE, exist_ok=True)
+        json.dump(data, open(key, "w"))
+    return data
+
+
+def ts(iso):
+    return int(datetime.fromisoformat(iso.replace("Z", "+00:00")).timestamp())
+
+
+def sides(pool, inc):
+    """(token, quote) symbols/addresses of a pool, or None unless exactly one side is a quote."""
+    r = pool["relationships"]
+    base = inc.get(r["base_token"]["data"]["id"], {})
+    quote = inc.get(r["quote_token"]["data"]["id"], {})
+    if (base.get("symbol") in QUOTES) == (quote.get("symbol") in QUOTES):
+        return None
+    return (base, "base") if quote.get("symbol") in QUOTES else (quote, "quote")
+
+
+def candidates(net, now):
+    """Tokens seen in today's lists, keyed by address, minus those with a listed pool older than
+    the window (their first pool is older still), which saves a lookup per established token."""
+    seen, old = {}, set()
+    for path in lists(net):
+        d = get(f"{path}&include=base_token,quote_token")
+        inc = {x["id"]: x["attributes"] for x in d.get("included", [])}
+        for p in d.get("data", []):
+            s = sides(p, inc)
+            if s:
+                token = s[0]["address"].lower()
+                seen.setdefault(token, s[0]["symbol"])
+                if (now - ts(p["attributes"]["pool_created_at"])) / 86400 > MAX_AGE_DAYS:
+                    old.add(token)
+        print(f"{net} {path.split('/', 2)[2]}: {len(seen)} tokens", file=sys.stderr)
+    young = {t: sym for t, sym in seen.items() if t not in old}
+    print(f"{net}: {len(young)} of {len(seen)} tokens have no listed pool older than {MAX_AGE_DAYS} days", file=sys.stderr)
+    return young
+
+
+def launch_pool(net, token, now):
+    """The token's first pool against a quote, if its first pool of any kind is in the window."""
+    d = get(f"networks/{net}/tokens/{token}/pools?include=base_token,quote_token")
+    inc = {x["id"]: x["attributes"] for x in d.get("included", [])}
+    pools = d.get("data", [])
+    if not pools:
+        return None
+    first = min(ts(p["attributes"]["pool_created_at"]) for p in pools)
+    if not MIN_AGE_DAYS <= (now - first) / 86400 <= MAX_AGE_DAYS:
+        return None
+    quoted = [(ts(p["attributes"]["pool_created_at"]), p) for p in pools if sides(p, inc)]
+    if not quoted:
+        return None
+    created, p = min(quoted, key=lambda x: x[0])
+    tok, side = sides(p, inc)
+    return {"chain": net, "symbol": tok["symbol"], "token": token, "pool": p["attributes"]["address"],
+            "dex": p["relationships"]["dex"]["data"]["id"], "side": side, "created": created}
+
+
+def first_week(row):
+    """5-minute closes in the quote token from the first trade, forward-filled over quiet bars."""
+    end = row["created"] + (BARS + 1) * BAR_S
+    closes, before = {}, end
+    while True:
+        ohlcv = get(
+            f"networks/{row['chain']}/pools/{row['pool']}/ohlcv/minute?aggregate=5&limit=1000"
+            f"&before_timestamp={before}&currency=token&token={row['side']}"
+        ).get("data", {}).get("attributes", {}).get("ohlcv_list", [])
+        if not ohlcv:
+            break
+        closes.update({t: c for t, _o, _h, _l, c, _v in ohlcv if row["created"] - BAR_S <= t < end and c > 0})
+        oldest = min(x[0] for x in ohlcv)
+        if oldest <= row["created"] or len(ohlcv) < 1000:
+            break
+        before = oldest
+    if not closes:
+        return None, 0
+    start = min(closes)
+    series, last = [], None
+    for i in range(BARS):
+        last = closes.get(start + i * BAR_S, last)
+        series.append(last)
+    return series, sum(start + i * BAR_S in closes for i in range(BARS))
+
+
+def main():
+    os.makedirs(OUT, exist_ok=True)
+    now = time.time()
+    rows = []
+    for net in DEXES:
+        for token, sym in candidates(net, now).items():
+            row = launch_pool(net, token, now)
+            print(f"{net} {sym}: {'launch ' + datetime.fromtimestamp(row['created'], timezone.utc).strftime('%Y-%m-%d') if row else 'not a launch in the window'}", file=sys.stderr)
+            if row:
+                rows.append(row)
+    rows.sort(key=lambda r: r["created"])
+    kept = []
+    for row in rows:
+        series, traded = first_week(row)
+        if series is None or traded < MIN_TRADED_BARS:
+            print(f"skip {row['symbol']}: {traded} traded bars", file=sys.stderr)
+            continue
+        n, p0 = len(kept), series[0]
+        with open(os.path.join(OUT, f"t{n:02d}.txt"), "w") as f:
+            f.write("\n".join(str(int(round(p / p0 * 1e18))) for p in series) + "\n")
+        row.update(id=n, traded_bars=traded, launched=datetime.fromtimestamp(row["created"], timezone.utc).strftime("%Y-%m-%d %H:%M"),
+                   end_vs_start=round(series[-1] / p0, 6), max_vs_start=round(max(series) / p0, 6), min_vs_start=round(min(series) / p0, 6))
+        kept.append(row)
+        print(f"t{n:02d} {row['chain']} {row['symbol']}: {traded} traded bars, week end {row['end_vs_start']}x", file=sys.stderr)
+    cols = ["id", "chain", "symbol", "token", "pool", "dex", "launched", "traded_bars", "end_vs_start", "max_vs_start", "min_vs_start"]
+    with open(os.path.join(OUT, "tokens.csv"), "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=cols, extrasaction="ignore")
+        w.writeheader()
+        w.writerows(kept)
+    print(f"wrote {len(kept)} tokens to {OUT} ({datetime.now(timezone.utc):%Y-%m-%d})", file=sys.stderr)
+
+
+if __name__ == "__main__":
+    main()
