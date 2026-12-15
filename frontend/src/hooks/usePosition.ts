@@ -6,7 +6,6 @@ import { fromWei } from "@/lib/units";
  *  (a protocol constant, not a token-decimals assumption). */
 const SHARE_DECIMALS = 1e18;
 
-const hook = { address: CONTRACTS.hook as `0x${string}`, abi: HOOK_ABI } as const;
 const ZERO = "0x0000000000000000000000000000000000000000";
 
 export type Position = {
@@ -26,8 +25,9 @@ export type Position = {
 };
 
 /** Live LP position read from the hook's own ERC20 share token + reserves. */
-export function usePosition(): Position {
+export function usePosition(hookAddress: string = CONTRACTS.hook): Position {
   const { address } = useAccount();
+  const hook = { address: hookAddress as `0x${string}`, abi: HOOK_ABI } as const;
   const { data, isLoading, refetch } = useReadContracts({
     contracts: [
       { ...hook, functionName: "reserves" },

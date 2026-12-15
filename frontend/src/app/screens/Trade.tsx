@@ -26,6 +26,7 @@ import { ConnectCta } from "@/components/ui/ConnectCta";
 import { track } from "@/lib/telemetry";
 import { DcaOrders } from "@/components/ui/DcaOrders";
 import { InlineSecurityNotice } from "@/components/ui/InlineSecurityNotice";
+import { PausedNotice } from "@/components/ui/PausedNotice";
 
 /**
  * The Trade screen as an exchange terminal: ticker bar, chart, book, ticket - the layout every
@@ -198,7 +199,7 @@ export function Trade() {
 
   const busy = status === "busy";
   const empty = invalid || !amt || amtNum <= 0;
-  const disabled = busy || empty || q.out <= 0 || insufficient || (highImpact && !impactAck);
+  const disabled = s.paused || busy || empty || q.out <= 0 || insufficient || (highImpact && !impactAck);
   // With nothing to trade, the faucet is the next step, so it takes the primary slot.
   const faucetFirst = isConnected && payBal < 1 && insufficient;
 
@@ -223,19 +224,21 @@ export function Trade() {
   };
 
   const verb = zeroForOne ? "Buy" : "Sell";
-  const ctaLabel = busy
-    ? "Confirming…"
-    : status === "success"
-      ? "Done"
-      : empty
-        ? "Enter an amount"
-        : insufficient
-          ? `Insufficient ${paySym}`
-          : q.out <= 0
-            ? "Fetching quote…"
-            : highImpact && !impactAck
-              ? "Accept the price impact first"
-              : `${verb} WETH`;
+  const ctaLabel = s.paused
+    ? "Swaps paused"
+    : busy
+      ? "Confirming…"
+      : status === "success"
+        ? "Done"
+        : empty
+          ? "Enter an amount"
+          : insufficient
+            ? `Insufficient ${paySym}`
+            : q.out <= 0
+              ? "Fetching quote…"
+              : highImpact && !impactAck
+                ? "Accept the price impact first"
+                : `${verb} WETH`;
 
   async function onTrade() {
     track("swap_submitted", { side });
@@ -289,7 +292,7 @@ export function Trade() {
     setDcaPrefill({ kind: "twap", total: !invalid && amtNum > 0 ? amt : side === "buy" ? "1000" : "0.5" });
     setMode("dca");
   };
-  const hookCheck = <HookCheck s={s} side={side} spread={spread} q={q} risk={risk} onDca={toDca} />;
+  const hookCheck = s.paused ? null : <HookCheck s={s} side={side} spread={spread} q={q} risk={risk} onDca={toDca} />;
   const ticket = (
     <section className="card min-w-0 flex flex-col" aria-labelledby="ticket-title" style={narrow ? undefined : { height: "100%" }}>
       <h2 id="ticket-title" className="sr-only">Order form</h2>
@@ -456,6 +459,7 @@ export function Trade() {
           </label>
         )}
 
+        {s.paused && <PausedNotice what="Swaps" />}
         {!isConnected ? (
           <div>
             <ConnectCta label={`Connect wallet to ${verb.toLowerCase()}`} />

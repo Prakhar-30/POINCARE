@@ -20,7 +20,7 @@ const erc20 = (address: `0x${string}`) => ({ address, abi: ERC20_ABI } as const)
  *  unlock callback (it pays the PoolManager itself), so the HOOK, not the PoolManager,
  *  is the approval target. Approving the manager leaves allowance[user][hook] at zero
  *  and the add reverts with an allowance underflow (verified on a live failed tx). */
-export function useLiquidity(onDone?: () => void) {
+export function useLiquidity(onDone?: () => void, hookAddress: string = CONTRACTS.hook) {
   const { address } = useAccount();
   const publicClient = usePublicClient();
   const { getSigner } = useSigner();
@@ -37,7 +37,7 @@ export function useLiquidity(onDone?: () => void) {
     try { await fn(...a); } finally { inFlight.current = false; }
   };
 
-  const hook = CONTRACTS.hook as `0x${string}`;
+  const hook = hookAddress as `0x${string}`;
 
   /** Reserves and share supply right now, for minimums that mirror the hook's own math. */
   async function readPool() {

@@ -26,6 +26,9 @@ type Deployment = {
   /** PoincareDCA periphery (deployments/<chain>-dca.json). Empty until deployed: the DCA UI then
    *  shows itself as not live yet. VITE_POINCARE_DCA_ADDRESS overrides it for local testing. */
   dca: string;
+  /** The hook this one replaced after an emergency migration, or empty. LPs still in it are
+   *  offered a withdraw-and-redeposit on the Pool screen; its withdrawals are never paused. */
+  previousHook: string;
 };
 
 export const DEPLOYMENTS: Record<number, Deployment> = {
@@ -43,6 +46,7 @@ export const DEPLOYMENTS: Record<number, Deployment> = {
     weth: "0x26b5D554c8118F247d5FA8a469Ff3a3d3084A449",
     deployBlock: 66190311n,
     dca: "0x1E2ad927D95F284fB588eAA3f56D031f92AAe50a",
+    previousHook: "",
   },
   // Additional chains slot in here once a deployment exists (entry shape above);
   // Monad testnet was evaluated and dropped for now: no canonical Uniswap v4 there.
@@ -174,6 +178,10 @@ export const HOOK_ABI = [
   { type: "function", name: "lastSampledBlock", stateMutability: "view", inputs: [], outputs: [{ type: "uint256" }] },
   { type: "function", name: "totalSupply", stateMutability: "view", inputs: [], outputs: [{ type: "uint256" }] },
   { type: "function", name: "balanceOf", stateMutability: "view", inputs: [{ name: "a", type: "address" }], outputs: [{ type: "uint256" }] },
+  // v3 (not on the deployed hook yet; reads fail soft there)
+  { type: "function", name: "paused", stateMutability: "view", inputs: [], outputs: [{ type: "bool" }] },
+  { type: "function", name: "protocolFeeShareBps", stateMutability: "view", inputs: [], outputs: [{ type: "uint16" }] },
+  { type: "function", name: "protocolSpreadShareBps", stateMutability: "view", inputs: [], outputs: [{ type: "uint16" }] },
 ] as const;
 
 /** PoincareLens: quotes that match hook execution to the wei (incl. the projected

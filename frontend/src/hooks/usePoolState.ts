@@ -22,12 +22,16 @@ export type PoolState = {
   sigma: number;
   /** Vol-scaled base fee in force (fraction). 0 on pre-2026-07 hooks. */
   fee: number;
+  /** v3 emergency pause: swaps and deposits stop, withdrawals stay open. false on older hooks. */
+  paused: boolean;
+  /** v3 protocol cut, as fractions of the fee and of the spread. null on older hooks. */
+  protocolShare: { fee: number; spread: number } | null;
   loading: boolean;
 };
 
 /** Live read of the deployed PoincareHook on Unichain Sepolia. Polls every block-ish.
  *  Reads that the deployed hook doesn't support yet (older deployment) fail soft and
- *  fall back: previewSpread -> effectiveSpread, sigma/fee -> 0. */
+ *  fall back: previewSpread -> effectiveSpread, sigma/fee -> 0, paused -> false. */
 export function usePoolState(): PoolState {
   const { data, isLoading } = useReadContracts({
     contracts: [
@@ -41,6 +45,9 @@ export function usePoolState(): PoolState {
       { ...hook, functionName: "previewSpread", args: [false] },
       { ...hook, functionName: "sigmaWad" },
       { ...hook, functionName: "currentFeeWad" },
+      { ...hook, functionName: "paused" },
+      { ...hook, functionName: "protocolFeeShareBps" },
+      { ...hook, functionName: "protocolSpreadShareBps" },
     ],
     query: { refetchInterval: 4000 },
   });
@@ -60,6 +67,8 @@ export function usePoolState(): PoolState {
   const sZ = previewZ?.[0] ?? ((data?.[4]?.result as bigint) ?? 0n);
   const sO = previewO?.[0] ?? ((data?.[5]?.result as bigint) ?? 0n);
   const feeWad = previewZ?.[1] ?? ((data?.[9]?.result as bigint) ?? 0n);
+  const feeShare = data?.[11]?.result as number | undefined;
+  const spreadShare = data?.[12]?.result as number | undefined;
 
   return {
     r0,
@@ -72,6 +81,8 @@ export function usePoolState(): PoolState {
     spreadOneForZero: fromWad(sO),
     sigma: fromWad((data?.[8]?.result as bigint) ?? 0n),
     fee: fromWad(feeWad),
+    paused: data?.[10]?.result === true,
+    protocolShare: feeShare === undefined || spreadShare === undefined ? null : { fee: feeShare / 10_000, spread: spreadShare / 10_000 },
     loading: isLoading,
   };
 }

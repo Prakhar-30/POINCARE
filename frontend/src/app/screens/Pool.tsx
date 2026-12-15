@@ -20,6 +20,8 @@ import { TokenIcon } from "@/components/ui/TokenIcon";
 import { TxSteps } from "@/components/ui/TxSteps";
 import { ReviewSheet } from "@/components/ui/ReviewSheet";
 import { LpEarnings } from "@/components/ui/LpEarnings";
+import { PausedNotice } from "@/components/ui/PausedNotice";
+import { MigrateNotice } from "@/components/ui/MigrateNotice";
 import { track } from "@/lib/telemetry";
 import { useAccount } from "wagmi";
 import { ConnectCta } from "@/components/ui/ConnectCta";
@@ -196,7 +198,7 @@ export function Pool() {
         </div>
       </div>
       {mode === "add"
-        ? <AddPanel price={price} poolValue={tvl} bal={bal} lp={lp} pinned={!narrow} sticky={narrow} facts={mobile ? poolFacts : undefined} />
+        ? <AddPanel price={price} poolValue={tvl} bal={bal} lp={lp} paused={s.paused} pinned={!narrow} sticky={narrow} facts={mobile ? poolFacts : undefined} />
         : <RemovePanel pos={pos} lp={lp} pinned={!narrow} sticky={narrow} />}
     </section>
   );
@@ -264,6 +266,7 @@ export function Pool() {
         <Detail label="All-time volume" value={totals ? fmtUsd(totals.volume_usdc, { compact: true }) : <Skel />} />
         <Detail label="Swaps recorded" value={fmtNum(totals?.swap_count ?? 0, 0)} />
         <Detail label="Deposits" value="At the current reserve ratio" />
+        {s.protocolShare && <Detail label="Protocol share" value={shareText(s.protocolShare)} />}
       </dl>
     </div>
   );
@@ -357,6 +360,7 @@ export function Pool() {
       <div className="px-3 sm:px-4 pt-4 pb-8 flex flex-col" style={{ gap: 12 }}>
         {/* phones: the deposit form first, fitting one screen with its button; the pool stats follow */}
         {!mobile && ticker}
+        <MigrateNotice onWithdrawn={() => { bal.refetch(); setMode("add"); }} />
         {narrow ? (
           <>
             {ticket}
@@ -400,7 +404,7 @@ function TicketBody({ pinned, sticky, children, footer }: { pinned: boolean; sti
   );
 }
 
-function AddPanel({ price, poolValue, bal, lp, pinned, sticky, facts }: { price: number; poolValue: number; bal: ReturnType<typeof useBalances>; lp: ReturnType<typeof useLiquidity>; pinned: boolean; sticky?: boolean; facts?: ReactNode }) {
+function AddPanel({ price, poolValue, bal, lp, paused, pinned, sticky, facts }: { price: number; poolValue: number; bal: ReturnType<typeof useBalances>; lp: ReturnType<typeof useLiquidity>; paused: boolean; pinned: boolean; sticky?: boolean; facts?: ReactNode }) {
   const [usdc, setUsdc] = useState("3000");
   const [weth, setWeth] = useState(price > 0 ? (3000 / price).toFixed(4) : "1");
 
@@ -426,7 +430,7 @@ function AddPanel({ price, poolValue, bal, lp, pinned, sticky, facts }: { price:
   const shortWeth = isConnected && w > bal.weth + 1e-9;
   const insufficient = shortUsdc || shortWeth;
   const busy = lp.status === "busy";
-  const disabled = busy || u <= 0 || w <= 0 || insufficient;
+  const disabled = paused || busy || u <= 0 || w <= 0 || insufficient;
   const [reviewOpen, setReviewOpen] = useState(false);
   const shareAfter = poolValue + valueUsdc > 0 ? valueUsdc / (poolValue + valueUsdc) : 0;
 
@@ -463,15 +467,16 @@ function AddPanel({ price, poolValue, bal, lp, pinned, sticky, facts }: { price:
     <TicketBody
       pinned={pinned}
       sticky={sticky}
-      footer={
-        !isConnected ? <>
+      footer={<>
+        {paused && <PausedNotice what="Deposits" />}
+        {!isConnected ? <>
           <ConnectCta label="Connect wallet to add liquidity" />
           <InlineSecurityNotice />
         </> : <>
           <button type="submit" disabled={disabled} aria-busy={busy} className="btn btn-positive btn-lg btn-block">
             {busy && <Icon name="spinner" size={17} className="animate-spin" aria-hidden="true" />}
             {lp.status === "success" && <Icon name="check" size={17} aria-hidden="true" />}
-            {busy ? "Confirming…" : lp.status === "success" ? "Added" : insufficient ? "Insufficient balance" : "Add liquidity"}
+            {paused ? "Deposits paused" : busy ? "Confirming…" : lp.status === "success" ? "Added" : insufficient ? "Insufficient balance" : "Add liquidity"}
           </button>
           {insufficient && (
             <button type="button" onClick={() => void faucet.mint().then(() => bal.refetch())} disabled={faucet.minting} aria-busy={faucet.minting}
@@ -480,8 +485,8 @@ function AddPanel({ price, poolValue, bal, lp, pinned, sticky, facts }: { price:
             </button>
           )}
           <InlineSecurityNotice />
-        </>
-      }
+        </>}
+      </>}
     >
       <LiqInput label="USDC" sub={`Avbl ${big(bal.usdc, 2)}`} value={usdc} onInput={onUsdc}
         error={shortUsdc ? `More than your ${big(bal.usdc, 2)} USDC` : null} />
@@ -587,6 +592,12 @@ function LiqInput({ label, sub, value, onInput, error }: { label: string; sub: s
     {error && <p id={`${id}-error`} style={{ fontSize: 12, fontWeight: 600, color: "var(--down-ink)", marginTop: 4 }}>{error}</p>}
     </div>
   );
+}
+
+/** "10% of the fee and the spread", or each share on its own when they differ. */
+function shareText({ fee, spread }: { fee: number; spread: number }) {
+  if (fee === 0 && spread === 0) return "None";
+  return fee === spread ? `${fmtPct(fee, 0)} of the fee and the spread` : `${fmtPct(fee, 0)} of the fee, ${fmtPct(spread, 0)} of the spread`;
 }
 
 function Detail({ label, value, strong }: { label: string; value: ReactNode; strong?: boolean }) {
