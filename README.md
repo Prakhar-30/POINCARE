@@ -50,6 +50,7 @@ Test tokens on a testnet; 99.6% of the volume is the replay. Live figures are on
 |---|---|
 | **Four years of ETH/USDC** (2022 to 2026), a $2M position | **+6.44%** LP value over an ordinary 0.30% pool ($185,167), with arbitrageurs taking **32% less**. Ahead in each of the four years. |
 | **Twelve months**, against a volatility fee that costs traders the same | Poincaré keeps **45% more** value for LPs. The volatility fee cuts raw arbitrage slightly more (5.66% vs 4.67%), and both numbers are reported. |
+| **First day of 60 token launches**, against a fixed fee that costs traders the same | LPs keep **about 1.5% more** of the pool, ahead on 25 to 27 of the 30 launches held out from choosing the setting. |
 
 ![LP value over four years](public/fouryear/lp_value.png)
 

@@ -12,6 +12,7 @@ import {MockERC20} from "solmate/src/test/utils/mocks/MockERC20.sol";
 import {PoincareHook, PoincareConfig} from "../../src/PoincareHook.sol";
 import {AsymmetricCurve} from "../../src/libraries/AsymmetricCurve.sol";
 import {DeployPoincareUnichain} from "../../script/DeployPoincareUnichain.s.sol";
+import {PoincareLaunchConfig} from "../../script/PoincareLaunchConfig.sol";
 import {PoincareTestBase} from "../utils/PoincareTestBase.sol";
 
 /// @title LaunchBacktest: real token launches through the real hook
@@ -33,6 +34,7 @@ contract LaunchBacktestTest is PoincareTestBase {
     uint256 internal constant SEED = 1_000e18;
     uint256 internal constant PARTS = 4; // one test per core
     uint256 internal constant N_FLOWS = 3;
+    uint256 internal constant CHOSEN = 12; // launch_summary.py's pick on the calibration half
 
     struct Variant {
         string name;
@@ -72,6 +74,12 @@ contract LaunchBacktestTest is PoincareTestBase {
         MockERC20(Currency.unwrap(c1)).mint(address(this), 1e36);
         script = new DeployPoincareUnichain();
         _defineVariants();
+    }
+
+    /// @dev The launch configuration is the grid variant the calibration half chose, field for field.
+    function test_launchConfigIsTheChosenVariant() public view {
+        assertEq(abi.encode(PoincareLaunchConfig.get()), abi.encode(variants[CHOSEN].cfg));
+        assertEq(variants[CHOSEN].name, "1% + adaptive 10% at 2 sigma");
     }
 
     function test_launch_part0() public launchOnly {

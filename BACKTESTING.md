@@ -1,6 +1,6 @@
 # How Poincaré's results are measured
 
-Every performance figure we publish comes from one of three sources. This page explains each one:
+Every performance figure we publish comes from one of four sources. This page explains each one:
 the data it uses, what it compares, how it scores the result, and its limits. Any page that shows
 a result links here.
 
@@ -9,6 +9,7 @@ a result links here.
 | [On-chain replay](#1-the-on-chain-replay-live-testnet-pool) | Historical ETH/USDC price moves executed as real swaps against the deployed contract on testnet | No, test tokens | The app's Analytics page |
 | [Four-year backtest](#2-the-four-year-backtest) | A simulation of an LP position over four years of real ETH/USDC prices | No | README, docs |
 | [Twelve-month matched-cost backtest](#3-the-twelve-month-matched-cost-backtest) | A simulation on the real Uniswap v4 contracts, against a fee that costs traders the same | No | README, docs |
+| [Token launches](#4-token-launches) | The first day of 60 real token launches, replayed through the contract against fixed-fee pools | No | This page |
 
 None of these is a record of live trading with real funds. Poincaré runs on Unichain Sepolia, a
 test network.
@@ -199,10 +200,93 @@ FOUNDRY_PROFILE=sim forge test --match-path test/sim/ForkRealData.t.sol -vv
 
 ---
 
+## 4. Token launches
+
+**Question.** A new token moves far more in its first day than ETH does in a month. Does a trend
+spread still help the people who seed its pool, and against what? Charging more always leaves
+LPs better off when traders cannot leave, so the test that matters is the same as in section 3:
+at the same cost to ordinary traders, does Poincaré keep more for LPs than a fixed fee does?
+
+**Data.** The first 24 hours of trading of 60 tokens launched between 24 August and 13 December
+2026, as 5-minute prices from GeckoTerminal: 23 on BNB Chain, 20 on Base, 15 on Ethereum and 2 on
+Arbitrum. The candidates are every token in GeckoTerminal's most-traded and trending lists on
+15 December 2026 whose first pool opened between 36 hours and 120 days earlier. Left out, each
+listed with its reason in `analysis/simulation/launch/excluded.csv`:
+- tokens that track an outside price (tokenized stocks, wrapped assets, stablecoins), which are
+  new to a chain but not launches;
+- tokens that traded in fewer than a third of their first day's 5-minute bars, or that started
+  trading more than 12 hours after their pool opened.
+
+Half the tokens closed their first day above 4.7x their opening price; one peaked at 1,120x
+and one went to practically zero.
+
+**Where it runs.** The actual hook contract on a local Uniswap v4 `PoolManager`, one pool per
+token and per setting, each seeded with equal value on both sides at the opening price. Each
+5-minute bar is one block: an arbitrageur trades the pool to that bar's price wherever it pays
+after the pool's charges, then one ordinary order trades. Ordinary orders are the same in every
+pool, in direction and size, at three levels of activity.
+
+**Pools compared.** Plain pools charging a fixed 0.3%, 1%, 2%, 3% or 5% (the same contract with
+the spread off), the deployed ETH/USDC setting, and nine launch candidates varying the fee, the
+spread cap and how much evidence of a trend the spread waits for. The candidates were written
+down before any launch was replayed.
+
+**Keeping it fair.**
+- **Matched cost.** For each token, the five plain pools trace what a fixed fee buys LPs at each
+  level of trader cost. Each candidate is compared with that line at exactly the cost it charged
+  ordinary traders on the same token, so it cannot win by charging more.
+- **Out-of-sample.** The launch setting was picked by a rule fixed before the replay (the best
+  matched-cost result, averaged over the three activity levels) on the 30 earlier launches only.
+  The 30 later ones are reported separately. They are also a different kind of sample: the
+  earlier half is mostly tokens that were still trading weeks later (median age 37 days when the
+  lists were read), the later half mostly tokens a few days old, picked up while launching.
+
+**Results, out-of-sample (the 30 later launches).**
+
+| Ordinary trading per bar | LP value vs a fixed fee at the same trader cost | Ahead of it | LP value vs a plain 1% pool | Cost to ordinary traders vs 1% |
+|---|---:|---:|---:|---:|
+| Light (0.25% of the pool) | **+1.35%** | 25 of 30 | +5.3% | 2.6x |
+| Medium (1%) | **+1.54%** | 27 of 30 | +5.2% | 1.8x |
+| Heavy (4%) | **+1.49%** | 25 of 30 | +4.7% | 1.3x |
+
+The earlier half, which chose the setting, gave +1.15%, +1.70% and +1.49%. The deployed ETH/USDC
+setting, which was never tuned for launches, gains less (+0.6% to +0.9% at matched cost). A
+spread that is always on, at 5% or 10%, gains less again and loses to the fixed fee on more
+tokens, because it charges ordinary traders as much as it charges the trend.
+
+**What the protocol cut costs.** With 10% of the fee and the spread going to the protocol, LPs
+still finish about 3% ahead of a plain 1% pool, but most of the matched-cost advantage goes:
+the cut is paid from what LPs earn.
+
+**Limits.**
+- 60 tokens. Every one beat the plain 1% pool, but the matched-cost figures move by tens of basis
+  points between halves.
+- Survivorship. Every token was in the most-traded or trending lists on one day, so tokens that
+  had already died are missing; the later half reduces this but does not remove it.
+- One block per 5 minutes. Real pools see many blocks, and the first five minutes (where snipers
+  trade) are inside the opening price, not replayed.
+- A launch has no outside market, so "the arbitrageur" stands for whoever moved the real price:
+  early buyers, snipers and sellers.
+- Every pool gets the same ordinary orders, including ones that would have gone elsewhere to avoid
+  a higher charge. As in section 3, this overstates what Poincaré costs ordinary traders.
+- Pools here start with both sides funded. Many launches seed one side only.
+
+Reproduce:
+
+```bash
+python analysis/simulation/fetch_launches.py
+POINCARE_LAUNCH=1 FOUNDRY_PROFILE=sweep forge test --match-path test/launch/LaunchBacktest.t.sol
+python analysis/simulation/launch_summary.py
+```
+
+The setting itself is `script/PoincareLaunchConfig.sol`.
+
+---
+
 ## What none of this shows
 
 - **Future returns.** Past prices do not predict future ones.
 - **Mainnet behaviour.** Nothing here has run with real funds.
-- **Every pair.** All three studies use ETH/USDC. Thin or pegged pairs are expected to benefit less.
+- **Every pair.** Three studies use ETH/USDC and one new tokens' first day. Pegged pairs are expected to benefit less.
 
 Testnet figures and simulations. Not investment advice.
