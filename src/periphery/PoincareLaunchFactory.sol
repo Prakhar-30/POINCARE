@@ -37,7 +37,8 @@ contract PoincareLaunchFactory is Ownable2Step {
 
     mapping(address token => bool) public listed;
     mapping(Currency quote => bool) public isQuote;
-    mapping(address token => mapping(Currency quote => PoincareHook)) public poolOf;
+    /// @dev Keyed by the sorted pair, so an asset that is both a token and a quote gets one pool.
+    mapping(Currency currency0 => mapping(Currency currency1 => PoincareHook)) private _poolOf;
     mapping(PoincareHook => bool) public isPool;
     PoincareHook[] private _pools;
     /// @dev Every token and quote ever allowed, in order, so a client can enumerate them; `listed`
@@ -48,6 +49,7 @@ contract PoincareLaunchFactory is Ownable2Step {
     uint256 private constant PIECE = 24_575; // EIP-170 limit minus the STOP byte
     uint160 private constant SQRT_PRICE_1_1 = 79228162514264337593543950336;
     int24 private constant TICK_SPACING = 60;
+    uint16 private constant MAX_SHARE_BPS = 2_500; // the hook's MAX_PROTOCOL_SHARE_BPS
 
     event PoolCreated(address indexed token, Currency indexed quote, PoincareHook hook, address creator);
     event Listed(address indexed token, bool listed);
@@ -88,14 +90,14 @@ contract PoincareLaunchFactory is Ownable2Step {
     ///         deposit sets the price.
     function createPool(address token, Currency quote, bytes32 salt) external returns (PoincareHook hook) {
         require(listed[token] && isQuote[quote], "not listed");
-        require(address(poolOf[token][quote]) == address(0), "pool exists");
         PoolKey memory key = _key(token, quote);
+        require(address(_poolOf[key.currency0][key.currency1]) == address(0), "pool exists");
         bytes memory init = _initCode(key);
         assembly ("memory-safe") {
             hook := create2(0, add(init, 0x20), mload(init), salt)
         }
         require(address(hook) != address(0), "deploy");
-        poolOf[token][quote] = hook;
+        _poolOf[key.currency0][key.currency1] = hook;
         isPool[hook] = true;
         _pools.push(hook);
 
@@ -112,6 +114,12 @@ contract PoincareLaunchFactory is Ownable2Step {
     ///         for `salt` is the last 20 bytes of keccak256(0xff, this, salt, initCodeHash).
     function initCodeHash(address token, Currency quote) external view returns (bytes32) {
         return keccak256(_initCode(_key(token, quote)));
+    }
+
+    /// @notice The pool of a pair, whichever side is passed as the token.
+    function poolOf(address token, Currency quote) external view returns (PoincareHook) {
+        PoolKey memory key = _key(token, quote);
+        return _poolOf[key.currency0][key.currency1];
     }
 
     function pools() external view returns (PoincareHook[] memory) {
@@ -172,21 +180,28 @@ contract PoincareLaunchFactory is Ownable2Step {
         emit GuardianSet(guardian_);
     }
 
-    /// @notice The cut new pools start with. A zero recipient leaves new pools without one.
+    /// @notice The cut new pools start with. A zero recipient leaves new pools without one. Capped
+    ///         here as the hook caps it, so a bad value cannot make `createPool` revert.
     function setDefaultRevenue(address recipient, uint16 spreadBps, uint16 feeBps) external onlyOwner {
+        require(spreadBps <= MAX_SHARE_BPS && feeBps <= MAX_SHARE_BPS, "share cap");
         protocolRecipient = recipient;
         spreadShareBps = spreadBps;
         feeShareBps = feeBps;
         emit DefaultRevenueSet(recipient, spreadBps, feeBps);
     }
 
-    /// @notice Set the cut and recipient of existing pools; the hook caps each share at 25%.
+    /// @notice Set the cut and recipient of existing pools; the hook caps each share at 25%. What
+    ///         the old recipient earned is paid out first. A recipient that rejects the payout
+    ///         cannot block its own replacement.
     function setRevenue(PoincareHook[] calldata hooks, address recipient, uint16 spreadBps, uint16 feeBps)
         external
         onlyOwner
     {
         for (uint256 i; i < hooks.length; ++i) {
             require(isPool[hooks[i]], "not a pool");
+            if (hooks[i].protocolRecipient() != address(0)) {
+                try hooks[i].collectProtocolRevenue() {} catch {}
+            }
             hooks[i].setProtocolRecipient(recipient);
             hooks[i].setProtocolShares(spreadBps, feeBps);
         }

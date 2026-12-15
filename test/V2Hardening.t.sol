@@ -232,54 +232,46 @@ contract V2HardeningTest is PoincareTestBase {
     // ================================================================== 3. each control
 
     /// @dev After a real up-trend at kappa max, a large counter-move can take at most `dMaxDown`
-    ///      off kappa per block, and the label stays on the side kappa was built for until kappa is
-    ///      back at kappaMin. (After that the counter-move's own evidence may legitimately build
-    ///      kappa on the other side; that is the detector working, not the dodge.)
+    ///      per block off the spread the up side pays. (The counter-move's own evidence may
+    ///      legitimately build the down side's spread; that is the detector working, not the dodge,
+    ///      and it never comes out of the up side's.)
     function test_fallRate_counterMoveTakesAtMostDMaxDown() public {
         _pool(_deployedV2(), 0x5010);
         _upTrendAtMax();
         _next();
         (uint256 r0,) = hook.reserves();
         _swapIn(r0 * 2 / 100, true); // 2% of the token0 reserve against the trend
-        uint256 prev = hook.kappa();
-        Cusum.Trend prevT = hook.trend();
+        uint256 prev = hook.effectiveSpread(false);
         uint256 blocksToZero;
         for (uint256 i; i < 16; i++) {
             _next();
             _touch();
-            uint256 k = hook.kappa();
-            Cusum.Trend t = hook.trend();
-            if (k < prev) assertLe(prev - k, hook.dMaxDown(), "kappa falls at most dMaxDown per block");
-            if (t != prevT) assertEq(prev, hook.kappaMin(), "label flips only from kappaMin");
+            uint256 k = hook.effectiveSpread(false);
+            if (k < prev) assertLe(prev - k, hook.dMaxDown(), "the up side's spread falls at most dMaxDown per block");
             if (k == 0 && blocksToZero == 0) blocksToZero = i + 1;
             prev = k;
-            prevT = t;
         }
         assertGe(blocksToZero, (hook.kappaMax() - hook.dMaxDown()) / hook.dMaxDown(), "takes ~kappaMax/dMaxDown blocks");
     }
 
-    /// @dev A genuine reversal: kappa built for the up-trend winds down to kappaMin first; only then
-    ///      does the label flip and kappa build on the new side. At no block is the up-trend's kappa
-    ///      charged to the new side.
-    function test_flipGuard_reversalWindsDownThenRelabels() public {
+    /// @dev A genuine reversal: the up side's spread winds down at the fall rate while the down
+    ///      side's builds from its own evidence, and the label follows the larger. At no block does
+    ///      the up side's spread move to the down side (v3: a kappa per side).
+    function test_perSide_reversalWindsDownOldSideBuildsNewSide() public {
         _pool(_deployedV2(), 0x5011);
         _upTrendAtMax();
-        uint256 prevK = hook.kappa();
-        Cusum.Trend prevT = hook.trend();
+        uint256 prevUp = hook.effectiveSpread(false);
         bool flipped;
         for (uint256 i; i < 40 && !flipped; i++) {
             _trendBlock(false, 50);
-            uint256 k = hook.kappa();
-            Cusum.Trend t = hook.trend();
-            if (t != prevT) {
-                assertEq(prevK, hook.kappaMin(), "the label only flips once kappa is back at kappaMin");
-                assertEq(uint8(t), uint8(Cusum.Trend.Down), "flips to the new direction");
+            uint256 up = hook.effectiveSpread(false);
+            uint256 down = hook.effectiveSpread(true);
+            if (up < prevUp) assertLe(prevUp - up, hook.dMaxDown(), "the old side winds down at the fall rate");
+            if (hook.trend() == Cusum.Trend.Down) {
+                assertGt(down, up, "the label is the side with the larger spread");
                 flipped = true;
-            } else if (k < prevK) {
-                assertLe(prevK - k, hook.dMaxDown(), "winds down at the fall rate");
             }
-            prevK = k;
-            prevT = t;
+            prevUp = up;
         }
         assertTrue(flipped, "a sustained reversal does flip the label");
         // and the new side is then charged as usual
@@ -425,7 +417,7 @@ contract V2HardeningTest is PoincareTestBase {
 
     // ================================================================== 5. Lens fidelity
 
-    /// @dev Up-trend, reversal through the flip guard, new trend: every quote taken before a swap
+    /// @dev Up-trend, reversal, new trend: every quote taken before a swap
     ///      in a fresh block equals that swap's execution, both sides, exact-in and exact-out.
     function test_lens_matchesExecution_throughFlipGuard() public {
         _pool(_deployedV2(), 0x5050);

@@ -107,4 +107,15 @@ contract PriceLibTest is Test {
         int256 r = harness.logReturnWad(WAD, type(uint256).max);
         assertGt(r, 40e18, "an astronomic up-move must clamp to a large positive return");
     }
+
+    /// @dev Past 2^256 the ratio would revert `mulDiv` itself: a near-zero previous price must
+    ///      still clamp, or one extreme block could stop every later swap.
+    function testFuzz_logReturn_neverRevertsForPositivePrices(uint256 prev, uint256 next) public view {
+        prev = bound(prev, 1, type(uint256).max);
+        next = bound(next, 1, type(uint256).max);
+        int256 r = harness.logReturnWad(prev, next);
+        if (next >= prev) assertGe(r, 0, "an up-move is non-negative");
+        else assertLe(r, 0, "a down-move is non-positive");
+        assertGe(harness.logReturnWad(1, type(uint256).max), r, "the clamp is the largest return");
+    }
 }

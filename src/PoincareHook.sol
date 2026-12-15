@@ -71,7 +71,7 @@ struct PoincareConfig {
     uint256 dMaxDown; // max kappa FALL per block; 0 = same as dMax (symmetric, v1)
     uint256 feeFloor; // vol-fee floor, <= feeCap; 0 = no floor (v1)
     uint256 lpLockBlocks; // blocks freshly minted LP shares stay locked; 0 = no lock (v1)
-    bool flipGuard; // relabel the trend only once kappa is back at kappaMin (SFS-Labs N-1)
+    bool flipGuard; // one kappa per side, so no kappa is ever relabelled (SFS-Labs N-1; v3)
 }
 
 /// @title PoincareHook - adaptive custom-curve hook
@@ -206,7 +206,8 @@ contract PoincareHook is BaseCustomCurve, ERC20, Ownable2Step {
     int128 private _sNeg; // slot 1
     int128 private _ewmaNet;
     uint128 private _ewmaTV; // slot 2
-    uint64 private _kappa;
+    uint64 private _kappaUp; // the spread oneForZero swaps pay (they push the price up)
+    uint64 private _kappaDown; // the spread zeroForOne swaps pay
     Cusum.Trend private _trend;
     uint64 private _lastSampledBlock;
     // v3 swap-path settings ride in slot 3, which every swap already reads.
@@ -246,10 +247,12 @@ contract PoincareHook is BaseCustomCurve, ERC20, Ownable2Step {
     ///      and price against half-settled reserves. Transient: lives within one tx.
     uint256 private transient _liquidityLock;
 
+    /// @dev Restores rather than clears, so a nested call cannot release an outer lock.
     modifier lockLiquidity() {
+        uint256 outer = _liquidityLock;
         _liquidityLock = 1;
         _;
-        _liquidityLock = 0;
+        _liquidityLock = outer;
     }
 
     /// @dev In-memory projection of one detector step; shared by the swap path and the
@@ -267,11 +270,13 @@ contract PoincareHook is BaseCustomCurve, ERC20, Ownable2Step {
         uint256 ewmaTV;
         uint256 d;
         uint256 sigma;
-        uint256 kappa;
-        Cusum.Trend trend;
+        uint256 kappa; // the larger of kappaUp and kappaDown: the with-trend spread
+        Cusum.Trend trend; // the side kappa is on
         uint256 offsetA; // current base offsets, returned to save a re-read
         uint256 offsetB;
         uint256 mid; // the same mid at MID_SCALE resolution, which the detector runs on
+        uint256 kappaUp; // the spread each side pays (see `_spreadGiven`)
+        uint256 kappaDown;
     }
 
     /// @param key The pool this hook will serve. `hooks` may be left unset: the hook address
@@ -313,7 +318,7 @@ contract PoincareHook is BaseCustomCurve, ERC20, Ownable2Step {
         require(cfg.lpLockBlocks <= MAX_LP_LOCK_BLOCKS, "lock cfg");
         // v2: a binding fall rate lets kappa lag its target, which is exactly when the SFS-Labs
         // N-1 label flip could carry one side's kappa onto the other. So a config that makes the
-        // fall rate bind must also turn the flip guard on. (v1, dMaxDown == 0, is not affected.)
+        // fall rate bind must also keep a kappa per side. (v1, dMaxDown == 0, is not affected.)
         require(
             cfg.dMaxDown == 0 || cfg.flipGuard || cfg.dMaxDown >= cfg.kappaMax - cfg.kappaMin, "control cfg"
         );
@@ -432,7 +437,7 @@ contract PoincareHook is BaseCustomCurve, ERC20, Ownable2Step {
         bool zeroForOne,
         bool exactInput
     ) private view returns (uint256, uint256, uint256) {
-        uint256 spread = _spreadGiven(s.kappa, s.trend, zeroForOne);
+        uint256 spread = _spreadGiven(s.kappaUp, s.kappaDown, zeroForOne);
         uint256 feeWad = _volFee(s.sigma);
         return exactInput
             ? AsymmetricCurve.swapExactInPriced(r0, r1, s.offsetA, s.offsetB, specifiedAmount, zeroForOne, spread, feeWad)
@@ -547,8 +552,10 @@ contract PoincareHook is BaseCustomCurve, ERC20, Ownable2Step {
         return "";
     }
 
-    /// @dev Burn `amount` of the hook's claims and send the tokens to `to`.
+    /// @dev Burn `amount` of the hook's claims and send the tokens to `to`. Skips zero, which
+    ///      some tokens reject.
     function _payOut(Currency currency, address to, uint256 amount) private {
+        if (amount == 0) return;
         currency.settle(poolManager, address(this), amount, true);
         currency.take(poolManager, to, amount, false);
     }
@@ -569,7 +576,9 @@ contract PoincareHook is BaseCustomCurve, ERC20, Ownable2Step {
         s.sNeg = _sNeg;
         s.ewmaNet = _ewmaNet;
         s.ewmaTV = _ewmaTV;
-        s.kappa = _kappa;
+        s.kappaUp = _kappaUp;
+        s.kappaDown = _kappaDown;
+        s.kappa = s.kappaUp > s.kappaDown ? s.kappaUp : s.kappaDown;
         s.trend = _trend;
 
         DirectionalSignal.State memory sig = DirectionalSignal.State(s.ewmaNet, s.ewmaTV);
@@ -626,26 +635,31 @@ contract PoincareHook is BaseCustomCurve, ERC20, Ownable2Step {
         s.sPos = cs.sPos;
         s.sNeg = cs.sNeg;
 
-        (Cusum.Trend dir, int256 evidence) =
-            cs.sPos >= cs.sNeg ? (Cusum.Trend.Up, cs.sPos) : (Cusum.Trend.Down, cs.sNeg);
-
+        ControlLaw.Config memory law = ControlLaw.Config(thresholdH, sMax, kappaMin, kappaMax, dMax);
         // Directional-efficiency gate: asymmetry engages only if the move is genuinely
         // directional; otherwise feed zero evidence so kappa ramps back down.
-        int256 gatedEvidence = s.d >= dFloor ? evidence : int256(0);
+        bool live = s.d >= dFloor;
 
-        // v2 flip guard (the fix SFS-Labs suggested for N-1). Evidence that now points the OTHER
-        // way first winds the current side's kappa down to kappaMin; only once it is there may
-        // the label flip. Otherwise, with a binding fall rate, kappa built for one side would be
-        // relabelled onto the other. Off (v1): the label follows live evidence immediately.
-        if (flipGuard && dir != s.trend && s.kappa > kappaMin) gatedEvidence = 0;
-
-        s.kappa = ControlLaw.step(
-            s.kappa, gatedEvidence, ControlLaw.Config(thresholdH, sMax, kappaMin, kappaMax, dMax), dMaxDown
-        );
-
-        // Only re-label the trend on live evidence, so the label always matches the side
-        // kappa was built for while it ramps down.
-        if (gatedEvidence > 0) s.trend = dir;
+        if (flipGuard) {
+            // v3 (audit, 2026-12): one kappa per side, each fed only by its own side's evidence
+            // and each falling at the slow rate. Nothing is relabelled, so a counter-move cannot
+            // carry one side's kappa onto the other (SFS-Labs N-1), and a pre-armed opposite
+            // label cannot hold back the spread of the side the price is taking.
+            s.kappaUp = ControlLaw.step(s.kappaUp, live ? cs.sPos : int256(0), law, dMaxDown);
+            s.kappaDown = ControlLaw.step(s.kappaDown, live ? cs.sNeg : int256(0), law, dMaxDown);
+            if (s.kappaUp != s.kappaDown) s.trend = s.kappaUp > s.kappaDown ? Cusum.Trend.Up : Cusum.Trend.Down;
+        } else {
+            // v1: one kappa, labelled by the dominant evidence, which re-labels it at once.
+            (Cusum.Trend dir, int256 evidence) =
+                cs.sPos >= cs.sNeg ? (Cusum.Trend.Up, cs.sPos) : (Cusum.Trend.Down, cs.sNeg);
+            int256 gatedEvidence = live ? evidence : int256(0);
+            s.kappa = ControlLaw.step(s.kappa, gatedEvidence, law, dMaxDown);
+            if (gatedEvidence > 0) s.trend = dir;
+            (s.kappaUp, s.kappaDown) = s.trend == Cusum.Trend.Up
+                ? (s.kappa, uint256(0))
+                : s.trend == Cusum.Trend.Down ? (uint256(0), s.kappa) : (uint256(0), uint256(0));
+        }
+        s.kappa = s.kappaUp > s.kappaDown ? s.kappaUp : s.kappaDown;
     }
 
     /// @dev Project, persist if a new block was sampled, and emit the detector trace.
@@ -661,7 +675,8 @@ contract PoincareHook is BaseCustomCurve, ERC20, Ownable2Step {
         _sNeg = int128(s.sNeg);
         _ewmaNet = int128(s.ewmaNet);
         _ewmaTV = uint128(s.ewmaTV);
-        _kappa = uint64(s.kappa);
+        _kappaUp = uint64(s.kappaUp);
+        _kappaDown = uint64(s.kappaDown);
         _trend = s.trend;
 
         emit DetectorSample(
@@ -678,14 +693,11 @@ contract PoincareHook is BaseCustomCurve, ERC20, Ownable2Step {
         );
     }
 
-    /// @dev The spread a swap in direction `zeroForOne` pays under a given (kappa, trend):
-    ///      kappa on the with-trend side, 0 otherwise. With-trend means pushing price
-    ///      further along the detected trend: up-trend -> buying token0 (oneForZero),
-    ///      down-trend -> selling token0 (zeroForOne). The one place this mapping exists.
-    function _spreadGiven(uint256 kappaWad, Cusum.Trend t, bool zeroForOne) internal pure returns (uint256) {
-        if (kappaWad == 0) return 0;
-        bool withTrend = (t == Cusum.Trend.Up && !zeroForOne) || (t == Cusum.Trend.Down && zeroForOne);
-        return withTrend ? kappaWad : 0;
+    /// @dev The spread a swap in direction `zeroForOne` pays: buying token0 (oneForZero)
+    ///      pushes the price up and pays kappaUp, selling it pays kappaDown. The one place
+    ///      this mapping exists.
+    function _spreadGiven(uint256 kappaUp, uint256 kappaDown, bool zeroForOne) internal pure returns (uint256) {
+        return zeroForOne ? kappaDown : kappaUp;
     }
 
     /// @dev Vol fee from the stored sigma (current as of the last sample).
@@ -866,7 +878,7 @@ contract PoincareHook is BaseCustomCurve, ERC20, Ownable2Step {
 
     /// @notice Current asymmetry intensity κ (WAD spread fraction), as of the last sample.
     function kappa() external view returns (uint256) {
-        return _kappa;
+        return _kappaUp > _kappaDown ? _kappaUp : _kappaDown;
     }
 
     /// @notice Current detected trend direction, as of the last sample.
@@ -924,7 +936,7 @@ contract PoincareHook is BaseCustomCurve, ERC20, Ownable2Step {
     ///         detector state (WAD fraction). See `previewSpread` for the value the next swap
     ///         of a fresh block will actually pay.
     function effectiveSpread(bool zeroForOne) external view returns (uint256) {
-        return _spreadGiven(_kappa, _trend, zeroForOne);
+        return _spreadGiven(_kappaUp, _kappaDown, zeroForOne);
     }
 
     /// @notice The spread and vol fee a swap in `zeroForOne` direction will pay THIS block,
@@ -933,7 +945,7 @@ contract PoincareHook is BaseCustomCurve, ERC20, Ownable2Step {
     function previewSpread(bool zeroForOne) external view returns (uint256 spreadWad, uint256 feeWad) {
         (uint256 r0, uint256 r1) = _reserves();
         DetectorSnap memory s = _projectDetector(r0, r1);
-        spreadWad = _spreadGiven(s.kappa, s.trend, zeroForOne);
+        spreadWad = _spreadGiven(s.kappaUp, s.kappaDown, zeroForOne);
         feeWad = _volFee(s.sigma);
     }
 

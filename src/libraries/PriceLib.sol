@@ -31,10 +31,13 @@ library PriceLib {
     ///         feeds it the detector's higher-resolution mid (`AsymmetricCurve.MID_SCALE`).
     /// @dev    `lnWad` needs a positive `int256`. An extreme move can floor the ratio to 0 or
     ///         push it past `int256.max` (the cast wraps negative), both reverting `lnWad`.
-    ///         Clamp into the safe domain; the detector Huber-clips this increment right
-    ///         after, so clamping only touches moves already beyond the clip.
+    ///         Clamp into the safe domain, before `mulDiv` too, which reverts once the ratio
+    ///         passes 2^256; the detector Huber-clips this increment right after, so clamping
+    ///         only touches moves already beyond the clip.
     function logReturnWad(uint256 prevPriceWad, uint256 newPriceWad) internal pure returns (int256 r) {
-        uint256 ratioWad = FullMath.mulDiv(newPriceWad, WAD, prevPriceWad);
+        uint256 ratioWad = newPriceWad / prevPriceWad > uint256(type(int256).max) / WAD
+            ? uint256(type(int256).max)
+            : FullMath.mulDiv(newPriceWad, WAD, prevPriceWad);
         if (ratioWad == 0) ratioWad = 1;
         else if (ratioWad > uint256(type(int256).max)) ratioWad = uint256(type(int256).max);
         r = FixedPointMathLib.lnWad(int256(ratioWad));
