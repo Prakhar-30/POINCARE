@@ -46,3 +46,6 @@ packages/*/LICENSE
 # local audit runs
 .solidity-auditor/
 .audit-*/
+
+# python bytecode
+__pycache__/
