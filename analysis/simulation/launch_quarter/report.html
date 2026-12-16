@@ -40,8 +40,8 @@ ul.find li::before { content: ""; position: absolute; left: 0; top: 0.62em; widt
 .card { background: var(--tint-soft); border-radius: 16px; padding: 5mm 5.5mm }
 .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 5mm }
 .cols p { max-width: none }
-.side { display: flex; gap: 3mm; align-items: baseline; margin-bottom: 1.5mm }
-.side .k { font-weight: 600; min-width: 0 }
+table.who td, table.who th { border: 0; padding: 1mm 1.2mm 1mm 0; font-size: 8pt }
+table.who th { font-weight: 600 }
 .pill { display: inline-block; font-size: 7.5pt; font-weight: 600; border-radius: 99px; padding: 0.6mm 2.4mm; white-space: nowrap }
 .pill.on { background: #f6e7c8; color: var(--honey) }
 .pill.off { background: #dcefe6; color: var(--up) }
@@ -121,10 +121,12 @@ ol.steps li::before { content: counter(s); position: absolute; left: 0; top: -0.
       same way pay a spread on top of the fee. That is the side arbitrage sits on. Swaps against the trend pay the normal fee.</p>
     </div>
     <div class="card">
-      <div class="side"><span class="k">Buying into an up-trend</span><span class="pill on">Fee + spread</span></div>
-      <div class="side"><span class="k">Selling during an up-trend</span><span class="pill off">Fee only</span></div>
-      <div class="side"><span class="k">Any swap with no trend</span><span class="pill off">Fee only</span></div>
-      <p style="margin:2.5mm 0 0">The spread is kept in the pool, so it goes to liquidity providers. After a confirmed reversal it fades out over a few seconds.
+      <table class="who">
+        <tr><th></th><th>Up-trend</th><th>Down-trend</th><th>No trend</th></tr>
+        <tr><td class="strong">Buy</td><td><span class="pill on">Fee + spread</span></td><td><span class="pill off">Fee only</span></td><td><span class="pill off">Fee only</span></td></tr>
+        <tr><td class="strong">Sell</td><td><span class="pill off">Fee only</span></td><td><span class="pill on">Fee + spread</span></td><td><span class="pill off">Fee only</span></td></tr>
+      </table>
+      <p style="margin:2.5mm 0 0">It works the same in both directions: whichever way the trend runs, only swaps that push with it pay the spread. The spread is kept in the pool, so it goes to liquidity providers. After a confirmed reversal it fades out over a few seconds.
       Poincaré is a Uniswap v4 hook: the pool lives in Uniswap's PoolManager, and wallets, routers and aggregators reach it like any other v4 pool.</p>
     </div>
   </div>
