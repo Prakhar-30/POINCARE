@@ -9,6 +9,7 @@ import { MOD, scrollBehavior } from "@/lib/platform";
 import { GROUPS, PAGES, REPO, API_BASE, SKILL_INSTALL, pageBySlug, type DocPage } from "./devdocs/pages";
 import { CodeTabs } from "./devdocs/ui";
 import { UNDERSTAND_MOVED } from "./devdocs/understand";
+import { X_PROFILE } from "@/config/links";
 
 /**
  * The docs, at /docs (home) and /docs/<page>. Built after the two docs sites our users already
@@ -469,7 +470,7 @@ function DocsHome({ titleRef }: { titleRef: RefObject<HTMLHeadingElement> }) {
     { label: "SDK on npm", href: NPM_SDK, icon: "layers" },
     { label: "MCP on npm", href: NPM_MCP, icon: "spark" },
     { label: "Security model", href: SECURITY_DOC, icon: "shield" },
-    { label: "@Poincare_AMM", href: "https://x.com/Poincare_AMM", icon: "xSocial" },
+    { label: "@Poincare_AMM", href: X_PROFILE, icon: "xSocial" },
   ];
 
   return (

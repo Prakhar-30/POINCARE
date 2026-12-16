@@ -68,7 +68,7 @@ export function LpEarnings({ price, tvl, sharePct, positionValue, totals, lpEven
           {earnings.isLoading ? (
             <div style={{ height: 220 }}><Skel /></div>
           ) : earnings.isError || days.length === 0 ? (
-            <p style={{ fontSize: 13, color: "var(--text-3)", margin: 0, minHeight: 120 }}>
+            <p className="lg:min-h-[120px]" style={{ fontSize: 13, color: "var(--text-3)", margin: 0 }}>
               {earnings.isError ? "Could not load the earnings history. It retries every minute." : "No swaps recorded yet."}
             </p>
           ) : (
@@ -128,7 +128,7 @@ export function LpEarnings({ price, tvl, sharePct, positionValue, totals, lpEven
                 </div>
               </Box>
               <p style={{ fontSize: 12, lineHeight: 1.5, color: "var(--text-3)", margin: 0 }}>
-                {totals ? `From ${fmtUsd(totals.volume_usdc, { compact: true })} of recorded volume. ` : ""}Past flow, not a forecast: what a deposit earns depends on how much trades and how much of it runs with a trend.
+                {totals && totals.volume_usdc > 0 ? `From ${fmtUsd(totals.volume_usdc, { compact: true })} of recorded volume. ` : ""}Past flow, not a forecast: what a deposit earns depends on how much trades and how much of it runs with a trend.
               </p>
             </>
           )}

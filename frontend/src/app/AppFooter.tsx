@@ -6,6 +6,7 @@ import { useFaucet } from "@/hooks/useSwap";
 import { CONTRACTS, EXPLORER, CHAIN_NAME } from "@/config/contracts";
 import { shorten } from "@/lib/format";
 import { SECURITY_PATH } from "@/config/security";
+import { X_PROFILE } from "@/config/links";
 
 function ExplorerLink({ label, address }: { label: string; address: string }) {
   return (
@@ -71,7 +72,7 @@ export function AppFooter() {
             <ExplorerLink label="Pool manager" address={CONTRACTS.poolManager} />
             <ExplorerLink label="Router" address={CONTRACTS.router} />
             <a
-              href="https://x.com/Poincare_AMM"
+              href={X_PROFILE}
               target="_blank"
               rel="noreferrer"
               className="link-quiet inline-flex items-center gap-1.5 rounded-md py-1"

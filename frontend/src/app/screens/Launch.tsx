@@ -3,6 +3,7 @@ import { useSearchParams } from "react-router-dom";
 import { useAccount } from "wagmi";
 import { formatUnits, parseUnits, type Address } from "viem";
 import { CHAIN_NAME, EXPLORER, hasLaunchFactory } from "@/config/contracts";
+import { X_PROFILE } from "@/config/links";
 import { useLaunchPools, useTokenBalance, type LaunchPool, type LaunchToken } from "@/hooks/useLaunchPools";
 import { useLaunchLiquidity } from "@/hooks/useLaunchLiquidity";
 import { PanelHead, Seg } from "@/components/ui/Panel";
@@ -173,7 +174,14 @@ function DepositTicket({ data, token, quote, pick, lp }: {
 
   if (data.loading) return <div className="flex flex-col gap-3 px-5 py-4">{[0, 1, 2].map((i) => <Skel key={i} />)}</div>;
   if (!token || !quote) {
-    return <p className="px-5 py-4" style={{ fontSize: 13, lineHeight: 1.5, color: "var(--text-2)" }}>No token is listed yet. Teams launching a token can ask to be listed.</p>;
+    return (
+      <div className="flex flex-col items-start gap-3 px-5 py-4">
+        <p style={{ fontSize: 13, lineHeight: 1.5, color: "var(--text-2)" }}>No token is listed yet. Teams launching a token can ask to be listed.</p>
+        <a href={X_PROFILE} target="_blank" rel="noreferrer" className="btn btn-secondary btn-sm" aria-label="Ask to be listed: message Poincaré on X (opens in a new tab)">
+          <Icon name="xSocial" size={13} aria-hidden="true" /> Ask to be listed
+        </a>
+      </div>
+    );
   }
 
   const pool = data.poolFor(token.address, quote.address);

@@ -17,6 +17,7 @@ import { CONTRACTS, EXPLORER } from "@/config/contracts";
 import { loadAppRoute } from "@/app/preload";
 import { scrollBehavior } from "@/lib/platform";
 import { liveRegimeOf } from "@/lib/regime";
+import { X_PROFILE } from "@/config/links";
 
 // start fetching the app chunk the moment a visitor shows intent, so the click lands instantly
 const warmApp = { onPointerEnter: () => void loadAppRoute(), onFocus: () => void loadAppRoute(), onTouchStart: () => void loadAppRoute() };
@@ -643,7 +644,7 @@ function Footer() {
         ])}
         {col("Network", [
           { label: `Hook ${shorten(CONTRACTS.hook)}`, href: `${EXPLORER}/address/${CONTRACTS.hook}`, mono: true },
-          { label: "@Poincare_AMM", href: "https://x.com/Poincare_AMM" },
+          { label: "@Poincare_AMM", href: X_PROFILE },
         ])}
       </div>
     </footer>
