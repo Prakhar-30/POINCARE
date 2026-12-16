@@ -682,8 +682,8 @@ the Safe as its only proposer and executor; the DCA is offered to the Safe (pend
 
 The reviewed build (every fix from the 2026-10 independent scoped review, merged to `main` in
 PR #1) ran from block 66190311 (26 October 2026) at hook
-`0x89A520e7faEd35CB6F89b0040F5Bc5ADe035Aa88`; LPs still in it can withdraw from the app, as its
-withdrawals were never pausable. Earlier builds ran from 3 July, 19 July and 18 September 2026
+`0x89A520e7faEd35CB6F89b0040F5Bc5ADe035Aa88`, a separate pool this deployment does not link to.
+Earlier builds ran from 3 July, 19 July and 18 September 2026
 (block 62883477, hook `0xa5ABa524…AAa88`). Not on mainnet; no live funds at risk.
 
 ## Contact

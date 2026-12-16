@@ -49,7 +49,7 @@ export const DEPLOYMENTS: Record<number, Deployment> = {
     weth: "0x26b5D554c8118F247d5FA8a469Ff3a3d3084A449",
     deployBlock: 70529644n,
     dca: "0xd04B1e9aeF69ab0475309C1fd17E650dFdb02aF1",
-    previousHook: "0x89A520e7faEd35CB6F89b0040F5Bc5ADe035Aa88",
+    previousHook: "",
     launchFactory: "0x571426c6DE5231931FddC39388748842Ade8BaD9",
   },
   // Additional chains slot in here once a deployment exists (entry shape above);
