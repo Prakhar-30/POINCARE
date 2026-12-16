@@ -2,7 +2,8 @@
 """
 Scout recent token launches on Base for Poincaré outreach: tokens whose first pool opened in the
 last MAX_AGE_DAYS, trading against ETH, WETH or USDC. Writes launch_scout.json, {rows, meta},
-one row per token, ranked by how well it fits a Poincaré launch pool.
+one row per token with a public X, Telegram, website or Discord to reach the team, ranked by how
+well it fits a Poincaré launch pool.
 
 Sources:
   - Revert (api.revert.finance/v1/discover-pools): pool TVL, volume, fees and fee APR.
@@ -31,14 +32,14 @@ REVERT = "https://api.revert.finance/v1/discover-pools?networks=base&uniswapv4-p
 QUOTES = {"0x4200000000000000000000000000000000000006": "WETH",
           "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913": "USDC",
           "0x0000000000000000000000000000000000000000": "ETH"}
-MAX_AGE_DAYS = 45
+MAX_AGE_DAYS = 90
 MIN_TVL, MIN_VOLUME = 10_000, 10_000  # a pool with LPs to protect and real trading
 MIN_TRADERS = 30  # daily buyers + sellers: spam pools show inflated TVL with a handful of wallets
 MIN_MEDIAN_MOVE_BPS = 30  # price discovery, not a stablecoin or a tokenized stock
-MAX_CANDIDATES = 60  # most traded first: the public API allows a few calls a minute
+MAX_CANDIDATES = 120  # most traded first: the public API allows a few calls a minute
 WEIGHTS = {"lp_gap": 0.35, "trend": 0.20, "tvl": 0.20, "turnover": 0.10, "reach": 0.15}
 GT_LISTS = [f"networks/base/{kind}?page={p}" for kind in ("new_pools", "trending_pools") for p in range(1, 11)] + \
-           [f"networks/base/pools?sort=h24_tx_count_desc&page={p}" for p in range(1, 11)]
+           [f"networks/base/pools?sort={key}&page={p}" for key in ("h24_tx_count_desc", "h24_volume_usd_desc") for p in range(1, 11)]
 
 
 def revert_pools():
@@ -72,6 +73,16 @@ def pairs():
                                 volume=vol, fee_apr=vol * float(fee[1]) * 365 / tvl if fee and tvl else None,
                                 source="GeckoTerminal estimate", created=gt.ts(a["pool_created_at"]),
                                 traders=(tx.get("buyers") or 0) + (tx.get("sellers") or 0)))
+    return out
+
+
+def traders_of(pools):
+    """Daily buyers + sellers per pool address, 30 pools a call."""
+    out = {}
+    for i in range(0, len(pools), 30):
+        for p in gt.get(f"networks/base/pools/multi/{','.join(pools[i:i + 30])}").get("data", []):
+            tx = p["attributes"]["transactions"]["h24"]
+            out[p["attributes"]["address"].lower()] = (tx.get("buyers") or 0) + (tx.get("sellers") or 0)
     return out
 
 
@@ -126,9 +137,13 @@ def main():
         if p["tvl"] >= MIN_TVL and p["volume"] >= MIN_VOLUME and (p["token"] not in best or p["tvl"] > best[p["token"]]["tvl"]):
             best[p["token"]] = p
     print(f"{len(best)} tokens with a pool against ETH or USDC of ${MIN_TVL:,}+ TVL and ${MIN_VOLUME:,}+ volume", file=sys.stderr)
-    young = sorted((p for t, p in best.items() if (now - oldest[t]) / 86400 <= MAX_AGE_DAYS  # any older pool rules it out
-                    and not t.startswith(tuple(gt.TRACKERS)) and traders.get(t, MIN_TRADERS) >= MIN_TRADERS),
-                   key=lambda p: (-traders.get(p["token"], 0), -p["tvl"]))  # most traded first; unlisted on GeckoTerminal last
+    young = [p for t, p in best.items() if (now - oldest[t]) / 86400 <= MAX_AGE_DAYS  # any older pool rules it out
+             and not t.startswith(tuple(gt.TRACKERS))]
+    for pool, n in traders_of([p["pool"] for p in young if p["token"] not in traders]).items():
+        for p in young:
+            if p["pool"] == pool:
+                traders[p["token"]] = n
+    young = sorted((p for p in young if traders.get(p["token"], 0) >= MIN_TRADERS), key=lambda p: -traders[p["token"]])
     print(f"{len(young)} have no known pool older than {MAX_AGE_DAYS} days; checking the {MAX_CANDIDATES} most traded", file=sys.stderr)
     best = {p["token"]: p for p in young[:MAX_CANDIDATES]}
     rows = []
@@ -146,16 +161,19 @@ def main():
         s = price_stats(closes)
         if s["median_move_bps"] < MIN_MEDIAN_MOVE_BPS:
             continue
+        reach = links(tok)
+        if not any(reach.values()):  # no way to reach the team
+            continue
         fee_apr = p["fee_apr"] / 100 if p["fee_apr"] is not None else None
         rows.append({"token": tok, "symbol": symbol, "name": name, "quote": p["quote"], "pool": p["pool"], "dex": p["dex"],
                      "launched": time.strftime("%Y-%m-%d", time.gmtime(launched)), "age_days": round((now - launched) / 86400, 1),
                      "tvl": round(p["tvl"]), "volume": round(p["volume"]), "fee_apr": fee_apr, "fee_source": p["source"],
-                     **{k: round(v, 4) for k, v in s.items()}, **links(tok)})
+                     **{k: round(v, 4) for k, v in s.items()}, **reach})
         print(f"{symbol}: {rows[-1]['age_days']}d, tvl {p['tvl']:,.0f}, lvr {s['lvr_apr']:.0%}", file=sys.stderr)
     for r in rows:  # with no known fee APR the gap is unknown, and ranks last
         r["lp_gap"] = round(r["lvr_apr"] - r["fee_apr"], 4) if r["fee_apr"] is not None else None
         r["turnover"] = r["volume"] / r["tvl"]
-        r["reach"] = 0.5 * bool(r["x"]) + 0.3 * bool(r["telegram"]) + 0.2 * bool(r["website"])
+        r["reach"] = 0.4 * bool(r["x"]) + 0.25 * bool(r["telegram"]) + 0.2 * bool(r["website"]) + 0.15 * bool(r["discord"])
     ranks = {k: pct_ranks([math.log(r[k]) if k == "tvl" else -math.inf if r[k] is None else r[k] for r in rows]) for k in WEIGHTS}
     for i, r in enumerate(rows):
         r["fit"] = round(100 * sum(w * ranks[k][i] for k, w in WEIGHTS.items()))
