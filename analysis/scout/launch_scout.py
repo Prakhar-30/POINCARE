@@ -47,15 +47,16 @@ def revert_pools():
 
 
 def pairs():
-    """(token, quote, pool, dex, tvl, volume, fee APR in % or None, source) for every ETH/USDC pool. Revert's fee
-    APR where it indexes the pool, else 24h volume at the fee tier GeckoTerminal puts in the pool's name."""
+    """(token, quote, pool, dex, tvl, volume, fee APR in % or None, source, daily traders) for every ETH/USDC pool.
+    Revert's fee APR where it indexes the pool (zero for dynamic-fee pools, so unknown), else 24h volume at the fee
+    tier GeckoTerminal puts in the pool's name."""
     out = []
     for r in revert_pools():
         a, b = r["token0"].lower(), r["token1"].lower()
         if (a in QUOTES) != (b in QUOTES):
             tok, q = (b, a) if a in QUOTES else (a, b)
             out.append(dict(token=tok, quote=QUOTES[q], pool=r["address"].lower(), dex=r["exchange"], tvl=r["pool_tvl"] or 0,
-                            volume=r["pool_volume"] or 0, fee_apr=r["pool_fees_apr"], source="Revert", created=r["pool_age"],
+                            volume=r["pool_volume"] or 0, fee_apr=r["pool_fees_apr"] or None, source="Revert", created=r["pool_age"],
                             traders=None))
     for path in GT_LISTS:
         d = gt.get(f"{path}&include=base_token,quote_token")
