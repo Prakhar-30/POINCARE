@@ -20,8 +20,9 @@ import {PoincareLaunchConfig} from "./PoincareLaunchConfig.sol";
 ///         owner, meant to be a timelock behind a multisig) sets the protocol cut and recipient,
 ///         and the guardian (meant to be the multisig) lists tokens and can pause a pool in an
 ///         emergency; resuming one takes governance. Neither can touch pricing or LP funds, and
-///         withdrawals are never paused: the hook enforces both. Listing keeps tokens the hook cannot account for
-///         (fee-on-transfer, rebasing) and impostors out of pools that carry the Poincaré name.
+///         withdrawals are never paused: the hook enforces both. Listing keeps tokens the hook
+///         cannot account for (fee-on-transfer, rebasing) and impostors out of pools that carry
+///         the Poincaré name.
 contract PoincareLaunchFactory is Ownable2Step {
     /// @dev What `createPool` deploys: the hook's creation code, in pieces because it is larger
     ///      than one contract may be (EIP-170), each behind a STOP byte so a call to it does

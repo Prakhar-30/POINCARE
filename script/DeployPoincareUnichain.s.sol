@@ -90,11 +90,13 @@ contract DemoFaucet {
 ///         Deploys: mock WETH + mock USDC -> mines & deploys PoincareHook with the correct
 ///         permission flags -> initialises the v4 pool -> seeds hook-owned liquidity at a
 ///         3000 USDC/WETH price. Writes every address to deployments/unichain-sepolia.json so
-///         the frontend can pick them up.
+///         the frontend can pick them up. With WETH, USDC and FAUCET set it reuses those demo
+///         tokens instead, so wallets keep their balances across a redeploy.
 ///
-///         Run (key passed inline, never committed):
-///           PRIVATE_KEY=0x... forge script script/DeployPoincareUnichain.s.sol:DeployPoincareUnichain \
-///             --rpc-url unichain_sepolia --broadcast
+///         Run (key passed inline, never committed; the deploy profile keeps init code in limits):
+///           [WETH=0x... USDC=0x... FAUCET=0x...] [PROTOCOL_RECIPIENT=0x...] FOUNDRY_PROFILE=deploy \
+///           forge script script/DeployPoincareUnichain.s.sol:DeployPoincareUnichain \
+///             --rpc-url unichain_sepolia --private-key $PK --broadcast
 contract DeployPoincareUnichain is Script {
     using PoolIdLibrary for PoolKey;
 
@@ -150,8 +152,9 @@ contract DeployPoincareUnichain is Script {
     //                     one-block version now loses the attacker money. Four-year replay
     //                     (GammaFourYear, test_v2_controls / test_v2_byYear): LP value
     //                     +71 bps, ahead in every year, flow retained 31.2% -> 28.8%.
-    //   FLIP_GUARD        required by the constructor whenever the fall rate binds: this is
-    //                     the fix SFS-Labs suggested for N-1 (relabel only at kappaMin).
+    //   FLIP_GUARD        required by the constructor whenever the fall rate binds. First the
+    //                     fix SFS-Labs suggested for N-1; since the 2026-12 internal audit it
+    //                     keeps one kappa per side, each stepped on its own evidence.
     //   FEE_FLOOR 5 bps   the vol fee never drops below 0.05%, so a sandwich inside a
     //                     trader's slippage is never free when realized volatility is ~0.
     //   LP_LOCK 10        freshly minted LP shares cannot be burned or moved for 10 blocks
@@ -162,10 +165,10 @@ contract DeployPoincareUnichain is Script {
     uint256 constant FEE_FLOOR = 5e14;
     uint256 constant LP_LOCK_BLOCKS = 10;
 
-    // v3 protocol revenue (covered by neither review): 10% of the spread and of the vol fee,
-    // the smallest nonzero cut Uniswap v3's protocol fee allows. The hook caps both at 25%.
-    uint16 constant PROTOCOL_SPREAD_SHARE_BPS = 1_000;
-    uint16 constant PROTOCOL_FEE_SHARE_BPS = 1_000;
+    // v3 protocol revenue (covered by neither review): 0.3% of the spread and none of the vol
+    // fee. The hook caps both at 25%.
+    uint16 constant PROTOCOL_SPREAD_SHARE_BPS = 30;
+    uint16 constant PROTOCOL_FEE_SHARE_BPS = 0;
 
     // 1000 WETH : 3,000,000 USDC -> implied price 3000
     uint256 constant WETH_SEED = 1000e18;
@@ -195,9 +198,7 @@ contract DeployPoincareUnichain is Script {
     }
 
     function _deployAll(IPoolManager pm) internal returns (Deployment memory d) {
-        DemoERC20 weth = new DemoERC20("Poincare Wrapped Ether", "WETH");
-        DemoERC20 usdc = new DemoERC20("Poincare USD Coin", "USDC");
-        DemoFaucet faucet = new DemoFaucet(weth, usdc);
+        (DemoERC20 weth, DemoERC20 usdc, address faucet) = _demoTokens();
         weth.mint(msg.sender, WETH_SEED * 1000); // plenty left over for trading/faucet
         usdc.mint(msg.sender, USDC_SEED * 1000);
 
@@ -237,12 +238,30 @@ contract DeployPoincareUnichain is Script {
             address(pm),
             address(hook),
             address(lens),
-            address(faucet),
+            faucet,
             address(weth),
             address(usdc),
             Currency.unwrap(c0),
             Currency.unwrap(c1)
         );
+    }
+
+    /// @dev The demo tokens and faucet named by WETH, USDC and FAUCET, or fresh ones.
+    function _demoTokens() internal returns (DemoERC20 weth, DemoERC20 usdc, address faucet) {
+        weth = DemoERC20(vm.envOr("WETH", address(0)));
+        usdc = DemoERC20(vm.envOr("USDC", address(0)));
+        faucet = vm.envOr("FAUCET", address(0));
+        if (address(weth) != address(0)) {
+            DemoFaucet f = DemoFaucet(faucet);
+            require(
+                address(f.weth()) == address(weth) && address(f.usdc()) == address(usdc),
+                "faucet does not drip these tokens"
+            );
+            return (weth, usdc, faucet);
+        }
+        weth = new DemoERC20("Poincare Wrapped Ether", "WETH");
+        usdc = new DemoERC20("Poincare USD Coin", "USDC");
+        faucet = address(new DemoFaucet(weth, usdc));
     }
 
     /// @dev The same config the deploy uses, readable from tests so the on-chain parameter
@@ -316,7 +335,8 @@ contract DeployPoincareUnichain is Script {
         vm.serializeAddress(o, "currency0", d.currency0);
         vm.serializeAddress(o, "currency1", d.currency1);
         vm.serializeUint(o, "tickSpacing", uint256(60));
-        string memory json = vm.serializeUint(o, "fee", uint256(LPFeeLibrary.DYNAMIC_FEE_FLAG));
+        vm.serializeUint(o, "fee", uint256(LPFeeLibrary.DYNAMIC_FEE_FLAG));
+        string memory json = vm.serializeUint(o, "deployBlock", block.number);
         vm.writeJson(json, "./deployments/unichain-sepolia.json");
     }
 }

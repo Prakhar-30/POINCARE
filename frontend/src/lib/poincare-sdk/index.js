@@ -2063,15 +2063,16 @@ var UNICHAIN_SEPOLIA = {
   rpcUrl: "https://sepolia.unichain.org",
   explorer: "https://sepolia.uniscan.xyz",
   poolManager: getAddress("0x00B036B58a818B1BC34d502D3fE730Db729e62AC"),
-  hook: getAddress("0x89A520e7faEd35CB6F89b0040F5Bc5ADe035Aa88"),
-  lens: getAddress("0xe685a9e01a46f6ff581ffbd6b409e1cef4ab2fa2"),
+  hook: getAddress("0x50060b3dCcDD222767aAdeAAB324343f7C746A88"),
+  lens: getAddress("0x58D20C4deC23498A369109BccbeE2D2559B7D4bd"),
   router: getAddress("0x9cD2b0a732dd5e023a5539921e0FD1c30E198Dba"),
   usdc: getAddress("0x1b4034D6C443Eff3D2e9051A08147eF9eD8EBc70"),
   weth: getAddress("0x26b5D554c8118F247d5FA8a469Ff3a3d3084A449"),
-  deployBlock: 66190311n,
+  deployBlock: 70529644n,
   /** deployments/unichain-sepolia-dca.json */
-  dca: getAddress("0x1E2ad927D95F284fB588eAA3f56D031f92AAe50a"),
-  dcaDeployBlock: 67080020n
+  dca: getAddress("0xd04B1e9aeF69ab0475309C1fd17E650dFdb02aF1"),
+  dcaDeployBlock: 70529689n,
+  dcaMinSlice: { usdc: 10n ** 18n, weth: 5n * 10n ** 14n }
 };
 function withDca(dep, dca, dcaDeployBlock) {
   return { ...dep, dca: getAddress(dca), dcaDeployBlock };

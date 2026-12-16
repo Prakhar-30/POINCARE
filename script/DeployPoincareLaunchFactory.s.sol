@@ -13,8 +13,8 @@ import {PoincareGovernance} from "./SetupPoincareGovernance.s.sol";
 /// @title DeployPoincareLaunchFactory: the launch factory, governed from the start
 /// @notice Deploys the factory and hands it over in the same run, so the deployer keeps no role:
 ///         - native ETH plus every address in QUOTES (WETH, USDC, ...) can be paired against;
-///         - new pools send 10% of the fee and of the spread to PROTOCOL_RECIPIENT (the Safe by
-///           default), the smallest cut Uniswap's protocol fee allows;
+///         - new pools send 0.3% of the spread, and none of the fee, to PROTOCOL_RECIPIENT (the
+///           Safe by default);
 ///         - the Safe is the guardian: it lists tokens and can pause a pool at once;
 ///         - a timelock run by the Safe owns the factory, so a change to the cut, the recipient,
 ///           the quotes or the guardian is public for TIMELOCK_DELAY before it applies.
@@ -25,7 +25,8 @@ import {PoincareGovernance} from "./SetupPoincareGovernance.s.sol";
 ///   FOUNDRY_PROFILE=deploy forge script script/DeployPoincareLaunchFactory.s.sol \
 ///     --rpc-url unichain_sepolia --private-key $PK --broadcast
 contract DeployPoincareLaunchFactory is Script, PoincareGovernance {
-    uint16 internal constant SHARE_BPS = 1_000;
+    uint16 internal constant SPREAD_SHARE_BPS = 30;
+    uint16 internal constant FEE_SHARE_BPS = 0;
 
     function run() external returns (PoincareLaunchFactory factory, TimelockController timelock) {
         address safe = vm.envAddress("SAFE");
@@ -58,7 +59,7 @@ contract DeployPoincareLaunchFactory is Script, PoincareGovernance {
         for (uint256 i; i < quotes.length; ++i) {
             factory.setQuote(Currency.wrap(quotes[i]), true);
         }
-        factory.setDefaultRevenue(recipient, SHARE_BPS, SHARE_BPS);
+        factory.setDefaultRevenue(recipient, SPREAD_SHARE_BPS, FEE_SHARE_BPS);
         factory.setGuardian(safe);
         timelock = _toTimelock(factory, safe, delay, self);
         require(factory.owner() == address(timelock), "handover");

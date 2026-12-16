@@ -20,7 +20,7 @@
  *
  * Deploy:
  *   supabase functions deploy record --no-verify-jwt
- *   supabase secrets set RECORD_ALLOWED_HOOKS=0x89a520e7faed35cb6f89b0040f5bc5ade035aa88
+ *   supabase secrets set RECORD_ALLOWED_HOOKS=0x50060b3dccdd222767aadeaab324343f7c746a88
  *   supabase secrets set RECORD_USDC=0x1b4034d6c443eff3d2e9051a08147ef9ed8ebc70 RECORD_WETH=0x26b5d554c8118f247d5fa8a469ff3a3d3084a449
  *     # optional: RECORD_RPC_URL=https://<dedicated provider>,https://sepolia.unichain.org
  *     #   (comma-separated, tried in turn; defaults to the public Unichain Sepolia RPC alone)

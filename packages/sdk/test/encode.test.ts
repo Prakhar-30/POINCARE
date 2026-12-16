@@ -46,7 +46,7 @@ describe("transaction builders", () => {
 
   it("refuses to build DCA transactions where the contract is not deployed", () => {
     expect(() => buildCancelTx({ ...UNICHAIN_SEPOLIA, dca: undefined }, 1n)).toThrow(DcaNotDeployedError);
-    expect(UNICHAIN_SEPOLIA.dca).toBe("0x1E2ad927D95F284fB588eAA3f56D031f92AAe50a"); // shipped default
+    expect(UNICHAIN_SEPOLIA.dca).toBe("0xd04B1e9aeF69ab0475309C1fd17E650dFdb02aF1"); // shipped default
   });
 });
 

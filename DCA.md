@@ -18,9 +18,10 @@ like any other user.
 | App | Trade screen, Market / DCA switch + DCA tab | Create, watch, pause / resume / edit and cancel orders |
 | Docs | `/docs` on the site (`frontend/src/pages/Docs.tsx`) | The SDK, MCP server and HTTP API on one page |
 
-**Live on Unichain Sepolia:** PoincareDCA [`0x1E2ad927D95F284fB588eAA3f56D031f92AAe50a`](https://sepolia.uniscan.xyz/address/0x1E2ad927D95F284fB588eAA3f56D031f92AAe50a)
-(block 67080020, source verified on Blockscout). Owner `0x49aB…52aC`, keeper `0x813E…Bcbb`. The SDK ships this
-address as its default; `deployments/unichain-sepolia-dca.json` is the record.
+**Live on Unichain Sepolia:** PoincareDCA [`0xd04B1e9aeF69ab0475309C1fd17E650dFdb02aF1`](https://sepolia.uniscan.xyz/address/0xd04B1e9aeF69ab0475309C1fd17E650dFdb02aF1)
+(block 70529689, bound to hook `0x5006…6A88`). Ownership is offered to the Safe `0x2f27…5F9F`, keeper `0x813E…Bcbb`,
+minimum slice 1 USDC / 0.0005 WETH. The SDK ships this address as its default;
+`deployments/unichain-sepolia-dca.json` is the record.
 
 ## The order
 

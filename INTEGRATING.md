@@ -17,8 +17,8 @@ Use the Lens if either matters to you; use `V4Quoter` if neither does.
 
 | | Unichain Sepolia (chain 1301) |
 |---|---|
-| Hook | `0x89A520e7faEd35CB6F89b0040F5Bc5ADe035Aa88` |
-| **Lens (quote here)** | `0xe685a9e01a46f6ff581ffbd6b409e1cef4ab2fa2` |
+| Hook | `0x50060b3dCcDD222767aAdeAAB324343f7C746A88` |
+| **Lens (quote here)** | `0x58D20C4deC23498A369109BccbeE2D2559B7D4bd` |
 | PoolManager | `0x00B036B58a818B1BC34d502D3fE730Db729e62AC` |
 | Pool key | `currency0` = USDC, `currency1` = WETH, `fee` = `DYNAMIC_FEE_FLAG`, `tickSpacing` = 60 |
 

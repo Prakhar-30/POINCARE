@@ -405,8 +405,8 @@ happens, the app, the SDK defaults and every address in this file point at the r
 **Protocol revenue (a fee switch).** The owner sets two shares, each at most
 `MAX_PROTOCOL_SHARE_BPS = 2,500` (25%, the largest protocol cut Uniswap v3 allows):
 `protocolFeeShareBps` of the vol fee, taken in the input token, and `protocolSpreadShareBps` of
-the trend spread, taken in the output token. Both are 0 until set; the deploy script sets 1,000
-each (10%, Uniswap v3's smallest non-zero setting).
+the trend spread, taken in the output token. Both are 0 until set; the deploy scripts set 30
+on the spread (0.3%) and 0 on the fee.
 
 The cut is booked in `_settleReserves`. Pricing runs exactly as before and now also returns the
 spread amount it charged (`AsymmetricCurve.swapExactInPriced` / `swapExactOutPriced`). The LP
@@ -644,6 +644,11 @@ pools trading; a later `setProtocolRecipient` redirects only future revenue; sev
 one block share the block's κ; a run of volatile blocks raises σ̂ and blunts the detector for a
 while, which the manipulation suite prices.
 
+**Attack after round 2.** The same campaign on the fixed code, with the round-2 tests added:
+four seeds × 1,500 runs × depth 200, fuzz tests at 10,000 runs. 48 suite runs, 368 tests, all
+84 invariant runs at 300,000 calls with 0 reverts, no failure. The full default suite then
+passed (379 tests) before the contracts above were deployed from this code.
+
 ### Tests
 
 `test/launch/LaunchFactory.t.sol` (12): the blueprints, a launch pool's setting, owner and
@@ -657,22 +662,29 @@ open a pool, reserves exactly as deposited.
 
 ## Existing coverage
 
-360 passing Foundry tests in the default suite: unit, fuzz, invariant (solvency, no value creation; 4 invariants x 128k randomized calls in each of two flavours, 0 reverts), adversarial manipulation simulations (fake-trend attacks must cost more than the spread advantage returns), both regression suites above, the DCA suite, and the v2 suites: `test/V2Hardening.t.sol` (20), `test/dca/PoincareDCAV2.t.sol` (12), three v2 pins in `DeployedConfig.t.sol`, and a v2 invariant flavour (5 invariants x 128k calls, 0 reverts). The 275 tests that existed before v2 all still pass; three were adjusted for it: one config pin renamed (`test_riseRateNeverBinds`), the DCA constructor's two new minimums (passed as 0), and one DCA edit test that now asserts the post-edit spacing. v3 adds 23: `test/V3RevenueAndPause.t.sol` (9), `test/GovernanceSetup.t.sol` (4), three DCA lock tests, two curve fuzz tests for the spread amount, a revenue-on gas measurement, and a revenue invariant flavour (4 invariants x 128k calls with both shares at the 25% cap and collections mixed in, 0 reverts). The launch setting (`src/periphery/PoincareLaunchConfig.sol`) adds 8: the manipulation suite re-run on it (3), its pin to the backtest variant, and the four launch-replay parts, which pass without running unless `POINCARE_LAUNCH=1`. The launch factory adds 12 (*Launch pools*). Every earlier test still passes; the edits they needed are mechanical: the hook's constructor takes an owner, the priced curve functions return one more value, and the invariant suite now checks claims against a ledger that includes collections. The fork simulations (including quote-versus-execution through the canonical router, `FOUNDRY_PROFILE=fork`) need a Sepolia RPC and run separately.
+379 passing Foundry tests in the default suite: unit, fuzz, invariant (solvency, no value creation; 4 invariants x 128k randomized calls in each of two flavours, 0 reverts), adversarial manipulation simulations (fake-trend attacks must cost more than the spread advantage returns), both regression suites above, the DCA suite, and the v2 suites: `test/V2Hardening.t.sol` (20), `test/dca/PoincareDCAV2.t.sol` (12), three v2 pins in `DeployedConfig.t.sol`, and a v2 invariant flavour (5 invariants x 128k calls, 0 reverts). The 275 tests that existed before v2 all still pass; three were adjusted for it: one config pin renamed (`test_riseRateNeverBinds`), the DCA constructor's two new minimums (passed as 0), and one DCA edit test that now asserts the post-edit spacing. v3 adds 23: `test/V3RevenueAndPause.t.sol` (9), `test/GovernanceSetup.t.sol` (4), three DCA lock tests, two curve fuzz tests for the spread amount, a revenue-on gas measurement, and a revenue invariant flavour (4 invariants x 128k calls with both shares at the 25% cap and collections mixed in, 0 reverts). The launch setting (`src/periphery/PoincareLaunchConfig.sol`) adds 8: the manipulation suite re-run on it (3), its pin to the backtest variant, and the four launch-replay parts, which pass without running unless `POINCARE_LAUNCH=1`. The launch factory adds 12 (*Launch pools*), and the 2026-12 internal audit 19 more: the attack campaign, the pre-arm P&L, and a regression test for each fixed finding and lead. Every earlier test still passes; the edits they needed are mechanical: the hook's constructor takes an owner, the priced curve functions return one more value, and the invariant suite now checks claims against a ledger that includes collections. The fork simulations (including quote-versus-execution through the canonical router, `FOUNDRY_PROFILE=fork`) need a Sepolia RPC and run separately.
 
 ## Deployment
 
-Testnet only. Current deployment: Unichain Sepolia (chain id 1301), hook
-`0x89A520e7faEd35CB6F89b0040F5Bc5ADe035Aa88`, Lens `0xe685a9e01a46f6ff581ffbd6b409e1cef4ab2fa2`,
-from block 66190311 (26 October 2026). This is the build carrying every fix from the 2026-10
-independent scoped review above, merged to `main` in PR #1. On chain: the hook is bound to the
-USDC/WETH dynamic-fee pool (tick spacing 60) it was pinned to, its `initializer` is the deployer,
-and it is seeded at 3,000,000 USDC : 1,000 WETH. Earlier builds ran there from 3 July,
-19 July and 18 September 2026 (block 62883477, hook `0xa5ABa524…AAa88`, which predates these
-fixes). Not on mainnet; no live funds at risk.
+Testnet only. Current deployment: Unichain Sepolia (chain id 1301), from block 70529644
+(16 December 2026), carrying v2, v3 and every fix from the 2026-12 internal audit; neither
+external review covers those changes. Hook `0x50060b3dCcDD222767aAdeAAB324343f7C746A88`, Lens
+`0x58D20C4deC23498A369109BccbeE2D2559B7D4bd`, PoincareDCA
+`0xd04B1e9aeF69ab0475309C1fd17E650dFdb02aF1`, launch factory
+`0x571426c6DE5231931FddC39388748842Ade8BaD9`. On chain: the hook is bound to the USDC/WETH
+dynamic-fee pool (tick spacing 60), seeded at 3,000,000 USDC : 1,000 WETH, and takes 0.3% of
+the spread and none of the fee. Governance, read back from the chain after the deploy: the Safe
+`0x2f27C36B07577c7d3cA1AD15829F82eC8a805F9F` is guardian and revenue recipient for the hook and
+the factory; the hook is owned by timelock `0xF51Bb4FE7E56eC0384633904db2Abea7dCB1dF21` and the
+factory by timelock `0xbA28C344ea69164a2fb8Df6bAeCE7C2340B3e44b`, each with a two-day delay and
+the Safe as its only proposer and executor; the DCA is offered to the Safe (pending
+`acceptOwnership`); the deployer holds no role.
 
-The live hook, Lens and DCA are the reviewed build: none of the v2 or v3 changes above is
-deployed. The next version will be a new hook, Lens, pool and DCA at new addresses, and this
-section will list them.
+The reviewed build (every fix from the 2026-10 independent scoped review, merged to `main` in
+PR #1) ran from block 66190311 (26 October 2026) at hook
+`0x89A520e7faEd35CB6F89b0040F5Bc5ADe035Aa88`; LPs still in it can withdraw from the app, as its
+withdrawals were never pausable. Earlier builds ran from 3 July, 19 July and 18 September 2026
+(block 62883477, hook `0xa5ABa524…AAa88`). Not on mainnet; no live funds at risk.
 
 ## Contact
 

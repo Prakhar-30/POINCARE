@@ -73,14 +73,21 @@ Data, pools compared, scoring, fairness controls, limits and commands to reprodu
 ## Deployment
 
 Unichain Sepolia (chain 1301), on the canonical v4 `PoolManager`
-`0x00B036B58a818B1BC34d502D3fE730Db729e62AC`, deployed at block 66190311 (26 October 2026).
+`0x00B036B58a818B1BC34d502D3fE730Db729e62AC`, deployed at block 70529644 (16 December 2026),
+with every change through the 2026-12 internal audit.
 
 | Contract | Address |
 |---|---|
-| Hook | `0x89A520e7faEd35CB6F89b0040F5Bc5ADe035Aa88` |
-| Lens (view quoter) | `0xe685a9e01a46f6ff581ffbd6b409e1cef4ab2fa2` |
+| Hook | `0x50060b3dCcDD222767aAdeAAB324343f7C746A88` |
+| Lens (view quoter) | `0x58D20C4deC23498A369109BccbeE2D2559B7D4bd` |
+| PoincareDCA | `0xd04B1e9aeF69ab0475309C1fd17E650dFdb02aF1` |
+| Launch factory | `0x571426c6DE5231931FddC39388748842Ade8BaD9` |
+| Safe (guardian, revenue) | `0x2f27C36B07577c7d3cA1AD15829F82eC8a805F9F` |
+| Timelock (owns the hook) | `0xF51Bb4FE7E56eC0384633904db2Abea7dCB1dF21` |
+| Timelock (owns the factory) | `0xbA28C344ea69164a2fb8Df6bAeCE7C2340B3e44b` |
 
-Full record: [`deployments/unichain-sepolia.json`](./deployments/unichain-sepolia.json).
+Full record: [`deployments/unichain-sepolia.json`](./deployments/unichain-sepolia.json) and
+[`deployments/unichain-sepolia-dca.json`](./deployments/unichain-sepolia-dca.json).
 
 ## Security
 
@@ -97,12 +104,12 @@ testing: the trend spread winds down over several blocks instead of switching of
 small minimum fee in quiet markets, a short lock on new deposits against same-block liquidity
 sniping, and a DCA that will not fill right after someone moves the price against it in the same
 block. They touch two of the seven reviewed files (the hook and one library) and the DCA, so
-**neither review covers them**. They are in the source with their own tests, not deployed yet.
+**neither review covers them**. They are in the source with their own tests and live on testnet.
 What each change means for each review finding: [`SECURITY.md`](./SECURITY.md#changes-after-the-reviews-v2-hardening).
 
-**Protocol revenue and emergency pause (v3, also not reviewed or deployed).** The protocol can
-take a share of the fee and spread that traders already pay, capped at 25% and set to 10% at
-deploy; LPs keep the rest, and no trader pays more for it. An owner (meant to be a timelock
+**Protocol revenue and emergency pause (v3, also not reviewed).** The protocol can take a
+share of the fee and spread that traders already pay, capped at 25%; the deploy takes 0.3% of
+the spread and none of the fee; LPs keep the rest, and no trader pays more for it. An owner (meant to be a timelock
 behind a multisig) or a guardian can pause swaps and deposits in an emergency; resuming takes
 the timelock, so it is public in advance. Withdrawals are never paused. There is no upgrade path: in an incident the pool is paused, LPs withdraw, and a
 fixed version launches at a new address. Details:

@@ -34,7 +34,7 @@ protocol share of the fee and spread, and an emergency pause that never blocks w
 ## Run it
 
 ```bash
-forge test                      # 360 tests: unit, fuzz, invariant, manipulation, calibration, regression, DCA, v2, v3, launch
+forge test                      # 379 tests: unit, fuzz, invariant, manipulation, calibration, regression, DCA, v2, v3, launch
 FOUNDRY_PROFILE=fork forge test --match-path "test/sim/Fork*.t.sol"
                                 # 6 more, against a live Sepolia fork: quote-vs-execution
                                 # through the CANONICAL router. Needs SEPOLIA_RPC.
@@ -125,11 +125,13 @@ Unichain Sepolia (chain id 1301), testnet only:
 
 | | |
 |---|---|
-| Hook | [`0x89A520e7faEd35CB6F89b0040F5Bc5ADe035Aa88`](https://sepolia.uniscan.xyz/address/0x89A520e7faEd35CB6F89b0040F5Bc5ADe035Aa88) |
-| Lens | `0xe685a9e01a46f6ff581ffbd6b409e1cef4ab2fa2` |
+| Hook | [`0x50060b3dCcDD222767aAdeAAB324343f7C746A88`](https://sepolia.uniscan.xyz/address/0x50060b3dCcDD222767aAdeAAB324343f7C746A88) (v2, v3 and the 2026-12 internal audit's fixes, none covered by either review) |
+| Lens | `0x58D20C4deC23498A369109BccbeE2D2559B7D4bd` |
 | PoolManager | `0x00B036B58a818B1BC34d502D3fE730Db729e62AC` (canonical v4) |
-| Deployed | block 66190311 (26 October 2026) |
-| PoincareDCA | [`0x1E2ad927D95F284fB588eAA3f56D031f92AAe50a`](https://sepolia.uniscan.xyz/address/0x1E2ad927D95F284fB588eAA3f56D031f92AAe50a) (block 67080020; periphery, not covered by either review, see [`DCA.md`](./DCA.md)) |
+| Deployed | block 70529644 (16 December 2026) |
+| PoincareDCA | [`0xd04B1e9aeF69ab0475309C1fd17E650dFdb02aF1`](https://sepolia.uniscan.xyz/address/0xd04B1e9aeF69ab0475309C1fd17E650dFdb02aF1) (periphery, not covered by either review, see [`DCA.md`](./DCA.md)) |
+| Launch factory | `0x571426c6DE5231931FddC39388748842Ade8BaD9` |
+| Reviewed build | hook `0x89A520e7faEd35CB6F89b0040F5Bc5ADe035Aa88`, from block 66190311 (26 October 2026) |
 | App | [www.poincaretrade.in](https://www.poincaretrade.in) |
 
 Every sampled block emits a `DetectorSample` event carrying the full detector trace (price, `r`,

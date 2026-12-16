@@ -307,7 +307,8 @@ contract LaunchFactoryTest is PoincareTestBase {
         f.setListed(address(token), true);
         factory = f;
         PoincareHook hook = factory.createPool(address(token), quote, _salt(address(token), quote));
-        assertEq(hook.protocolFeeShareBps(), 1_000, "10% cut from the first swap");
+        assertEq(hook.protocolSpreadShareBps(), 30, "0.3% of the spread from the first swap");
+        assertEq(hook.protocolFeeShareBps(), 0, "none of the fee");
 
         vm.prank(safe);
         vm.expectRevert(abi.encodeWithSelector(Ownable.OwnableUnauthorizedAccount.selector, safe));

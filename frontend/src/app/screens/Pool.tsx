@@ -594,10 +594,11 @@ function LiqInput({ label, sub, value, onInput, error }: { label: string; sub: s
   );
 }
 
-/** "10% of the fee and the spread", or each share on its own when they differ. */
+/** "10% of the fee and the spread", or each nonzero share on its own ("0.3% of the spread"). */
 function shareText({ fee, spread }: { fee: number; spread: number }) {
-  if (fee === 0 && spread === 0) return "None";
-  return fee === spread ? `${fmtPct(fee, 0)} of the fee and the spread` : `${fmtPct(fee, 0)} of the fee, ${fmtPct(spread, 0)} of the spread`;
+  const pct = (f: number) => `${+(f * 100).toFixed(2)}%`;
+  if (fee === spread) return fee === 0 ? "None" : `${pct(fee)} of the fee and the spread`;
+  return [fee && `${pct(fee)} of the fee`, spread && `${pct(spread)} of the spread`].filter(Boolean).join(", ");
 }
 
 function Detail({ label, value, strong }: { label: string; value: ReactNode; strong?: boolean }) {

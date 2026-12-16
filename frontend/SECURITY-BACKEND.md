@@ -44,7 +44,7 @@ To redeploy the function (or set it up on a new project), from `frontend/`:
    npx supabase login
    npx supabase link --project-ref gogjpdgluflntcgsarhn
    npx supabase functions deploy record --no-verify-jwt
-   npx supabase secrets set RECORD_ALLOWED_HOOKS=0x89a520e7faed35cb6f89b0040f5bc5ade035aa88 \
+   npx supabase secrets set RECORD_ALLOWED_HOOKS=0x50060b3dccdd222767aadeaab324343f7c746a88 \
      RECORD_USDC=0x1b4034d6c443eff3d2e9051a08147ef9ed8ebc70 RECORD_WETH=0x26b5d554c8118f247d5fa8a469ff3a3d3084a449 \
      RECORD_ALLOWED_ORIGINS=https://www.poincaretrade.in,https://poincaretrade.in,https://poincare-beta.vercel.app
    # optional, recommended: a dedicated RPC first, the public one as fallback
