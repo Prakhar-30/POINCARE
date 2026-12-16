@@ -25,7 +25,6 @@ PLAIN_FEES = [p for p in ls.PLAIN]  # the fixed-fee frontier for the matched-cos
 # app light theme
 INK, SUB, FAINT, LINE = "#17151f", "#5b566c", "#6b6680", "rgba(23,21,31,0.09)"
 LAV, LAV_INK, TINT, TINT_SOFT = "#6f68c8", "#5a52b5", "#e3defa", "#f4f2fd"
-BASE_GREY = "#9d98b8"  # context grey for the plain-pool baseline (identity also carried by labels)
 UP_INK, HONEY_INK = "#39775f", "#906117"
 
 
@@ -99,48 +98,23 @@ def ticks(hi, n=5):
 
 # ------------------------------------------------------------------ charts (static SVG)
 
-def dumbbell(c):
-    """LVR per token, plain 1% (grey) against Poincaré (lavender), sorted by the plain pool's LVR."""
-    c = sorted(c, key=lambda x: -x["lvr_b"])
-    top, left, right, w = 34, 92, 74, 640
-    row = min(26, 600 / len(c))
-    h = top + row * len(c) + 30
-    hi = max(max(x["lvr_b"], x["lvr_p"]) for x in c) * 100
-    tk = ticks(hi)
-    span = tk[-1]
-    X = lambda v: left + (w - left - right) * v / span
-    s = [f'<svg viewBox="0 0 {w} {h}" width="100%" role="img" aria-label="LVR per token, plain 1% pool against the Poincaré launch pool">']
-    for v in tk:
-        x = X(v)
-        s.append(f'<line x1="{x:.1f}" y1="{top - 8}" x2="{x:.1f}" y2="{h - 26}" stroke="{LINE}" stroke-width="1"/>')
-        s.append(f'<text x="{x:.1f}" y="{h - 10}" class="ax" text-anchor="middle">{v:g}%</text>')
-    s.append(f'<text x="{w - right + 10}" y="{top - 14}" class="ax" text-anchor="start">LVR cut</text>')
+def cut_bars(c, title):
+    """LVR cut per token against one baseline: one series, bars from zero, value labels at the ends."""
+    w, left, top, bh, gap = 300, 64, 26, 16, 9
+    h = top + len(c) * (bh + gap) + 16
+    span = ticks(max(x["red"] for x in c) * 100, 4)[-1]
+    X = lambda v: (w - left - 40) * v / span
+    s = [f'<svg viewBox="0 0 {w} {h}" width="100%" role="img" aria-label="{esc(title)}">',
+         f'<text x="0" y="12" class="lbl" style="font-weight:600">{esc(title)}</text>']
+    for v in ticks(span, 4):
+        x = left + X(v)
+        s.append(f'<line x1="{x:.1f}" y1="{top - 4}" x2="{x:.1f}" y2="{h - 14}" stroke="{LINE}"/>')
+        s.append(f'<text x="{x:.1f}" y="{h - 2}" class="ax" text-anchor="middle">{v:g}%</text>')
     for i, x in enumerate(c):
-        y = top + row * i + row / 2
-        xb, xp = X(x["lvr_b"] * 100), X(x["lvr_p"] * 100)
-        s.append(f'<text x="{left - 12}" y="{y + 4:.1f}" class="lbl" text-anchor="end">{esc(x["t"]["symbol"])}</text>')
-        s.append(f'<line x1="{min(xb, xp):.1f}" y1="{y:.1f}" x2="{max(xb, xp):.1f}" y2="{y:.1f}" stroke="{TINT}" stroke-width="4" stroke-linecap="round"/>')
-        s.append(f'<circle cx="{xb:.1f}" cy="{y:.1f}" r="5" fill="{BASE_GREY}" stroke="#fff" stroke-width="2"/>')
-        s.append(f'<circle cx="{xp:.1f}" cy="{y:.1f}" r="5" fill="{LAV}" stroke="#fff" stroke-width="2"/>')
-        s.append(f'<text x="{w - right + 10}" y="{y + 4:.1f}" class="val">{pct(x["red"], 0, sign=False) if x["red"] >= 0 else pct(x["red"])}</text>')
-    s.append("</svg>")
-    return "".join(s)
-
-
-def flow_bars(by_flow):
-    """Median LVR cut against plain 1% at each flow level: one series, value labels on the bars."""
-    w, left, top, bh, gap = 330, 74, 4, 24, 10
-    h = top + len(by_flow) * (bh + gap)
-    hi = max(v for _f, v in by_flow) * 100
-    span = ticks(hi, 4)[-1]
-    X = lambda v: (w - left - 44) * v / span
-    s = [f'<svg viewBox="0 0 {w} {h}" width="100%" role="img" aria-label="Median LVR cut by trading activity">']
-    for i, (f, v) in enumerate(by_flow):
-        y = top + i * (bh + gap)
-        bw = max(X(v * 100), 2)
-        s.append(f'<text x="{left - 12}" y="{y + bh / 2 + 4}" class="lbl" text-anchor="end">{FLOW_NAME[f]}</text>')
+        y, bw = top + i * (bh + gap), max(X(x["red"] * 100), 2)
+        s.append(f'<text x="{left - 8}" y="{y + bh / 2 + 4}" class="lbl" text-anchor="end">{esc(x["t"]["symbol"])}</text>')
         s.append(f'<path d="M{left},{y} h{bw - 4:.1f} a4,4 0 0 1 4,4 v{bh - 8} a4,4 0 0 1 -4,4 h{-(bw - 4):.1f} z" fill="{LAV}"/>')
-        s.append(f'<text x="{left + bw + 8:.1f}" y="{y + bh / 2 + 4}" class="val">{pct(v)}</text>')
+        s.append(f'<text x="{left + bw + 6:.1f}" y="{y + bh / 2 + 4}" class="val">{pct(x["red"], 1)}</text>')
     s.append("</svg>")
     return "".join(s)
 
@@ -210,7 +184,11 @@ def build():
         for x in sorted(head, key=lambda x: x["t"]["launched"]))
 
     why_rows = "".join(f"<li><span>{esc(k)}</span><b>{v}</b></li>" for k, v in why.most_common())
-    by_flow = [(f, grid[(f, "plain 1%")]["red"]) for f in flows]
+    h03 = compare(rows, tokens, HEAD_FLOW, "plain 0.3%")
+    tuned = {r["token"].lower() for r in csv.DictReader(open(os.path.join(ls.HERE, "launch", "tokens.csv")))}
+    both = [t["symbol"] for t in tokens if t["token"].lower() in tuned]
+    seen_before = (f"{', '.join(both)} {'is' if len(both) == 1 else 'are'} also here; the other {len(tokens) - len(both)} are new to it."
+                   if both else "None of them is here.")
     quote_mix = " and ".join(f"{v} against {k}" for k, v in quotes.most_common())
     g03 = grid[(HEAD_FLOW, "plain 0.3%")]
 
@@ -228,7 +206,7 @@ html, body {{ background: #fff; color: var(--ink); font: 400 10pt/1.55 Inter, sy
 .cover {{ background: radial-gradient(85% 55% at 50% 108%, #d9d5f7 0%, #ebe8fb 45%, #fff 80%) }}
 .top {{ display: flex; justify-content: space-between; align-items: center; margin-bottom: 9mm }}
 .brand {{ display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 12pt; letter-spacing: -0.02em }}
-.brand img {{ width: 26px; height: 26px }}
+.brand i {{ width: 26px; height: 26px; background: url({logo_uri()}) center / contain no-repeat }}
 .meta, .m, .ax {{ font-family: "JetBrains Mono", ui-monospace, monospace; color: var(--faint) }}
 .meta {{ font-size: 7.5pt; letter-spacing: 0.02em }}
 .m {{ font-size: 7.5pt }}
@@ -287,17 +265,17 @@ ol.steps li::before {{ content: counter(s); position: absolute; left: 0; top: -0
 </style></head><body>
 
 <section class="page cover">
-  <div class="top"><div class="brand"><img src="{logo_uri()}" alt="">Poincaré</div><div class="meta">BACKTEST REPORT · {today.upper()}</div></div>
+  <div class="top"><div class="brand"><i></i>Poincaré</div><div class="meta">BACKTEST REPORT · {today.upper()}</div></div>
   <div class="eyebrow">Hypothetical backtest · {H['n']} Base token launches · first 90 days</div>
-  <h1>Base launch pools lost {pct(H['red'])} less to arbitrage.</h1>
+  <h1>LPs came out ahead in {H['lp_won']} of {H['n']} Base launches.</h1>
   <p class="lead">We replayed the first three months of {H['n']} real token launches on Base, hour by hour, through
-  Poincaré's deployed contract and through a plain 1% pool. Same prices, same traders, same starting
-  liquidity. In the median launch, Poincaré kept {pct(H['red'])} of the value that arbitrage bots took from the plain pool.</p>
+  Poincaré's deployed contract and through plain pools. Same prices, same traders, same starting liquidity. Poincaré cut
+  the value lost to arbitrage in every launch: by {pct(g03['red'])} against a 0.3% pool and {pct(H['red'], 1)} against a 1% pool.</p>
   <div class="tiles">
-    {tile(pct(H['red']), "Less LVR, median launch", "Value lost to arbitrage, against a plain 1% pool")}
-    {tile(f"{H['won']} of {H['n']}", "Launches with less LVR", "Every token replayed on the same rule")}
-    {tile(lpct(H['lp']), "LP value, median launch", "Pool value after 90 days, against the plain 1% pool")}
-    {tile(pct(H['cost'], 0, True), "Cost to regular traders", "Fees and spread paid by uninformed orders, against plain 1%")}
+    {tile(f"{H['lp_won']} of {H['n']}", "Launches where LPs ended ahead", "Pool value after 90 days, against a plain 1% pool")}
+    {tile(lpct(H['lp']), "LP value, median launch", "Against the plain 1% pool")}
+    {tile(pct(g03['red']), "Less LVR than a 0.3% pool", "Value lost to arbitrage, median launch")}
+    {tile(pct(H['red'], 1), "Less LVR than a 1% pool", "Value lost to arbitrage, median launch")}
   </div>
   <div class="glance">
     <div><b>{H['n']}</b><span>token launches</span></div><div><b>{len(dexes)}</b><span>Base DEXes</span></div>
@@ -305,20 +283,20 @@ ol.steps li::before {{ content: counter(s); position: absolute; left: 0; top: -0
   </div>
   <h3>Key findings</h3>
   <ul class="find">
-    <li>Across all {H['n']} launches together, arbitrage took <b>{pct(H['pooled'])} less</b> from the Poincaré pool than from the plain 1% pool.</li>
-    <li>The result held at every level of trading activity we tested: LVR fell by a median of {', '.join(pct(v) for _f, v in by_flow)} at light, moderate and heavy flow.</li>
-    <li>Against a cheaper 0.3% pool, a common default, the cut was <b>{pct(g03['red'])}</b> in the median launch.</li>
-    <li>The spread was switched on only while a trend was confirmed: in the median launch, {pct(H['active'])} of hours. Outside those hours, traders paid the plain 1% fee.</li>
+    <li>Against a plain 1% pool, LVR was lower in <b>{H['won']} of {H['n']}</b> launches, by {pct(H['red'], 1)} in the median launch, and LPs ended {lpct(H['lp'])} ahead. Regular traders paid {pct(H['cost'], 0, True)} more.</li>
+    <li>Against a 0.3% pool, the most common default, LVR was <b>{pct(g03['red'])} lower</b> and LPs ended {lpct(g03['lp'])} ahead, mostly because the base fee is higher.</li>
+    <li>At equal cost to regular traders, Poincaré and a plain fixed fee came out about level ({lpct(H['matched'])} in the median launch, {H['matched_won']} of {H['matched_n']} ahead). On hourly prices, most of the gain is what a slightly higher fee would also buy.</li>
+    <li>The spread was on in only {pct(H['active'])} of hours in the median launch. With one price an hour, a trend is usually confirmed after arbitrage has taken the move, so this test shows the low end of what the trend spread does.</li>
   </ul>
   <div class="foot">
     <p class="note">Hypothetical results from a simulation on historical prices, not live trading. They depend on the assumptions on page 3
-    and the limits on page 7, and are not a forecast or investment advice. Headline figures use moderate trading activity (1% of pool depth an hour).</p>
+    and the limits on page 7, and are not a forecast or investment advice. Figures use moderate trading activity (1% of pool depth an hour).</p>
     <span class="pn">1</span>
   </div>
 </section>
 
 <section class="page">
-  <div class="top"><div class="brand"><img src="{logo_uri()}" alt="">Poincaré</div><div class="meta">THE PROBLEM AND THE IDEA</div></div>
+  <div class="top"><div class="brand"><i></i>Poincaré</div><div class="meta">THE PROBLEM AND THE IDEA</div></div>
   <h2>A new token's first months are when liquidity providers lose the most.</h2>
   <p>A freshly launched token has no settled price. It runs up, sells off and trends for days. Each time the
   market moves, the pool's price is stale for a moment, and arbitrage bots trade against it until it catches
@@ -353,14 +331,14 @@ ol.steps li::before {{ content: counter(s); position: absolute; left: 0; top: -0
 </section>
 
 <section class="page">
-  <div class="top"><div class="brand"><img src="{logo_uri()}" alt="">Poincaré</div><div class="meta">METHOD</div></div>
+  <div class="top"><div class="brand"><i></i>Poincaré</div><div class="meta">METHOD</div></div>
   <h2>Real launches, replayed through the deployed contract.</h2>
   <div class="cols" style="grid-template-columns: 1.25fr 1fr; align-items:start">
     <div>
       <h3 style="margin-top:0">Which tokens</h3>
       <p>Base is where most new tokens launch today. Candidates were the tokens in GeckoTerminal's most-traded,
       highest-volume and trending pool lists on Base, across Uniswap, Aerodrome, PancakeSwap and SushiSwap, on the day of the fetch. A token qualified if its first pool opened between
-      92 days and a year before, its first pool was quoted in USDC or ETH, and it kept trading through its first 90 days.
+      92 and 175 days before, its first pool was quoted in USDC or ETH, and it kept trading through its first 90 days.
       Every token that passed the rule was kept. None was picked or dropped by its result.</p>
       <p>That left <b>{H['n']} Base tokens</b> on {len(dexes)} DEXes, {quote_mix}, launched between {first} and {last}.</p>
       <h3>How each launch was replayed</h3>
@@ -397,31 +375,34 @@ ol.steps li::before {{ content: counter(s); position: absolute; left: 0; top: -0
 </section>
 
 <section class="page">
-  <div class="top"><div class="brand"><img src="{logo_uri()}" alt="">Poincaré</div><div class="meta">RESULTS</div></div>
-  <h2>LVR fell in {H['won']} of {H['n']} launches.</h2>
-  <p>LVR over each token's first 90 days, as a share of the pool's starting value, at moderate trading activity. The bar joins the
-  plain 1% pool to the Poincaré pool on the same prices and orders. Tokens are sorted by how much the plain pool lost.</p>
-  <div class="legend"><span><i style="background:{BASE_GREY}"></i>Plain 1% pool</span><span><i style="background:{LAV}"></i>Poincaré launch pool</span></div>
-  {dumbbell(head)}
-  <div class="cols" style="margin-top:6mm; grid-template-columns: 1fr 1fr; align-items:start">
+  <div class="top"><div class="brand"><i></i>Poincaré</div><div class="meta">RESULTS</div></div>
+  <h2>LVR fell in all {H['n']} launches. How much depends on the baseline.</h2>
+  <p>How much less each launch lost to arbitrage in the Poincaré pool over its first 90 days, at moderate trading activity, against each
+  plain pool on the same prices and orders. The two panels have their own scales.</p>
+  <div class="cols" style="margin-top:3mm">
+    <div class="card">{cut_bars(sorted(h03, key=lambda x: -x['red']), "LVR cut against a plain 0.3% pool")}</div>
+    <div class="card">{cut_bars(sorted(head, key=lambda x: -x['red']), "LVR cut against a plain 1% pool")}</div>
+  </div>
+  <div class="cols" style="margin-top:5mm; align-items:start">
     <div>
-      <h3 style="margin-top:0">The cut grows with trading activity</h3>
-      <p>Median LVR cut against the plain 1% pool, at each level of regular flow.</p>
-      {flow_bars(by_flow)}
+      <h3 style="margin-top:0">Reading the two panels</h3>
+      <p>Most of the gap to a 0.3% pool comes from the 1% base fee, which every arbitrage trade pays. The trend spread adds to that only while a trend is confirmed.
+      On hourly prices that was {pct(H['active'])} of hours in the median launch, which is why the cut against a plain 1% pool is small.</p>
+      <p>Real pools see a price every block, not every hour. The setting was chosen on 5-minute prices of launches' first day, where trends are caught earlier. Hourly data is the cautious case.</p>
     </div>
     <div class="card">
       <p style="margin-bottom:1.5mm"><b>Median launch, moderate activity</b></p>
-      <p style="margin-bottom:1mm">Plain 1% pool lost <b>{pct(H['lvr_b'], 1)}</b> of its starting value to arbitrage.</p>
-      <p style="margin-bottom:1mm">The Poincaré pool lost <b>{pct(H['lvr_p'], 1)}</b>.</p>
-      <p style="margin-bottom:0">Pooled across all launches, LVR was <b>{pct(H['pooled'])}</b> lower.</p>
+      <p style="margin-bottom:1mm">Lost to arbitrage, share of starting value:</p>
+      <p style="margin-bottom:1mm">Plain 0.3% pool <b>{pct(g03['lvr_b'], 1)}</b> · plain 1% pool <b>{pct(H['lvr_b'], 1)}</b> · Poincaré <b>{pct(H['lvr_p'], 1)}</b></p>
+      <p style="margin-bottom:0">Pooled across all launches, LVR was <b>{pct(g03['pooled'])}</b> lower than the 0.3% pool and <b>{pct(H['pooled'], 1)}</b> lower than the 1% pool.</p>
     </div>
   </div>
   <div class="foot"><p class="note">Medians across tokens. Each launch is weighted equally, so one large launch does not decide the result.</p><span class="pn">4</span></div>
 </section>
 
 <section class="page">
-  <div class="top"><div class="brand"><img src="{logo_uri()}" alt="">Poincaré</div><div class="meta">ROBUSTNESS</div></div>
-  <h2>The result holds across baselines, activity levels and equal trader cost.</h2>
+  <div class="top"><div class="brand"><i></i>Poincaré</div><div class="meta">ROBUSTNESS</div></div>
+  <h2>Every baseline, every activity level, and equal trader cost.</h2>
   <h3 style="margin-top:1mm">Every baseline and activity level</h3>
   <table>
     <tr><th>Trading activity</th><th>Baseline</th><th class="r">LVR, baseline<br>(median)</th><th class="r">LVR, Poincaré<br>(median)</th>
@@ -431,8 +412,9 @@ ol.steps li::before {{ content: counter(s); position: absolute; left: 0; top: -0
   <div class="cols" style="margin-top:6mm; align-items:start">
     <div>
       <h3 style="margin-top:0">Fairness check: equal trader cost</h3>
-      <p>A pool can always cut LVR by charging everyone more. To rule that out, each Poincaré pool is compared with a plain pool whose fixed fee
-      would have charged regular traders exactly as much in total, read off the line through the plain 0.3%, 1%, 2%, 3% and 5% pools on the same token.</p>
+      <p>A pool can always cut LVR by charging everyone more. So each Poincaré pool is also compared with a plain pool whose fixed fee
+      would have charged regular traders exactly as much in total, read off the line through the plain 0.3%, 1%, 2%, 3% and 5% pools on the same token.
+      On hourly prices the two come out about level: the trend spread is worth about as much as the higher fee it replaces.</p>
       <table>
         <tr><th>Trading activity</th><th class="r">LP value vs plain pool<br>at equal cost (median)</th><th class="r">Launches<br>ahead</th><th class="r">Hours with<br>spread on (median)</th></tr>
         {match_rows}
@@ -441,7 +423,8 @@ ol.steps li::before {{ content: counter(s); position: absolute; left: 0; top: -0
     <div>
       <h3 style="margin-top:0">What it costs regular traders</h3>
       <p>The spread lands on the side of a confirmed trend, which is mostly arbitrage, so regular traders meet it only when they trade with a trend that is already under way.
-      In the median launch at moderate activity, regular orders paid <b>{pct(H['cost'], 0, True)}</b> against the plain 1% pool, and the spread was on in {pct(H['active'])} of hours.</p>
+      In the median launch at moderate activity, regular orders paid <b>{pct(H['cost'], 0, True)}</b> against the plain 1% pool. With light activity it is higher
+      ({pct(grid[(25, 'plain 1%')]['cost'], 0, True)}), because the spread is on more often ({pct(grid[(25, 'plain 1%')]['active'])} of hours).</p>
       <p>Against the 0.3% pool, regular traders pay more ({pct(g03['cost'], 0, True)} in the median launch) because the base fee itself is higher. That is the choice of a 1% base fee, not of the spread.</p>
     </div>
   </div>
@@ -449,7 +432,7 @@ ol.steps li::before {{ content: counter(s); position: absolute; left: 0; top: -0
 </section>
 
 <section class="page">
-  <div class="top"><div class="brand"><img src="{logo_uri()}" alt="">Poincaré</div><div class="meta">PER-TOKEN RESULTS</div></div>
+  <div class="top"><div class="brand"><i></i>Poincaré</div><div class="meta">PER-TOKEN RESULTS</div></div>
   <h2>Every launch in the test.</h2>
   <p>Moderate trading activity, against the plain 1% pool. Peak and day-90 prices are relative to the launch price.</p>
   <table>
@@ -461,7 +444,7 @@ ol.steps li::before {{ content: counter(s); position: absolute; left: 0; top: -0
 </section>
 
 <section class="page">
-  <div class="top"><div class="brand"><img src="{logo_uri()}" alt="">Poincaré</div><div class="meta">LIMITS AND NEXT STEPS</div></div>
+  <div class="top"><div class="brand"><i></i>Poincaré</div><div class="meta">LIMITS AND NEXT STEPS</div></div>
   <h2>What these results can and cannot tell you.</h2>
   <div class="cols" style="align-items:start">
     <div>
@@ -475,8 +458,8 @@ ol.steps li::before {{ content: counter(s); position: absolute; left: 0; top: -0
     <div>
       <p><b>Simple order flow.</b> One regular order an hour of random size and direction. Real flow clusters around news and trends.</p>
       <p><b>No gas, no competition.</b> Arbitrage pays no gas and faces no other pools or routing. Any of these would shrink arbitrage profit in every design.</p>
-      <p><b>Setting chosen on other data.</b> The launch setting was chosen earlier on the first trading day of a different set of launches (5-minute prices).
-      This test reuses it unchanged and was not tuned to these tokens.</p>
+      <p><b>Setting chosen earlier.</b> The launch setting was chosen earlier on the first trading day of 60 launches (5-minute prices).
+      {seen_before} This test reuses the setting unchanged.</p>
       <p><b>Testnet today.</b> Poincaré runs on Unichain Sepolia. Uniswap v4 also runs on Base, so the same contract can be deployed there. It has been through internal security reviews and attack testing, not yet an independent external audit.</p>
     </div>
   </div>
