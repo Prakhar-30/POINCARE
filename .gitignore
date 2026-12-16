@@ -49,3 +49,4 @@ packages/*/LICENSE
 
 # python bytecode
 __pycache__/
+analysis/scout/launch_scout.json

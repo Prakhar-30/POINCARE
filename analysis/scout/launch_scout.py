@@ -32,9 +32,10 @@ QUOTES = {"0x4200000000000000000000000000000000000006": "WETH",
           "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913": "USDC",
           "0x0000000000000000000000000000000000000000": "ETH"}
 MAX_AGE_DAYS = 45
-MIN_TVL, MIN_VOLUME = 25_000, 10_000  # a pool with LPs to protect and real trading
+MIN_TVL, MIN_VOLUME = 10_000, 10_000  # a pool with LPs to protect and real trading
+MIN_TRADERS = 30  # daily buyers + sellers: spam pools show inflated TVL with a handful of wallets
 MIN_MEDIAN_MOVE_BPS = 30  # price discovery, not a stablecoin or a tokenized stock
-MAX_CANDIDATES = 60  # deepest pools first: the public API allows a few calls a minute
+MAX_CANDIDATES = 60  # most traded first: the public API allows a few calls a minute
 WEIGHTS = {"lp_gap": 0.35, "trend": 0.20, "tvl": 0.20, "turnover": 0.10, "reach": 0.15}
 GT_LISTS = [f"networks/base/{kind}?page={p}" for kind in ("new_pools", "trending_pools") for p in range(1, 11)] + \
            [f"networks/base/pools?sort=h24_tx_count_desc&page={p}" for p in range(1, 11)]
@@ -54,7 +55,8 @@ def pairs():
         if (a in QUOTES) != (b in QUOTES):
             tok, q = (b, a) if a in QUOTES else (a, b)
             out.append(dict(token=tok, quote=QUOTES[q], pool=r["address"].lower(), dex=r["exchange"], tvl=r["pool_tvl"] or 0,
-                            volume=r["pool_volume"] or 0, fee_apr=r["pool_fees_apr"], source="Revert", created=r["pool_age"]))
+                            volume=r["pool_volume"] or 0, fee_apr=r["pool_fees_apr"], source="Revert", created=r["pool_age"],
+                            traders=None))
     for path in GT_LISTS:
         d = gt.get(f"{path}&include=base_token,quote_token")
         for p in d.get("data", []):
@@ -64,9 +66,11 @@ def pairs():
                 tok, q = (quote, base) if base in QUOTES else (base, quote)
                 tvl, vol = float(a["reserve_in_usd"] or 0), float(a["volume_usd"]["h24"] or 0)
                 fee = re.search(r"(\d+(?:\.\d+)?)%", a["name"])
+                tx = a["transactions"]["h24"]
                 out.append(dict(token=tok, quote=QUOTES[q], pool=a["address"].lower(), dex=r["dex"]["data"]["id"], tvl=tvl,
                                 volume=vol, fee_apr=vol * float(fee[1]) * 365 / tvl if fee and tvl else None,
-                                source="GeckoTerminal estimate", created=gt.ts(a["pool_created_at"])))
+                                source="GeckoTerminal estimate", created=gt.ts(a["pool_created_at"]),
+                                traders=(tx.get("buyers") or 0) + (tx.get("sellers") or 0)))
     return out
 
 
@@ -113,15 +117,18 @@ def pct_ranks(xs):
 
 def main():
     now = time.time()
-    best, oldest = {}, {}
+    best, oldest, traders = {}, {}, {}
     for p in pairs():
         oldest[p["token"]] = min(oldest.get(p["token"], now), p["created"])
+        if p["traders"] is not None:
+            traders[p["token"]] = max(traders.get(p["token"], 0), p["traders"])
         if p["tvl"] >= MIN_TVL and p["volume"] >= MIN_VOLUME and (p["token"] not in best or p["tvl"] > best[p["token"]]["tvl"]):
             best[p["token"]] = p
     print(f"{len(best)} tokens with a pool against ETH or USDC of ${MIN_TVL:,}+ TVL and ${MIN_VOLUME:,}+ volume", file=sys.stderr)
-    young = sorted((p for t, p in best.items() if (now - oldest[t]) / 86400 <= MAX_AGE_DAYS and not t.startswith(tuple(gt.TRACKERS))),
-                   key=lambda p: -p["tvl"])  # any older pool rules it out; tokenized stocks are not launches
-    print(f"{len(young)} have no known pool older than {MAX_AGE_DAYS} days; checking the {MAX_CANDIDATES} deepest", file=sys.stderr)
+    young = sorted((p for t, p in best.items() if (now - oldest[t]) / 86400 <= MAX_AGE_DAYS  # any older pool rules it out
+                    and not t.startswith(tuple(gt.TRACKERS)) and traders.get(t, MIN_TRADERS) >= MIN_TRADERS),
+                   key=lambda p: (-traders.get(p["token"], 0), -p["tvl"]))  # most traded first; unlisted on GeckoTerminal last
+    print(f"{len(young)} have no known pool older than {MAX_AGE_DAYS} days; checking the {MAX_CANDIDATES} most traded", file=sys.stderr)
     best = {p["token"]: p for p in young[:MAX_CANDIDATES]}
     rows = []
     for i, (tok, p) in enumerate(best.items()):
