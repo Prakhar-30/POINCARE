@@ -122,6 +122,62 @@ contract V3RevenueAndPauseTest is PoincareTestBase {
         assertEq(q0 - p0, spreadAmt * MAX / 10_000, "spread share, output token");
     }
 
+    /// @notice Audit round 2: with a deep virtual base the spread is measured on the virtual curve
+    ///         and can exceed what the real reserve keeps. The protocol's share is then taken of
+    ///         what the reserve kept, so it never takes more than 25% of the real remainder.
+    function test_revenue_deepBaseCutNeverExceedsShareOfRealRemainder() public {
+        PoincareConfig memory deep = cfg;
+        deep.alphaWad = 100e18;
+        // thresholds small enough that the small moves of a 100x-deep pool arm the spread
+        (deep.k, deep.h, deep.sMax) = (0, 1e12, 2e12);
+        PoincareHook h = deployPoincare(deep, 0x7181, c0, c1);
+        PoolKey memory k = initPoincarePool(h, c0, c1);
+        _token(c0).approve(address(h), type(uint256).max);
+        _token(c1).approve(address(h), type(uint256).max);
+        h.addLiquidity(_add(SEED, SEED));
+        h.setProtocolShares(MAX, 0);
+        for (uint256 i; i < 3; i++) {
+            vm.roll(block.number + 1);
+            _swap(k, 1e18, false); // buying token0 pushes the price up
+        }
+        vm.roll(block.number + 1);
+
+        (uint256 spread,) = h.previewSpread(false);
+        assertGt(spread, 0, "buyers of token0 pay a spread");
+        (uint256 r0,) = h.reserves();
+        bool straddled;
+        for (uint256 amountIn = r0 * 9 / 10; amountIn < r0 * 13 / 10; amountIn += r0 / 1000) {
+            uint256 out;
+            uint256 spreadAmt;
+            try this.priceBuy(h, amountIn) returns (uint256 o, uint256 sa) {
+                (out, spreadAmt) = (o, sa);
+            } catch {
+                break; // the output would reach the real reserve
+            }
+            if (out + spreadAmt < r0) continue;
+            straddled = true; // the virtual spread reaches past the real reserve
+            _assertCutWithinShare(h, k, amountIn, r0 - out);
+        }
+        assertTrue(straddled, "the scan reached the deep-base region");
+    }
+
+    /// @dev What buying token0 with `amountIn` pays out and withholds as spread, this block.
+    function priceBuy(PoincareHook h, uint256 amountIn) external view returns (uint256 out, uint256 spreadAmt) {
+        (uint256 spread, uint256 fee) = h.previewSpread(false);
+        (uint256 r0, uint256 r1) = h.reserves();
+        (uint256 a, uint256 b) = h.baseOffsets();
+        (out,, spreadAmt) = AsymmetricCurve.swapExactInPriced(r0, r1, a, b, amountIn, false, spread, fee);
+    }
+
+    function _assertCutWithinShare(PoincareHook h, PoolKey memory k, uint256 amountIn, uint256 kept) internal {
+        uint256 snap = vm.snapshotState();
+        (uint256 p0,) = h.protocolRevenue();
+        _swap(k, amountIn, false);
+        (uint256 q0,) = h.protocolRevenue();
+        assertLe((q0 - p0) * 10_000, kept * MAX, "cut within 25% of what the reserve kept");
+        vm.revertToState(snap);
+    }
+
     /// @notice Two pools with identical history: switching revenue on changes nothing a trader
     ///         receives, and the LP reserves differ from the baseline by exactly the protocol's cut.
     function testFuzz_revenue_traderPaysTheSame(uint256 amountIn, bool zeroForOne, uint16 spreadBps, uint16 feeBps)
@@ -232,6 +288,18 @@ contract V3RevenueAndPauseTest is PoincareTestBase {
         vm.expectRevert(bytes("not pauser"));
         hook.setPaused(true);
     }
+
+    /// @notice Audit round 2: the guardian stops at once but cannot resume, so it can never
+    ///         reopen a stale pool and trade first in the same transaction.
+    function test_lock_guardianCannotResume() public {
+        vm.startPrank(guardian);
+        hook.setPaused(true);
+        vm.expectRevert(bytes("not pauser"));
+        hook.setPaused(false);
+        vm.stopPrank();
+        hook.setPaused(false);
+        assertFalse(hook.paused(), "the owner resumes");
+    }
 }
 
 /// @dev How the PoolManager wraps a `require` failing in the hook's beforeSwap.
@@ -292,7 +360,8 @@ contract ReentrantRecipient {
 
     receive() external payable {
         SwapParams memory p = SwapParams(false, -1e15, TickMath.MAX_SQRT_PRICE - 1);
-        try pm.swap(key, p, "") {} catch (bytes memory e) {
+        try pm.swap(key, p, "") {}
+        catch (bytes memory e) {
             reentryError = e;
         }
     }

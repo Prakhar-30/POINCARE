@@ -103,8 +103,8 @@ What each change means for each review finding: [`SECURITY.md`](./SECURITY.md#ch
 **Protocol revenue and emergency pause (v3, also not reviewed or deployed).** The protocol can
 take a share of the fee and spread that traders already pay, capped at 25% and set to 10% at
 deploy; LPs keep the rest, and no trader pays more for it. An owner (meant to be a timelock
-behind a multisig) or a guardian can pause swaps and deposits in an emergency. Withdrawals are
-never paused. There is no upgrade path: in an incident the pool is paused, LPs withdraw, and a
+behind a multisig) or a guardian can pause swaps and deposits in an emergency; resuming takes
+the timelock, so it is public in advance. Withdrawals are never paused. There is no upgrade path: in an incident the pool is paused, LPs withdraw, and a
 fixed version launches at a new address. Details:
 [`SECURITY.md`](./SECURITY.md#v3-protocol-revenue-and-emergency-pause).
 

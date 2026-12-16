@@ -319,9 +319,7 @@ contract PoincareHook is BaseCustomCurve, ERC20, Ownable2Step {
         // v2: a binding fall rate lets kappa lag its target, which is exactly when the SFS-Labs
         // N-1 label flip could carry one side's kappa onto the other. So a config that makes the
         // fall rate bind must also keep a kappa per side. (v1, dMaxDown == 0, is not affected.)
-        require(
-            cfg.dMaxDown == 0 || cfg.flipGuard || cfg.dMaxDown >= cfg.kappaMax - cfg.kappaMin, "control cfg"
-        );
+        require(cfg.dMaxDown == 0 || cfg.flipGuard || cfg.dMaxDown >= cfg.kappaMax - cfg.kappaMin, "control cfg");
 
         k = cfg.k;
         thresholdH = cfg.h;
@@ -397,11 +395,7 @@ contract PoincareHook is BaseCustomCurve, ERC20, Ownable2Step {
     /// @inheritdoc BaseCustomCurve
     /// @dev Reads pre-swap reserves, advances the detector at most once per block, then
     ///      prices through the shared pipeline: vol fee + offset base + directional spread.
-    function _getUnspecifiedAmount(SwapParams calldata params)
-        internal
-        override
-        returns (uint256 unspecifiedAmount)
-    {
+    function _getUnspecifiedAmount(SwapParams calldata params) internal override returns (uint256 unspecifiedAmount) {
         (uint256 r0, uint256 r1) = _reserves();
         require(r0 > 0 && r1 > 0, "no liquidity");
 
@@ -440,8 +434,12 @@ contract PoincareHook is BaseCustomCurve, ERC20, Ownable2Step {
         uint256 spread = _spreadGiven(s.kappaUp, s.kappaDown, zeroForOne);
         uint256 feeWad = _volFee(s.sigma);
         return exactInput
-            ? AsymmetricCurve.swapExactInPriced(r0, r1, s.offsetA, s.offsetB, specifiedAmount, zeroForOne, spread, feeWad)
-            : AsymmetricCurve.swapExactOutPriced(r0, r1, s.offsetA, s.offsetB, specifiedAmount, zeroForOne, spread, feeWad);
+            ? AsymmetricCurve.swapExactInPriced(
+                r0, r1, s.offsetA, s.offsetB, specifiedAmount, zeroForOne, spread, feeWad
+            )
+            : AsymmetricCurve.swapExactOutPriced(
+                r0, r1, s.offsetA, s.offsetB, specifiedAmount, zeroForOne, spread, feeWad
+            );
     }
 
     /// @dev Apply one swap's flow to the shadow reserves, minus the protocol's cut: a share of
@@ -459,12 +457,13 @@ contract PoincareHook is BaseCustomCurve, ERC20, Ownable2Step {
         (uint256 r0, uint256 r1) = _reserves();
         (uint256 rIn, uint256 rOut) = zeroForOne ? (r0, r1) : (r1, r0);
         rIn += amountIn - feeAmount * protocolFeeShareBps / BPS;
-        uint256 spreadCut = spreadAmount * protocolSpreadShareBps / BPS;
         unchecked {
-            // amountOut < rOut, so neither line underflows. With a deep base the spread can
-            // exceed what the real reserve holds, so the cut always leaves at least 1.
-            uint256 room = rOut - amountOut - 1;
-            rOut -= amountOut + (spreadCut < room ? spreadCut : room);
+            // amountOut < rOut, so nothing underflows. With a deep base the spread is measured
+            // on the virtual curve and can exceed what the real reserve kept, so the share is
+            // taken of what it kept (always leaving at least 1). Both factors fit in 128 bits.
+            uint256 kept = rOut - amountOut - 1;
+            if (spreadAmount < kept) kept = spreadAmount;
+            rOut -= amountOut + kept * protocolSpreadShareBps / BPS;
         }
         (r0, r1) = zeroForOne ? (rIn, rOut) : (rOut, rIn);
         _writeReserves(r0, r1);
@@ -482,12 +481,7 @@ contract PoincareHook is BaseCustomCurve, ERC20, Ownable2Step {
     ///      the fee itself is charged inside `_getUnspecifiedAmount`. That is also
     ///      where the number comes from: pricing already returns the exact split, so it is
     ///      carried across rather than recomputed.
-    function _getSwapFeeAmount(SwapParams calldata, uint256)
-        internal
-        view
-        override
-        returns (uint256 swapFeeAmount)
-    {
+    function _getSwapFeeAmount(SwapParams calldata, uint256) internal view override returns (uint256 swapFeeAmount) {
         return _swapFeeAmount;
     }
 
@@ -512,8 +506,10 @@ contract PoincareHook is BaseCustomCurve, ERC20, Ownable2Step {
     }
 
     /// @notice Stop or resume swaps and deposits. Withdrawals and revenue collection stay open.
+    ///         The guardian can only stop: resuming takes the owner (a timelock), so a resume is
+    ///         public in advance and LPs can leave at the pre-pause price before trading reopens.
     function setPaused(bool paused_) external {
-        require(msg.sender == guardian || msg.sender == owner(), "not pauser");
+        require(msg.sender == owner() || (paused_ && msg.sender == guardian), "not pauser");
         paused = paused_;
         emit PausedSet(paused_);
     }
@@ -647,7 +643,10 @@ contract PoincareHook is BaseCustomCurve, ERC20, Ownable2Step {
             // label cannot hold back the spread of the side the price is taking.
             s.kappaUp = ControlLaw.step(s.kappaUp, live ? cs.sPos : int256(0), law, dMaxDown);
             s.kappaDown = ControlLaw.step(s.kappaDown, live ? cs.sNeg : int256(0), law, dMaxDown);
-            if (s.kappaUp != s.kappaDown) s.trend = s.kappaUp > s.kappaDown ? Cusum.Trend.Up : Cusum.Trend.Down;
+            // the label names the side paying more, and None once they are level again
+            s.trend = s.kappaUp > s.kappaDown
+                ? Cusum.Trend.Up
+                : s.kappaUp < s.kappaDown ? Cusum.Trend.Down : Cusum.Trend.None;
         } else {
             // v1: one kappa, labelled by the dominant evidence, which re-labels it at once.
             (Cusum.Trend dir, int256 evidence) =
@@ -680,22 +679,14 @@ contract PoincareHook is BaseCustomCurve, ERC20, Ownable2Step {
         _trend = s.trend;
 
         emit DetectorSample(
-            block.number,
-            s.priceWad,
-            s.r,
-            s.sPos,
-            s.sNeg,
-            s.d,
-            s.sigma,
-            s.kappa,
-            s.trend,
-            _volFee(s.sigma)
+            block.number, s.priceWad, s.r, s.sPos, s.sNeg, s.d, s.sigma, s.kappa, s.trend, _volFee(s.sigma)
         );
     }
 
     /// @dev The spread a swap in direction `zeroForOne` pays: buying token0 (oneForZero)
-    ///      pushes the price up and pays kappaUp, selling it pays kappaDown. The one place
-    ///      this mapping exists.
+    ///      pushes the price up and pays kappaUp, selling it pays kappaDown. Each side pays its
+    ///      own: charging only the larger would let one counter-trade switch the trend's spread
+    ///      off (the dodge). The one place this mapping exists.
     function _spreadGiven(uint256 kappaUp, uint256 kappaDown, bool zeroForOne) internal pure returns (uint256) {
         return zeroForOne ? kappaDown : kappaUp;
     }
@@ -812,7 +803,10 @@ contract PoincareHook is BaseCustomCurve, ERC20, Ownable2Step {
     ///      locks its recipient, so no one can lock someone else's shares. Off (v1): one
     ///      immutable read and nothing else.
     function _update(address from, address to, uint256 value) internal override {
-        if (lpLockBlocks != 0 && from != address(0) && block.number < lpUnlockBlock[from]) revert("lp locked");
+        // a zero-value transfer moves nothing, so ERC-20 integrations that send one never hit the lock
+        if (value != 0 && lpLockBlocks != 0 && from != address(0) && block.number < lpUnlockBlock[from]) {
+            revert("lp locked");
+        }
         super._update(from, to, value);
     }
 
@@ -826,8 +820,7 @@ contract PoincareHook is BaseCustomCurve, ERC20, Ownable2Step {
     function _bookLiquidity(BalanceDelta callerDelta) private {
         (uint256 r0, uint256 r1) = _reserves();
         _writeReserves(
-            uint256(int256(r0) - int256(callerDelta.amount0())),
-            uint256(int256(r1) - int256(callerDelta.amount1()))
+            uint256(int256(r0) - int256(callerDelta.amount0())), uint256(int256(r1) - int256(callerDelta.amount1()))
         );
     }
 

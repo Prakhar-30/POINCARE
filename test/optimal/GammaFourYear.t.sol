@@ -80,7 +80,7 @@ contract GammaFourYearTest is Test {
         uint256 pDMax; // max kappa change per bar
         // v2 hardening knobs (0 / false == the reviewed v1 pool, so every earlier number holds)
         uint256 pDMaxDown; // max kappa FALL per bar; 0 = pDMax
-        bool flipGuard; // relabel only once kappa is back at 0
+        bool flipGuard; // one kappa per side, as the hook's v3 engine
         uint256 pFeeFloor; // vol-fee floor
         uint256 steps;
         // detector: only populated when the directional spread is enabled
@@ -88,6 +88,8 @@ contract GammaFourYearTest is Test {
         int256 sPos;
         int256 sNeg;
         uint256 kappa;
+        uint256 kappaUp; // flipGuard only: the spread buyers of token0 pay
+        uint256 kappaDown; // flipGuard only: the spread sellers of token0 pay
         Cusum.Trend trend;
         uint256 spreadSum;
         // Avellaneda-Stoikov mode
@@ -105,7 +107,6 @@ contract GammaFourYearTest is Test {
         uint256 covered; // bars on which the fee covered the move
         uint256 tried;
     }
-
 
     function _experts() internal pure returns (uint256[N_EXPERTS] memory e) {
         e[0] = 1e17; // 0.10
@@ -374,9 +375,7 @@ contract GammaFourYearTest is Test {
             if (f > FEE_CAP) f = FEE_CAP;
             // revenue this bar from uninformed flow at this fee, net of the volume that
             // fee drives away; a learner scored on captive flow learns to charge everything
-            uint256 vol = FullMath.mulDiv(
-                notional, uint256(FixedPointMathLib.expWad(-int256(400 * f))), WAD
-            );
+            uint256 vol = FullMath.mulDiv(notional, uint256(FixedPointMathLib.expWad(-int256(400 * f))), WAD);
             uint256 rev = FullMath.mulDiv(vol, f, WAD);
             uint256 lost = _arbProfitOnly(p, fair, f);
             pay[i] = int256(rev) - int256(lost);
@@ -395,9 +394,13 @@ contract GammaFourYearTest is Test {
 
         // renormalise so weights cannot drift out of range over 7,776 updates
         uint256 tot;
-        for (uint256 i = 0; i < N_EXPERTS; i++) tot += p.w[i];
+        for (uint256 i = 0; i < N_EXPERTS; i++) {
+            tot += p.w[i];
+        }
         if (tot > 0) {
-            for (uint256 i = 0; i < N_EXPERTS; i++) p.w[i] = FullMath.mulDiv(p.w[i], N_EXPERTS * WAD, tot);
+            for (uint256 i = 0; i < N_EXPERTS; i++) {
+                p.w[i] = FullMath.mulDiv(p.w[i], N_EXPERTS * WAD, tot);
+            }
         }
     }
 
@@ -413,8 +416,11 @@ contract GammaFourYearTest is Test {
         // lever sits on top of it unchanged, so the two are independent layers
         uint256 f = p.aci ? p.fAci : _fee(p);
         if (!p.directional || p.kappa == 0) return f;
-        bool withTrend =
-            (p.trend == Cusum.Trend.Up && !zeroForOne) || (p.trend == Cusum.Trend.Down && zeroForOne);
+        if (p.flipGuard) {
+            uint256 side = f + (zeroForOne ? p.kappaDown : p.kappaUp);
+            return side > FEE_CAP ? FEE_CAP : side;
+        }
+        bool withTrend = (p.trend == Cusum.Trend.Up && !zeroForOne) || (p.trend == Cusum.Trend.Down && zeroForOne);
         if (!withTrend) return f;
         // on chain `feeCap` bounds the vol fee and `kappaMax` bounds the spread, separately;
         // there is no cap on the sum, so the sum is what the trader pays
@@ -545,15 +551,20 @@ contract GammaFourYearTest is Test {
         Cusum.State memory cs = Cusum.updateCapped(Cusum.State(p.sPos, p.sNeg), r, k_, sm_);
         p.sPos = cs.sPos;
         p.sNeg = cs.sNeg;
-        (Cusum.Trend dir, int256 ev) =
-            cs.sPos >= cs.sNeg ? (Cusum.Trend.Up, cs.sPos) : (Cusum.Trend.Down, cs.sNeg);
-        int256 gated = d >= p.pDFloor ? ev : int256(0);
-        // v2 flip guard, as in the hook: opposing evidence winds kappa to 0 before relabelling
-        if (p.flipGuard && dir != p.trend && p.kappa > 0) gated = 0;
         uint256 down = p.pDMaxDown == 0 ? p.pDMax : p.pDMaxDown;
-        p.kappa =
-            ControlLaw.step(p.kappa, gated, ControlLaw.Config(h_, sm_, 0, p.pKappaMax, p.pDMax), down);
-        if (gated > 0) p.trend = dir;
+        ControlLaw.Config memory law = ControlLaw.Config(h_, sm_, 0, p.pKappaMax, p.pDMax);
+        bool live = d >= p.pDFloor;
+        if (p.flipGuard) {
+            // as in the hook: each side steps its own kappa on its own evidence
+            p.kappaUp = ControlLaw.step(p.kappaUp, live ? cs.sPos : int256(0), law, down);
+            p.kappaDown = ControlLaw.step(p.kappaDown, live ? cs.sNeg : int256(0), law, down);
+            p.kappa = p.kappaUp > p.kappaDown ? p.kappaUp : p.kappaDown;
+        } else {
+            (Cusum.Trend dir, int256 ev) = cs.sPos >= cs.sNeg ? (Cusum.Trend.Up, cs.sPos) : (Cusum.Trend.Down, cs.sNeg);
+            int256 gated = live ? ev : int256(0);
+            p.kappa = ControlLaw.step(p.kappa, gated, law, down);
+            if (gated > 0) p.trend = dir;
+        }
         if (p.kappa > 0) p.trendBars++;
     }
 
@@ -565,7 +576,9 @@ contract GammaFourYearTest is Test {
     function _runLearning() internal view returns (Pool memory p) {
         p = _seed(0);
         p.learning = true;
-        for (uint256 i = 0; i < N_EXPERTS; i++) p.w[i] = WAD;
+        for (uint256 i = 0; i < N_EXPERTS; i++) {
+            p.w[i] = WAD;
+        }
         for (uint256 t = 0; t < prices.length; t++) {
             _step(p, _fairPool(t), (uint256(keccak256(abi.encode(t, "noise"))) & 1) == 0);
         }
@@ -609,11 +622,7 @@ contract GammaFourYearTest is Test {
         return _runACITuned(step, directional, ACI_TARGET);
     }
 
-    function _runACITuned(uint256 step, bool directional, uint256 target)
-        internal
-        view
-        returns (Pool memory p)
-    {
+    function _runACITuned(uint256 step, bool directional, uint256 target) internal view returns (Pool memory p) {
         p = _seed(0);
         p.aci = true;
         p.directional = directional;
@@ -631,11 +640,7 @@ contract GammaFourYearTest is Test {
 
     /// @dev `feeCapW` = 0 leaves the cap non-binding, as every earlier run on this branch
     ///      did. The DEPLOYED hook caps the vol fee at 30bps, which binds constantly.
-    function _runCapped(uint256 gamma, bool directional, uint256 feeCapW)
-        internal
-        view
-        returns (Pool memory p)
-    {
+    function _runCapped(uint256 gamma, bool directional, uint256 feeCapW) internal view returns (Pool memory p) {
         p = _seed(gamma);
         p.feeCapP = feeCapW;
         p.directional = directional;
@@ -767,7 +772,9 @@ contract GammaFourYearTest is Test {
         console2.log("   cost to benign  :", L.benign);
         console2.log("   final weights   :");
         uint256[N_EXPERTS] memory e = _experts();
-        for (uint256 i = 0; i < N_EXPERTS; i++) console2.log("     gamma/weight", e[i], L.w[i]);
+        for (uint256 i = 0; i < N_EXPERTS; i++) {
+            console2.log("     gamma/weight", e[i], L.w[i]);
+        }
     }
 
     /// @notice WHAT AN LP WOULD ACTUALLY HAVE SAVED, over four years of real ETH/USDC.
@@ -1172,10 +1179,7 @@ contract GammaFourYearTest is Test {
     /// @dev The self-normalised detector. k, h and sMax are passed as MULTIPLES of sigma-hat.
     ///      The live pool's absolute values correspond to 0.188, 0.938 and 3.75 at the mean
     ///      sigma-hat of this tape, so those multiples are the like-for-like starting point.
-    function _sn(uint256 cK, uint256 cH, uint256 cS, uint256 dFloor_, uint256 kMax_)
-        internal
-        view
-    {
+    function _sn(uint256 cK, uint256 cH, uint256 cS, uint256 dFloor_, uint256 kMax_) internal view {
         Pool memory p = _seed(5e17);
         p.feeCapP = 3e15;
         p.directional = true;
@@ -1263,11 +1267,7 @@ contract GammaFourYearTest is Test {
         Pool d; // proposed
     }
 
-    function _mk(uint256 staticFee_, uint256 dFloor_, uint256 kappaMax_)
-        internal
-        view
-        returns (Pool memory p)
-    {
+    function _mk(uint256 staticFee_, uint256 dFloor_, uint256 kappaMax_) internal view returns (Pool memory p) {
         _defaults(p);
         p.r0 = R0;
         p.r1 = FullMath.mulDiv(R0, WAD, prices[0]);
@@ -1445,14 +1445,11 @@ contract GammaFourYearTest is Test {
 
     /// @dev Runs one slice and prints it, so the caller never holds four sets of three
     ///      return values on the stack at once.
-    function _row(
-        string memory name,
-        uint256 dFloor_,
-        uint256 kappaMax_,
-        uint256 t0,
-        uint256 t1,
-        uint256 staticFee_
-    ) internal view returns (uint256) {
+    function _row(string memory name, uint256 dFloor_, uint256 kappaMax_, uint256 t0, uint256 t1, uint256 staticFee_)
+        internal
+        view
+        returns (uint256)
+    {
         (uint256 lp, uint256 arb, uint256 flow) = _sliceFee(dFloor_, kappaMax_, t0, t1, staticFee_);
         console2.log(string.concat(name, " LP/arb/flow:"), lp, arb, flow);
         return lp;
@@ -1648,12 +1645,12 @@ contract GammaFourYearTest is Test {
 
     function test_v2_controls() public view sweepOnly {
         _v2("v1 as deployed", 0, false, 0);
-        _v2("flip guard only", 0, true, 0);
-        _v2("dMaxDown 0.025 + guard", 25e15, true, 0);
-        _v2("dMaxDown 0.01 + guard", 1e16, true, 0);
-        _v2("dMaxDown 0.0075 + guard", 75e14, true, 0);
-        _v2("dMaxDown 0.005 + guard", 5e15, true, 0);
-        _v2("dMaxDown 0.0025 + guard", 25e14, true, 0);
+        _v2("per-side kappa only", 0, true, 0);
+        _v2("dMaxDown 0.025 + per-side", 25e15, true, 0);
+        _v2("dMaxDown 0.01 + per-side", 1e16, true, 0);
+        _v2("dMaxDown 0.0075 + per-side", 75e14, true, 0);
+        _v2("dMaxDown 0.005 + per-side", 5e15, true, 0);
+        _v2("dMaxDown 0.0025 + per-side", 25e14, true, 0);
     }
 
     /// @dev Each year as a fresh pool, so one stretch cannot carry the four-year number.

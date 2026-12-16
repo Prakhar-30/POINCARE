@@ -119,7 +119,9 @@ contract V2HardeningTest is PoincareTestBase {
     }
 
     function _upTrendAtMax() internal {
-        for (uint256 i; i < 8; i++) _trendBlock(true, 50);
+        for (uint256 i; i < 8; i++) {
+            _trendBlock(true, 50);
+        }
         _next();
         _touch();
         assertEq(uint8(hook.trend()), uint8(Cusum.Trend.Up), "trend up");
@@ -275,11 +277,28 @@ contract V2HardeningTest is PoincareTestBase {
         }
         assertTrue(flipped, "a sustained reversal does flip the label");
         // and the new side is then charged as usual
-        for (uint256 i; i < 6; i++) _trendBlock(false, 50);
+        for (uint256 i; i < 6; i++) {
+            _trendBlock(false, 50);
+        }
         (uint256 sDown,) = hook.previewSpread(true);
         (uint256 sUp,) = hook.previewSpread(false);
         assertGt(sDown, 0, "the new with-trend side pays");
         assertEq(sUp, 0, "the old side no longer does");
+    }
+
+    /// @dev Audit round 2: a trend that ends in a calm market leaves both sides at 0, and the
+    ///      label must read None again, or the DCA would hold that side's orders until the next
+    ///      opposite trend.
+    function test_perSide_calmEndClearsTheLabel() public {
+        _pool(_deployedV2(), 0x5013);
+        _upTrendAtMax();
+        for (uint256 i; i < 40 && hook.kappa() != 0; i++) {
+            _next();
+            _touch();
+        }
+        assertEq(hook.kappa(), 0, "both sides wound down");
+        assertEq(uint8(hook.trend()), uint8(Cusum.Trend.None), "no trend is reported");
+        assertEq(uint8(hook.previewDetector().trend), uint8(Cusum.Trend.None), "nor previewed");
     }
 
     /// @dev For contrast, v1 (no guard, non-binding fall) relabels as soon as live evidence
@@ -315,7 +334,10 @@ contract V2HardeningTest is PoincareTestBase {
 
     function test_feeFloor_neverAboveCap() public {
         _pool(_deployedV2(), 0x5021);
-        for (uint256 i; i < 20; i++) _trendBlock(i % 2 == 0, 300); // choppy: high sigma
+        // choppy: high sigma
+        for (uint256 i; i < 20; i++) {
+            _trendBlock(i % 2 == 0, 300);
+        }
         _next();
         (, uint256 fee) = hook.previewSpread(true);
         assertLe(fee, hook.feeCap(), "cap still binds");
@@ -363,6 +385,14 @@ contract V2HardeningTest is PoincareTestBase {
         assertEq(hook.lpUnlockBlock(lp3), 0, "the recipient has no lock");
         vm.prank(lp3);
         hook.removeLiquidity(_removeParams(sh));
+    }
+
+    /// @dev Audit round 2: ERC-20 treats a zero transfer as a normal one, so the lock lets it through.
+    function test_lpLock_zeroTransferPasses() public {
+        _pool(_deployedV2(), 0x5034);
+        assertTrue(hook.transfer(lp3, 0), "zero moves nothing, so nothing is locked");
+        vm.expectRevert(bytes("lp locked"));
+        hook.transfer(lp3, 1);
     }
 
     function test_lpLock_newDepositExtendsTheLock() public {

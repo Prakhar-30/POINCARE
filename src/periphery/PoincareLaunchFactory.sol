@@ -19,8 +19,8 @@ import {PoincareLaunchConfig} from "./PoincareLaunchConfig.sol";
 ///         The factory owns every pool's hook and holds no funds. Through it, governance (the
 ///         owner, meant to be a timelock behind a multisig) sets the protocol cut and recipient,
 ///         and the guardian (meant to be the multisig) lists tokens and can pause a pool in an
-///         emergency. Neither can touch pricing or LP funds, and withdrawals are never paused:
-///         the hook enforces both. Listing keeps tokens the hook cannot account for
+///         emergency; resuming one takes governance. Neither can touch pricing or LP funds, and
+///         withdrawals are never paused: the hook enforces both. Listing keeps tokens the hook cannot account for
 ///         (fee-on-transfer, rebasing) and impostors out of pools that carry the Poincaré name.
 contract PoincareLaunchFactory is Ownable2Step {
     /// @dev What `createPool` deploys: the hook's creation code, in pieces because it is larger
@@ -153,7 +153,8 @@ contract PoincareLaunchFactory is Ownable2Step {
             }
             code = bytes.concat(code, piece);
         }
-        return bytes.concat(code, abi.encode(poolManager, PoincareLaunchConfig.get(), key, address(this), address(this)));
+        return
+            bytes.concat(code, abi.encode(poolManager, PoincareLaunchConfig.get(), key, address(this), address(this)));
     }
 
     // ------------------------------------------------------------------ admin
@@ -164,7 +165,9 @@ contract PoincareLaunchFactory is Ownable2Step {
         emit Listed(token, listed_);
     }
 
-    function setPaused(PoincareHook hook, bool paused) external onlyGuardianOrOwner {
+    /// @notice The guardian can stop a pool at once; resuming takes the owner, as on the hook.
+    function setPaused(PoincareHook hook, bool paused) external {
+        require(msg.sender == owner() || (paused && msg.sender == guardian), "not guardian");
         require(isPool[hook], "not a pool");
         hook.setPaused(paused);
     }

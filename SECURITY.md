@@ -112,7 +112,7 @@ fix: those regression tests pass unchanged, and the log-domain clamp and the zer
 |---|---|---|---|
 | L-1 | The inherited initializer binds whichever PoolKey arrives first, and deploy and initialize are separate transactions | **Fixed.** The constructor fixes both the intended key (`expectedPoolId`) and the one address allowed to initialize it (`initializer`); `_beforeInitialize` rejects any other sender or key. Both deploy paths pass their broadcaster and confirm `poolKey()` before publishing | `test_L1_unexpectedPoolKey_cannotBindHook`, `test_L1_outsiderCannotInitializeEvenTheIntendedKey`, `test_L1_constructorRejectsMalformedKey` |
 | L-2 | The detector's WAD mid quantizes small raw-unit ratios (near 10, one unit is a ~9.5% log-return) | **Fixed.** The detector samples the mid at `MID_SCALE = 1e36`. Every WAD price field (`lastSampledPriceWad`, `DetectorSample.priceWad`, and `priceWad` in `previewDetector()`'s `DetectorSnap`, at its original position) stays WAD and unchanged to the wei; the 1e36 `mid` is appended as the struct's last field | `test_L2_detectorReturnMatchesTrueMove_atSmallRawRatios`, `test_L2_wadMidWouldHaveAliasedTheSameMove`, `test_L2_zeroMid_skipsThenRecovers`, `test_L2_zeroMidAfterEstablishedBaseline_retainsStateThenRecovers`, `test_L2_previewDetectorKeepsWadPriceInPlace`, `testFuzz_L2_reportedPriceIsUnchanged` |
-| N-1 | The trend label can flip before evidence reaches `h`, leaving residual κ on the new side when `dMax < kappaMax` | **Not reachable in the deployed configuration; no code change.** See below. *v2 (unreviewed): reachable once the fall rate binds, and closed with the reviewer's suggested fix, the flip guard* | `DeployedConfig.t.sol::test_riseRateNeverBinds` (named `test_rateLimitNeverBinds` at the reviewed commit); v2: `test_v2_fallRateBindsWithFlipGuard`, `test_flipGuard_reversalWindsDownThenRelabels` |
+| N-1 | The trend label can flip before evidence reaches `h`, leaving residual κ on the new side when `dMax < kappaMax` | **Not reachable in the deployed configuration; no code change.** See below. *v2 (unreviewed): reachable once the fall rate binds, and closed with the reviewer's suggested fix, the flip guard. Replaced in the 2026-12 internal audit by one κ per side, which has no label to flip (*Internal audit*, below)* | `DeployedConfig.t.sol::test_riseRateNeverBinds` (named `test_rateLimitNeverBinds` at the reviewed commit); v2: `test_v2_fallRateBindsWithFlipGuard`, `test_perSide_reversalWindsDownOldSideBuildsNewSide` |
 | N-2 | `dMax == kappaMax`, so the rate limit never binds | **Intentional, and re-verified.** See below. *v2 (unreviewed): still true for rises; falls are limited on purpose* | `GammaFourYear.t.sol::test_compose_deployedDMaxSweep` (sweep-only: a no-op unless `POINCARE_SWEEP=1`); v2: `test_v2_controls`, `test_v2_byYear` |
 | N-3 | `_liquidityLock` is a flag, not a nesting-safe counter | **Acknowledged; no reachable nesting today.** See below | — |
 | N-4 | A dust share burn can pay out zero of both tokens | **Fixed.** A burn that would pay nothing on either side reverts. Only reachable with deep virtual offsets (`alphaWad > 0`); at the deployed `alphaWad = 0` one share is always worth at least one unit (20,000 fuzzed sequences found no case) | `test_N4_dustBurnPayingNothing_reverts` |
@@ -202,6 +202,9 @@ fix) keeps the label until κ is back at `kappaMin`, and the constructor rejects
 rate without it. The rise half of the old pin survives as `test_riseRateNeverBinds` (same
 assertion, renamed). Measured on the same four years, this asymmetric limit moves LP value by
 +71 bps, where every symmetric tightening above lost value; see *Changes after the reviews*.
+The 2026-12 internal audit found the guard itself could be gamed (a short counter-push arms the
+wrong label, which the guard then holds), so the guarded mode now keeps one κ per side; with
+it the same limit moves LP value by +115 bps.
 
 ### N-3: the liquidity lock
 
@@ -212,6 +215,9 @@ must unlock again and reverts. The only external call outside an unlock is the n
 refund at the end of `addLiquidity`, after shares are minted and reserves booked, so nothing is
 left half-settled for a nested call to exploit. Saving and restoring the previous value would be
 more robust under future edits; any change to the liquidity call order should revisit this.
+*2026-12:* done. The internal audit showed the native refund at the end of `addLiquidity` can
+reach `removeLiquidity`, which would clear the flag for the rest of the deposit, so the modifier
+now restores the outer value (`test_attack_nestedRemoveCannotReleaseTheLock`).
 
 ### N-6: arithmetic edge cases
 
@@ -291,7 +297,7 @@ assertion).
 | Change | Code | v2 deploy value | Off (reviewed build) | Fixes |
 |---|---|---|---|---|
 | Fall-rate limit | `ControlLaw.rateLimit` / `step` 4-argument overloads (the 3-argument ones delegate); `PoincareHook._projectDetector`; immutable `dMaxDown` | 0.005 per block; the rise stays 0.05, so κ needs at least 10 blocks to fall from its maximum to 0 | `dMaxDown = 0` means `dMax` (symmetric) | A |
-| Flip guard | `PoincareHook._projectDetector`; immutable `flipGuard` | on | `false` | N-1 under a binding fall rate |
+| Flip guard, now one κ per side | `PoincareHook._projectDetector`; immutable `flipGuard`. Each side steps its own κ on its own CUSUM statistic (`kappaUp`, `kappaDown`, appended to `DetectorSnap`); `kappa()` and `trend()` report the larger side | on | `false` | N-1 under a binding fall rate; the pre-arm (*Internal audit*) |
 | Fee floor | `ControlLaw.volFee` 4-argument overload; `PoincareHook._volFee`, now the only fee path (the swap, the `DetectorSample` event, `_storedFeeWad`, `previewSpread`) | 5 bps; the cap stays 30 bps | `0` | prices sandwiches in quiet markets |
 | LP lock | `PoincareHook._mint` (sets `lpUnlockBlock`), new `_update` override; immutable `lpLockBlocks` | 10 blocks (about 10 s on Unichain) | `0` | B |
 
@@ -321,7 +327,7 @@ conclusions hold for the deployed build and for the unchanged files, not for the
 
 | Item | Effect of v2 |
 |---|---|
-| N-1 label flip with residual κ | **Becomes reachable, and is closed with the reviewer's suggested fix.** The reviewed build made N-1 unreachable by keeping the rate limit non-binding. v2 makes the fall bind on purpose, so κ can lag its target; the flip guard holds the label until κ is back at `kappaMin`, and the constructor rejects a binding fall rate without the guard. `test_v2_fallRateBindsWithFlipGuard`, `test_fallRate_counterMoveTakesAtMostDMaxDown`, `test_flipGuard_reversalWindsDownThenRelabels`, `test_config_bindingFallRateNeedsFlipGuard` |
+| N-1 label flip with residual κ | **Becomes reachable, and is closed with the reviewer's suggested fix.** The reviewed build made N-1 unreachable by keeping the rate limit non-binding. v2 makes the fall bind on purpose, so κ can lag its target; the guarded mode keeps one κ per side, so no κ is ever relabelled onto the other side (it first held the label until κ was back at `kappaMin`; the 2026-12 audit replaced that), and the constructor rejects a binding fall rate without it. `test_v2_fallRateBindsWithFlipGuard`, `test_fallRate_counterMoveTakesAtMostDMaxDown`, `test_perSide_reversalWindsDownOldSideBuildsNewSide`, `test_config_bindingFallRateNeedsFlipGuard` |
 | N-2 the limit never binds | **True for rises, deliberately false for falls.** `test_riseRateNeverBinds` (renamed from `test_rateLimitNeverBinds`, same assertion); measured below |
 | N-3 `_liquidityLock` flag | The LP lock is a separate persistent mapping with no external call, so it adds no nesting; the N-3 argument is unchanged |
 | N-4 dust burn | Unchanged; the lock can only add a revert before a burn |
@@ -364,11 +370,14 @@ asserts the spacing.
 | Same-block JIT | +1.16 WETH, riskless | not possible; held 10 blocks: +0.54 if the price reverts, −0.63 if it does not |
 | DCA sandwich at `maxSlippageBps = 50` | user loses 4,878 bps of the slice; attacker +3.17 WETH | 6 of 10 front-runs refused; worst case user loses 26 bps; attacker +0.019 WETH |
 | DCA dust, poison and double-fill orders | accepted | refused |
-| Four years of ETH/USDC, LP value (4-hour bars, as in N-2) | 3,057,581 | 3,079,221 (+71 bps) |
-| Share of benign flow the pool keeps, same run | 31.2% | 28.8% |
+| Four years of ETH/USDC, LP value (4-hour bars, as in N-2) | 3,057,581 | 3,079,221 (+71 bps); 3,092,970 (+115 bps) with one κ per side |
+| Share of benign flow the pool keeps, same run | 31.2% | 28.8%; 27.4% with one κ per side |
 
 The four-year run is `GammaFourYear.t.sol::test_v2_controls` and `test_v2_byYear`
-(sweep-only). Year by year, each as a fresh pool, v2 is ahead by +36, +9, +50 and +50 bps.
+(sweep-only). Year by year, each as a fresh pool, v2 is ahead by +36, +9, +50 and +50 bps
+(+33, +48, +58 and +57 with one κ per side, which the replay now models). The dodge figures
+were measured with the flip guard. With one κ per side, the side being dodged still falls at
+most `dMaxDown` a block, the bound `test_spreadDodge_oneBlockCounterMove` asserts.
 Choosing the fall rate: of 0.0025, 0.005 and 0.01 per block, 0.005 leaves the trending-market
 dodge the least (1.04 WETH, against 1.60 and 2.31); 0.01 keeps more benign flow (30.1%) but
 trails the reviewed build by 13 bps over the four years and leaves twice the dodge. The flip guard alone, with no fall limit, leaves
@@ -412,8 +421,11 @@ claims minus shadow, and `collectProtocolRevenue()` (anyone may call it) pays ex
 `PoolManager.unlock` under the same liquidity lock as add and remove, so a native-ETH recipient
 cannot reenter a swap mid-payout.
 
-**Emergency pause.** `setPaused` (owner or `guardian`) stops swaps (`_beforeSwap`) and
-`addLiquidity`. It never stops `removeLiquidity`, LP share transfers or revenue collection. The
+**Emergency pause.** `setPaused` stops swaps (`_beforeSwap`) and `addLiquidity`. It never
+stops `removeLiquidity`, LP share transfers or revenue collection. The owner or the `guardian`
+can pause; only the owner can resume (since the 2026-12 internal audit), so a resume is public
+for the timelock's delay: the guardian cannot reopen a stale pool and trade first in the same
+transaction, and LPs can leave at the pre-pause price before trading reopens. The
 DCA gets its own owner-only `setPaused`: no new orders and no fills; cancels and refunds as usual.
 
 **Ownership.** `Ownable2Step`, with `renounceOwnership` disabled (a renounced owner would freeze
@@ -426,8 +438,8 @@ deploys an OpenZeppelin `TimelockController` (2-day delay by default, as in Unis
 whose only proposer, canceller and executor is a Safe, gives it the hook, makes the Safe the
 guardian and the revenue recipient, offers the DCA to the Safe directly (its pause and keeper
 list have to act at once), and leaves the deployer with no role anywhere. So a pause takes effect
-immediately, and a change to the split, recipient or guardian is public for two days before it
-applies, which is time for an LP to leave. `test/GovernanceSetup.t.sol` checks the end state and
+immediately, and a resume or a change to the split, recipient or guardian is public for two days
+before it applies, which is time for an LP to leave. `test/GovernanceSetup.t.sol` checks the end state and
 both paths. The script was also rehearsed on an Unichain Sepolia fork against a real 1-of-1 Safe
 v1.4.1: deploy, handover, the Safe accepting the DCA, pausing and unpausing both contracts, a
 split change refused before the delay and applied after it, and a collection.
@@ -479,9 +491,9 @@ Deploy profile (`via_ir`, 200 optimizer runs), `test/Gas.t.sol`:
 
 | | v2 | v3 |
 |---|---:|---:|
-| Swap, first in its block (detector update) | 180,034 gas | 180,799 (+765) |
-| Swap, later in the same block | 56,638 gas | 57,403 (+765) |
-| `PoincareHook` runtime size | 18,868 bytes | 21,169 (3,407 under EIP-170) |
+| Swap, first in its block (detector update) | 180,034 gas | 180,799 (+765); 181,185 with one κ per side |
+| Swap, later in the same block | 56,638 gas | 57,403 (+765); 57,360 with one κ per side |
+| `PoincareHook` runtime size | 18,868 bytes | 21,169 (3,407 under EIP-170); 21,441 with one κ per side |
 | `PoincareDCA` runtime size | 12,919 bytes | 13,359 |
 
 A swap costs the same with revenue on or off: the cut is computed either way, and no per-swap
@@ -498,7 +510,9 @@ token is listed. Every pool is an unmodified `PoincareHook` running the launch s
 ### Flow
 
 1. The guardian lists a token (`setListed`) after checking it: a standard ERC-20, no
-   fee-on-transfer or rebasing (*Supported tokens*), and the real contract, not an impostor.
+   fee-on-transfer or rebasing (*Supported tokens*), no owner who can pause transfers or
+   blacklist holders (a withdrawal pays both tokens in one call, so a blocked token leg would
+   also hold the LP's quote), and the real contract, not an impostor.
 2. Anyone calls `createPool(token, quote, salt)` for a listed token and an allowed quote (native
    ETH plus the quotes set at deploy). One pool per pair. The factory deploys the hook with
    `create2` (the salt must give an address carrying the hook's permission flags, mined off chain
@@ -514,7 +528,7 @@ The app's Launch screen does steps 2 and 3 in one flow and mines the salt in the
 | Role | Holder after `script/DeployPoincareLaunchFactory.s.sol` | Can | Cannot |
 |---|---|---|---|
 | Owner | `TimelockController`, 2-day delay, Safe as sole proposer and executor | allowed quotes, guardian, default and per-pool protocol cut (the hook caps each share at 25%) and recipient | pricing, the launch setting, LP funds, withdrawals; renouncing ownership |
-| Guardian | the Safe | list or delist tokens, pause or unpause a pool | anything else |
+| Guardian | the Safe | list or delist tokens, pause a pool | resume a pool (the owner does, through the timelock); anything else |
 | Anyone | | open a pool for a listed pair, add and remove liquidity, trade | |
 
 The factory owns every pool's hook and is the initializer of each, so no externally owned
@@ -534,7 +548,7 @@ up to the hook's creation code.
 
 | Risk | Note |
 |---|---|
-| First-deposit price | Anyone can make the first deposit into a fresh pool and so set its starting price, as on any new pool. Arbitrage moves it to market, at the first depositor's cost; a team's own deposit is protected by its minimum amounts. The app opens the pool and deposits back to back, and warns when a pool already has liquidity. |
+| First-deposit price | Anyone can make the first deposit into a fresh pool and so set its starting price, as on any new pool, even with dust. Arbitrage moves it to market, at the first depositor's cost; a team's own deposit is protected by its minimum amounts. The correcting trade reads as a trend on a cold pool, so one side pays a spread for a few blocks. The app opens the pool and deposits back to back, and warns when a pool already has liquidity. |
 | Token checks | Listing is a manual check by the guardian. A wrong listing exposes only the pool of that token; delisting stops further pools but cannot close a live one (LPs can always withdraw). |
 | Pool creation cost | About 4.6M gas (deploy profile), paid by whoever opens the pool. |
 | Front-run `createPool` | Someone else opening the pool first yields the same pool: same code, setting and owner. |
@@ -553,12 +567,89 @@ informational for the factory beyond these, each by design.
 | calls-loop | `setRevenue` | Owner-only, over pools the owner chooses |
 | assembly | `_store`, `_initCode`, `createPool` | `create`, `create2`, `mcopy` and `extcodecopy`, each covered by the tests |
 
+### Internal audit (2026-12)
+
+Not a substitute for an external review. Method: twelve independent AI reviewers per round
+(the `solidity-auditor` skill, confidence threshold 75), each finding checked against the code
+and reproduced in a Foundry test before it was fixed, then a randomized attack campaign
+(`test/launch/LaunchFactoryAttack.t.sol`). Scope: the factory, the launch setting, both deploy
+scripts and `PoincareHook`; round 2 adds `PriceLib`.
+
+**Round 1.** Four findings, all fixed but the last, which is a documented limit:
+
+| # | Finding | Fix | Test |
+|---|---|---|---|
+| A-1 | When two assets are each a listed token and an allowed quote, `createPool(A, B)` and `createPool(B, A)` opened two pools for one pair, splitting its liquidity | Pools are keyed by the sorted pair; `poolOf(token, quote)` answers in either order | `test_attack_reversedPairCannotOpenASecondPool` |
+| A-2 | **Pre-arm.** Pushing the price against a coming trend for a block or two armed the opposite label, and the flip guard then held it while κ wound down, so the trend's own buyers paid no spread for about ten blocks | One κ per side (*Changes after the reviews*): evidence for one side never waits on the other side's κ | `LaunchPreArm.t.sol::test_preArmedLabelDoesNotPay` |
+| A-3 | `PriceLib.logReturnWad` ran `mulDiv` before its clamp, so a mid ratio above about 1.16e59 between two samples reverted every later swap (needs a token with a very large raw supply) | Clamp first | `testFuzz_logReturn_neverRevertsForPositivePrices` |
+| A-4 | The LP lock is per address: an LP can deposit from a new address and burn older, unlocked shares from another, which earns same-block fees up to the size of its aged position | Documented, not changed. A pool-wide lock would let anyone block every withdrawal with a dust deposit, and exit is never blocked (invariant 10). The lock still stops a JIT position made in the same block; N-8 stays residual | |
+
+A-2, measured as the P&L of an arbitrageur who follows an outside price rising 2% a block for
+12 blocks, marked at that price, on a 1,000,000 : 1,000,000 launch pool (token units):
+
+| Counter-pushes before the trend | Flip guard | One κ per side |
+|---|---:|---:|
+| none (honest) | −11,405 | −11,405 |
+| one block | −8,195 | −10,819 |
+| two blocks | −1,783 | −10,373 |
+
+The test asserts a push gains under 10% of the honest cost and leaves over 80% of the spread
+the honest arbitrageur pays. What remains comes from the efficiency gate, which both sides share.
+
+Leads fixed in the same round: `setDefaultRevenue` now enforces the hook's 2,500 bps cap (an
+owner error above it made every `createPool` revert until a timelocked correction;
+`test_attack_defaultCutAboveCapRefused`); `setRevenue` pays the old recipient before switching
+(`test_attack_recipientChangePaysOldRecipientFirst`); the liquidity lock restores its outer
+value (N-3 above); a zero payout skips the transfer, so a token that rejects zero transfers
+cannot block collection. Leads kept as they are, each by design or inherited: delisting leaves
+a live pool trading (the guardian pauses it separately); views read mid-payout during a native
+withdrawal are inconsistent (no state-changing path reads them); the inherited deposit always
+sends the native refund, even 0; a new pool's early samples count at full strength until σ̂
+grows; an LP owning most of a pool can raise the spread for others at its own cost; a zero mid
+returns before the block is marked; the protocol's spread cut leaves the next sample a slightly
+larger with-trend return; one deposit relocks the depositor's whole balance.
+
+**Attack campaign.** A handler drives three actors (owner, guardian, attacker) through every
+factory and hook entry point, including the attacker calling hook admin functions directly,
+across a launched token, two assets that are both tokens and quotes, and native ETH. Four
+invariants: no unauthorized call succeeds, the pause never blocks an exit, every pool is sound
+and unique per pair, the factory holds nothing. After round 1, four seeds × 1,500 runs × depth
+200, with `LaunchPreArm`, `PriceLib`, the manipulation suite, `V2Hardening` and the core
+invariants at 10,000 fuzz runs: 40 suite runs, 272 tests, every invariant at 300,000 calls
+per seed with 0 reverts, no failure.
+
+**Round 2.** The same twelve reviewers on the fixed code, with round 1's findings in the
+ledger so that a repeat is marked as known. Four findings:
+
+| # | Finding | Disposition | Test |
+|---|---|---|---|
+| B-1 | With one κ per side the trend label stayed on the last side after both κ wound down to 0, so a DCA order set to pause on a trend stayed paused in a calm market | Fixed: the label names the side paying more, and None once the two are level | `test_perSide_calmEndClearsTheLabel` |
+| B-2 | An up move followed by a down move arms a spread on both sides at once | Kept. Charging only the larger side reopens the spread dodge (V2-1): with that rule `test_spreadDodge_oneBlockCounterMove` read a spread of 0 and both fall-rate tests failed. Each side still falls at `dMaxDown`, and an LP with most of a pool could already arm one side at its own cost | `test_spreadDodge_oneBlockCounterMove`, `test_fallRate_counterMoveTakesAtMostDMaxDown` |
+| B-3 | With a deep base (`alphaWad > 0`) the spread is measured on the virtual curve, so the protocol's cut of it could exceed its share of what the real reserve kept | Fixed: the cut is taken of the smaller of the two | `test_revenue_deepBaseCutNeverExceedsShareOfRealRemainder` |
+| B-4 | The per-address LP lock can be stepped around with a second address | Known (A-4) | |
+
+Leads fixed or hardened in the same round: a zero-value share transfer no longer hits the LP
+lock, since some ERC-20 integrations send one (`test_lpLock_zeroTransferPasses`); the guardian
+can pause but only the owner resumes, so trading never reopens without two days' public notice
+(`test_lock_guardianCannotResume`; a reviewer flagged the guardian's resume, which falls under
+admin trust, and we narrowed it anyway); the deploy script now states that the `deploy` profile
+is required, as the default build's init code is over the EIP-3860 limit. Leads kept, each by
+design or covered by the listing rules: a token that reverts on transfer to an LP blocks only
+that LP's own withdrawal; tokens that can pause transfers or blacklist holders are not listed;
+the first deposit can be front-run with a dust seed that sets the price, so the app checks
+the reserves are still empty and stops if they are not; the hook ignores `sqrtPriceLimitX96`,
+so a caller bounds a swap by its minimum output, as the app's swap (from the Lens quote) and
+the DCA contract both do; delisting a quote leaves its live
+pools trading; a later `setProtocolRecipient` redirects only future revenue; several swaps in
+one block share the block's κ; a run of volatile blocks raises σ̂ and blunts the detector for a
+while, which the manipulation suite prices.
+
 ### Tests
 
 `test/launch/LaunchFactory.t.sol` (12): the blueprints, a launch pool's setting, owner and
 initializer, native ETH, listed-only and one pool per pair, salts without the flags, no
 re-initialization, default and per-pool revenue, the guardian's pause (swaps and deposits stop,
-withdrawals go through), a stranger can call no admin function, delisting leaves live pools
+withdrawals go through, only the owner resumes), a stranger can call no admin function, delisting leaves live pools
 alone, the token and quote lists, and the deploy script handing every role to the Safe and
 timelock. The app's path (salt mined in the browser, `createPool`, approvals, a deposit with native
 ETH and one against a token) was also run against a fork of Unichain Sepolia: about 4.6M gas to

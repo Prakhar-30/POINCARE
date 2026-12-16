@@ -60,7 +60,9 @@ contract LaunchFactoryTest is PoincareTestBase {
         bytes32 h = factory.initCodeHash(t, q);
         for (uint256 i;; ++i) {
             salt = bytes32(i);
-            if (uint160(vm.computeCreate2Address(salt, h, address(factory))) & Hooks.ALL_HOOK_MASK == FLAGS) return salt;
+            if (uint160(vm.computeCreate2Address(salt, h, address(factory))) & Hooks.ALL_HOOK_MASK == FLAGS) {
+                return salt;
+            }
         }
     }
 
@@ -74,7 +76,9 @@ contract LaunchFactoryTest is PoincareTestBase {
         vm.startPrank(partner);
         token.approve(address(hook), type(uint256).max);
         _quote().approve(address(hook), type(uint256).max);
-        hook.addLiquidity(BaseCustomAccounting.AddLiquidityParams(amount, amount, 0, 0, type(uint256).max, -887220, 887220, 0));
+        hook.addLiquidity(
+            BaseCustomAccounting.AddLiquidityParams(amount, amount, 0, 0, type(uint256).max, -887220, 887220, 0)
+        );
         vm.stopPrank();
     }
 
@@ -107,13 +111,17 @@ contract LaunchFactoryTest is PoincareTestBase {
     function test_create_nativeEth() public {
         factory.setQuote(CurrencyLibrary.ADDRESS_ZERO, true);
         vm.prank(partner);
-        PoincareHook hook = factory.createPool(address(token), CurrencyLibrary.ADDRESS_ZERO, _salt(address(token), CurrencyLibrary.ADDRESS_ZERO));
+        PoincareHook hook = factory.createPool(
+            address(token), CurrencyLibrary.ADDRESS_ZERO, _salt(address(token), CurrencyLibrary.ADDRESS_ZERO)
+        );
         PoolKey memory key = hook.poolKey();
         assertTrue(key.currency0.isAddressZero(), "ETH sorts first");
         vm.deal(partner, 10 ether);
         vm.startPrank(partner);
         token.approve(address(hook), type(uint256).max);
-        hook.addLiquidity{value: 10 ether}(BaseCustomAccounting.AddLiquidityParams(10 ether, 10_000e18, 0, 0, type(uint256).max, -887220, 887220, 0));
+        hook.addLiquidity{value: 10 ether}(
+            BaseCustomAccounting.AddLiquidityParams(10 ether, 10_000e18, 0, 0, type(uint256).max, -887220, 887220, 0)
+        );
         vm.stopPrank();
         (uint256 r0, uint256 r1) = hook.reserves();
         assertEq(r0, 10 ether);
@@ -214,9 +222,14 @@ contract LaunchFactoryTest is PoincareTestBase {
 
         uint256 shares = hook.balanceOf(partner);
         vm.prank(partner);
-        hook.removeLiquidity(BaseCustomAccounting.RemoveLiquidityParams(shares, 0, 0, type(uint256).max, -887220, 887220, 0));
+        hook.removeLiquidity(
+            BaseCustomAccounting.RemoveLiquidityParams(shares, 0, 0, type(uint256).max, -887220, 887220, 0)
+        );
         assertEq(hook.balanceOf(partner), 0, "LP leaves while paused");
 
+        vm.prank(guardian);
+        vm.expectRevert(bytes("not guardian"));
+        factory.setPaused(hook, false); // only governance resumes
         factory.setPaused(hook, false);
         _seed(hook, 1e18);
     }

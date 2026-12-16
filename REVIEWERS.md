@@ -21,8 +21,9 @@ on the with-trend (toxic) side while the stabilising side keeps trading at the b
 **Olympix** (sponsored by the Uniswap Foundation Security Fund) and independently scoped and
 reviewed by **SFS-Labs**; every finding from both is fixed with a regression test. Hardening
 added after both reviews (v2: a fall-rate limit with the flip guard SFS-Labs suggested for N-1,
-a fee floor, an LP lock, and DCA sandwich guards) is in the source, tested, not yet deployed and
-**not covered by either review**; what it touches in each review is in
+since replaced by one κ per side after two internal audit rounds, a fee floor, an LP lock, and
+DCA sandwich guards) is in the source, tested, not yet deployed and **not covered by either
+review**; what it touches in each review is in
 [`SECURITY.md`](./SECURITY.md#changes-after-the-reviews-v2-hardening). So is v3: a capped
 protocol share of the fee and spread, and an emergency pause that never blocks withdrawals
 ([`SECURITY.md`](./SECURITY.md#v3-protocol-revenue-and-emergency-pause)). App:
@@ -114,7 +115,7 @@ swapped that block (`test/PoincareLens.t.sol`).
 | The canonical `V4Quoter` also prices this pool correctly | `test/sim/ForkRouterLens.t.sol::test_canonicalQuoterAgreesWithLens`. We previously claimed it could not; that was wrong and is retracted (README §8) |
 | Detector overhead is affordable | `test/Gas.t.sol` — ~96k gas on the first swap of a block, 0 after |
 | Reported findings were fixed | `test/regression/OlympixFindings.t.sol` and `test/regression/SfsLabsFindings.t.sol` — one test per code finding, each fails pre-fix |
-| v2 hardening is off-by-default and closes what the attack simulation found | `test/V2Hardening.t.sol` (v1 equivalence fuzz against the reviewed code, fall rate, flip guard, fee floor, LP lock, spread dodge, Lens fidelity), `test/dca/PoincareDCAV2.t.sol` (same-block sandwich guard, minimum slice, limit cap, edit spacing), `PoincareInvariantV2Test` |
+| v2 hardening is off-by-default and closes what the attack simulation found | `test/V2Hardening.t.sol` (v1 equivalence fuzz against the reviewed code, fall rate, one κ per side, fee floor, LP lock, spread dodge, Lens fidelity), `test/dca/PoincareDCAV2.t.sol` (same-block sandwich guard, minimum slice, limit cap, edit spacing), `PoincareInvariantV2Test` |
 
 ---
 
