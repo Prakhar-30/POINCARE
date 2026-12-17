@@ -1,0 +1,2 @@
+id,chain,symbol,quote,token,pool,dex,launched,bars,traded_bars,median_move_bps,end_vs_start,max_vs_start
+0,base,GOV,WETH,0xb200000000000000000000fc69049724cbaa631f,0x478df49e9c9634cd0c3fa53b3088cdf96fbf70202609b6a70d05b7ef52c186a9,uniswap-v4-base,2026-11-18 13:45,697,256,236.8,1.629597,56.255662
