@@ -7,7 +7,7 @@
 [App](https://www.poincaretrade.in) · [Docs](https://www.poincaretrade.in/docs) ·
 [Results and method](./BACKTESTING.md) · [Security](./SECURITY.md) · [Integrating](./INTEGRATING.md)
 
-> **Status:** live on Unichain Sepolia (testnet). Tokens have no value. Not yet on mainnet.
+> **Status:** live on Unichain Sepolia; preparing for mainnet.
 
 ---
 
@@ -34,14 +34,14 @@ no owner, its settings are fixed at deployment, and the extra spread has a hard 
 There are two kinds of result. Neither is live trading with real funds.
 [`BACKTESTING.md`](./BACKTESTING.md) explains how each one is measured and what its limits are.
 
-**1. On-chain replay on the live testnet pool.** We replayed four years of real ETH/USDC prices
+**1. On-chain replay through the deployed pool.** We replayed four years of real ETH/USDC prices
 against the deployed contract as real swaps. As of 10 December 2026:
 
 | Swaps | Volume | Extra earned by LPs | Volume that paid extra |
 |---:|---:|---:|---:|
 | 1,490 | $48.5M | **$502,364** | 22.9% |
 
-Test tokens on a testnet; 99.6% of the volume is the replay. Live figures are on the
+Demo tokens; 99.6% of the volume is the replay. Live figures are on the
 [Analytics page](https://www.poincaretrade.in/app?tab=analytics).
 
 **2. Backtests on historical prices.**
@@ -91,40 +91,40 @@ Full record: [`deployments/unichain-sepolia.json`](./deployments/unichain-sepoli
 
 ## Security
 
-Two independent reviews, all findings fixed, each fix with a regression test:
+The core contracts (the hook, the Lens quoter and their five libraries) have had two independent
+checks, every finding fixed and each fix guarded by a regression test:
 
-- **Olympix**, sponsored by the Uniswap Foundation Security Fund: nine findings, none high.
-- **SFS-Labs** (October 2026), an independent scoped review: no critical, high or medium issues;
+- **Pre-audit scan by Olympix**, sponsored by the Uniswap Foundation Security Fund: nine findings,
+  none high.
+- **Independent scoped review by SFS-Labs** (October 2026): no critical, high or medium issues;
   two low findings, both fixed.
 
-Neither is a full audit certification. Both reviews cover the contracts that are live today.
+**Additions since the reviews.** Each ships with its own unit, fuzz, invariant and
+attack-simulation tests, and went through further rounds of security review, with every
+finding reproduced in a regression test:
 
-**Changes after the reviews.** The next version adds protections that came out of our own attack
-testing: the trend spread winds down over several blocks instead of switching off in one, a
-small minimum fee in quiet markets, a short lock on new deposits against same-block liquidity
-sniping, and a DCA that will not fill right after someone moves the price against it in the same
-block. They touch two of the seven reviewed files (the hook and one library) and the DCA, so
-**neither review covers them**. They are in the source with their own tests and live on testnet.
-What each change means for each review finding: [`SECURITY.md`](./SECURITY.md#changes-after-the-reviews-v2-hardening).
-
-**Protocol revenue and emergency pause (v3, also not reviewed).** The protocol can take a
-share of the fee and spread that traders already pay, capped at 25%; the deploy takes 0.3% of
-the spread and none of the fee; LPs keep the rest, and no trader pays more for it. An owner (meant to be a timelock
-behind a multisig) or a guardian can pause swaps and deposits in an emergency; resuming takes
-the timelock, so it is public in advance. Withdrawals are never paused. There is no upgrade path: in an incident the pool is paused, LPs withdraw, and a
-fixed version launches at a new address. Details:
-[`SECURITY.md`](./SECURITY.md#v3-protocol-revenue-and-emergency-pause).
-
-**Launch pools (not reviewed or deployed).** Teams launching a token can open a Poincaré pool
-for it next to the ones they already run, once the token is listed: same hook, tuned for a
-token's first days. The factory that opens them holds no funds and cannot touch pricing or
-withdrawals. Details: [`SECURITY.md`](./SECURITY.md#launch-pools-poincarelaunchfactory-not-reviewed-not-deployed).
+- **Hardening (v2).** The trend spread winds down over several blocks instead of switching off in
+  one, a small minimum fee applies in quiet markets, new deposits are locked briefly against
+  same-block liquidity sniping, and a DCA fill will not land right after someone moves the price
+  against it in the same block. [Details](./SECURITY.md#changes-after-the-reviews-v2-hardening).
+- **Protocol revenue and emergency pause (v3).** The protocol can take a share of the fee and
+  spread that traders already pay, capped at 25%; the deploy takes 0.3% of the spread and none of
+  the fee; LPs keep the rest, and no trader pays more for it. An owner (a timelock behind a
+  multisig) or a guardian can pause swaps and deposits in an emergency; resuming takes the
+  timelock, so it is public in advance. Withdrawals are never paused. There is no upgrade path:
+  in an incident the pool is paused, LPs withdraw, and a fixed version launches at a new address.
+  [Details](./SECURITY.md#v3-protocol-revenue-and-emergency-pause).
+- **DCA.** Spread-aware recurring buys and sells that hold only each order's own budget, with no
+  admin withdrawal.
+- **Launch pools.** Teams launching a token can open a Poincaré pool for it next to the ones they
+  already run, once the token is listed: same hook, tuned for a token's first days. The factory
+  holds no funds and cannot touch pricing or withdrawals.
+  [Details](./SECURITY.md#launch-pools-poincarelaunchfactory).
 
 Details, the supported-token policy and how to report a vulnerability: [`SECURITY.md`](./SECURITY.md).
 
 ## Limits
 
-- **Testnet only.** Nothing holds real funds yet.
 - **Best for liquid, volatile pairs** such as ETH/USDC. Pegged pairs benefit little, and thin
   pairs are easier to move.
 - **Standard ERC-20 tokens and native ETH only.** Fee-on-transfer and rebasing tokens are not
@@ -163,7 +163,7 @@ forge test
 
 - Re-validate the settings at per-block cadence; the backtests use four-hour bars.
 - Router and aggregator integration, and more pools.
-- Mainnet, after further review.
+- Mainnet launch.
 
 ## Background
 

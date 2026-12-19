@@ -6,7 +6,7 @@ a result links here.
 
 | Source | What it is | Real money? | Where it is shown |
 |---|---|---|---|
-| [On-chain replay](#1-the-on-chain-replay-live-testnet-pool) | Historical ETH/USDC price moves executed as real swaps against the deployed contract on testnet | No, test tokens | The app's Analytics page |
+| [On-chain replay](#1-the-on-chain-replay-live-pool) | Historical ETH/USDC price moves executed as real swaps against the deployed contract | No, demo tokens | The app's Analytics page |
 | [Four-year backtest](#2-the-four-year-backtest) | A simulation of an LP position over four years of real ETH/USDC prices | No | README, docs |
 | [Twelve-month matched-cost backtest](#3-the-twelve-month-matched-cost-backtest) | A simulation on the real Uniswap v4 contracts, against a fee that costs traders the same | No | README, docs |
 | [Token launches](#4-token-launches) | The first day of 60 real token launches, replayed through the contract against fixed-fee pools | No | This page |
@@ -16,7 +16,7 @@ test network.
 
 ---
 
-## 1. The on-chain replay (live testnet pool)
+## 1. The on-chain replay (live pool)
 
 **What it is.** After the contract was deployed to Unichain Sepolia on 26 October 2026, we
 replayed real Binance ETH/USDC prices from October 2022 to November 2026, one step per day,
@@ -289,4 +289,4 @@ The setting itself is `src/periphery/PoincareLaunchConfig.sol`.
 - **Mainnet behaviour.** Nothing here has run with real funds.
 - **Every pair.** Three studies use ETH/USDC and one new tokens' first day. Pegged pairs are expected to benefit less.
 
-Testnet figures and simulations. Not investment advice.
+Replay figures and simulations. Not investment advice.

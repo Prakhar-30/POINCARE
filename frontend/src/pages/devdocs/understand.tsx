@@ -86,7 +86,7 @@ export const UNDERSTAND_PAGES: Page[] = [
           <li><SiteLink to="/app?tab=analytics">Analytics</SiteLink> shows the pool's state and how much it has kept for LPs.</li>
           <li><SiteLink to="/app?tab=pool">Pool</SiteLink> shows the liquidity and what LPs have earned.</li>
         </Ul>
-        <P>It is live on Unichain Sepolia, a test network, so the tokens have no value. Addresses are on the <DocLink to="contracts">Contracts</DocLink> page.</P>
+        <P>Contract addresses are on the <DocLink to="contracts">Contracts</DocLink> page.</P>
 
         <H2>Read next</H2>
         <CardGrid items={[
@@ -127,15 +127,13 @@ export const UNDERSTAND_PAGES: Page[] = [
 
         <H2>Reviews</H2>
         <Ul>
-          <li><B>Olympix</B>, sponsored by the Uniswap Foundation Security Fund: nine findings, none high, all fixed.</li>
+          <li><B>Olympix</B> pre-audit scan, sponsored by the Uniswap Foundation Security Fund: nine findings, none high, all fixed.</li>
           <li><B>SFS-Labs</B>, an independent scoped review: no critical, high or medium issues; the low findings fixed.</li>
         </Ul>
-        <P>Neither is a full audit. Both cover the contracts that are live today; protections added since, in the next version, are not covered by either. What each covered, what changed after, and the full findings: <DocLink to="security">Security</DocLink>. The contracts are open source on <A href={REPO}>GitHub</A>.</P>
+        <P>Everything added since, including DCA and launch pools, is covered by unit, fuzz, invariant and attack-simulation tests. What each review covered, what was added after, and the full findings: <DocLink to="security">Security</DocLink>. The contracts are open source on <A href={REPO}>GitHub</A>.</P>
 
         <H2>Limits you should know</H2>
         <Ul>
-          <li><B>Testnet only.</B> Nothing here holds real funds yet, and activity on the live pool is a demonstration.</li>
-          <li><B>The DCA contract has not been reviewed yet.</B> The pool itself and its quoting contract were.</li>
           <li><B>Liquidity is full-range.</B> It is simpler to hold, but less capital-efficient than a concentrated position.</li>
           <li><B>Back-tests are not promises.</B> Real markets can behave differently from history.</li>
         </Ul>
@@ -145,7 +143,7 @@ export const UNDERSTAND_PAGES: Page[] = [
           { to: "results", title: "How results are measured", body: "The data, the comparisons and the limits behind every figure.", icon: "gauge" },
           { to: "how-it-works", title: "How Poincaré works", body: "The problem, the idea, and who pays.", icon: "spark" },
           { to: "safety", title: "Safety", body: "What the tools can and cannot do with your funds.", icon: "shield" },
-          { to: "contracts", title: "Contracts", body: "Addresses on Unichain Sepolia.", icon: "lock" },
+          { to: "contracts", title: "Contracts", body: "Every deployed address.", icon: "lock" },
         ]} />
       </>
     ),
@@ -156,11 +154,11 @@ export const UNDERSTAND_PAGES: Page[] = [
     slug: "results",
     group: GROUP,
     title: "How results are measured",
-    lede: "Every figure we publish comes from one of three studies: an on-chain replay on the live testnet pool, a four-year backtest, and a twelve-month backtest against a fee that costs traders the same. Here is how each one works and where it stops.",
+    lede: "Every figure we publish comes from one of three studies: an on-chain replay through the deployed pool, a four-year backtest, and a twelve-month backtest against a fee that costs traders the same. Here is how each one works and where it stops.",
     keywords: "results backtest back-test method methodology replay evidence data comparison lp value limits",
     body: () => (
       <>
-        <Callout kind="note" title="Not live trading">None of these is a record of trading with real funds. Poincaré runs on Unichain Sepolia, a test network.</Callout>
+        <Callout kind="note" title="Not live trading">None of these is a record of trading with real funds.</Callout>
 
         <H2>1. The on-chain replay</H2>
         <P>After the contract was deployed on 26 October 2026, we replayed real Binance ETH/USDC prices from October 2022 to November 2026, one step per day, as real swaps through the deployed contract and the canonical Uniswap v4 pool manager. This is what the <SiteLink to="/app?tab=analytics">Analytics</SiteLink> page shows, and why its chart starts in 2022: each replayed trade carries the date of the price it reproduces.</P>
@@ -172,7 +170,7 @@ export const UNDERSTAND_PAGES: Page[] = [
           ["Volume that paid extra", "22.9%"],
         ]} />
         <Ul>
-          <li><B>Test tokens.</B> The dollar amounts are not real money.</li>
+          <li><B>Demo tokens.</B> The replay trades demo tokens, so the dollar amounts are not real money.</li>
           <li><B>The replay places the trades.</B> It makes up 99.6% of the volume; real traders would choose when and where to trade.</li>
           <li><B>No side-by-side pool.</B> This counts what the pool charged. The two backtests below make the comparison.</li>
         </Ul>

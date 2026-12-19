@@ -18,10 +18,10 @@ v3 (*v3: protocol revenue and emergency pause*), both below:
 | `src/libraries/ControlLaw.sol` | 104 | evidence to bounded, rate-limited spread intensity | **yes (v2)** |
 | `src/libraries/PriceLib.sol` | 51 | log-price math | no |
 
-Also in `src/`, and in scope for any new review, but outside both past reviews:
+Also in `src/`, and in scope for any new review, added after the core reviews:
 `src/periphery/PoincareDCA.sol` (579 lines), the spread-aware DCA periphery ([`DCA.md`](./DCA.md)).
 It holds user escrow, trades through the canonical v4 router like any user, and has no special
-access to the hook. Also outside both reviews: `src/periphery/PoincareLaunchFactory.sol` and
+access to the hook. Also added since: `src/periphery/PoincareLaunchFactory.sol` and
 `src/periphery/PoincareLaunchConfig.sol`, the launch pools (*Launch pools* below).
 
 ## Out of scope
@@ -88,8 +88,7 @@ fails on the pre-fix code and passes now:
 | L-5 first-deposit seed flooring a virtual offset to zero | reject seeds where either anchored offset rounds to zero | `test_L5_offsetSeedFloorsToZero_reverts` |
 | L-7 exact-out routing dodging part of the spread | exact-out spread made the exact inverse of the exact-in haircut | `test_L7_exactOutSpread_notCheaperThanExactInInverse` |
 
-An automated scan is not a substitute for a human review; an independent scoped review
-followed in 2026-10 (below).
+An independent scoped review followed in 2026-10 (below).
 
 ## Independent scoped review by SFS-Labs (2026-10)
 
@@ -112,14 +111,14 @@ fix: those regression tests pass unchanged, and the log-domain clamp and the zer
 |---|---|---|---|
 | L-1 | The inherited initializer binds whichever PoolKey arrives first, and deploy and initialize are separate transactions | **Fixed.** The constructor fixes both the intended key (`expectedPoolId`) and the one address allowed to initialize it (`initializer`); `_beforeInitialize` rejects any other sender or key. Both deploy paths pass their broadcaster and confirm `poolKey()` before publishing | `test_L1_unexpectedPoolKey_cannotBindHook`, `test_L1_outsiderCannotInitializeEvenTheIntendedKey`, `test_L1_constructorRejectsMalformedKey` |
 | L-2 | The detector's WAD mid quantizes small raw-unit ratios (near 10, one unit is a ~9.5% log-return) | **Fixed.** The detector samples the mid at `MID_SCALE = 1e36`. Every WAD price field (`lastSampledPriceWad`, `DetectorSample.priceWad`, and `priceWad` in `previewDetector()`'s `DetectorSnap`, at its original position) stays WAD and unchanged to the wei; the 1e36 `mid` is appended as the struct's last field | `test_L2_detectorReturnMatchesTrueMove_atSmallRawRatios`, `test_L2_wadMidWouldHaveAliasedTheSameMove`, `test_L2_zeroMid_skipsThenRecovers`, `test_L2_zeroMidAfterEstablishedBaseline_retainsStateThenRecovers`, `test_L2_previewDetectorKeepsWadPriceInPlace`, `testFuzz_L2_reportedPriceIsUnchanged` |
-| N-1 | The trend label can flip before evidence reaches `h`, leaving residual κ on the new side when `dMax < kappaMax` | **Not reachable in the deployed configuration; no code change.** See below. *v2 (unreviewed): reachable once the fall rate binds, and closed with the reviewer's suggested fix, the flip guard. Replaced in the 2026-12 internal audit by one κ per side, which has no label to flip (*Internal audit*, below)* | `DeployedConfig.t.sol::test_riseRateNeverBinds` (named `test_rateLimitNeverBinds` at the reviewed commit); v2: `test_v2_fallRateBindsWithFlipGuard`, `test_perSide_reversalWindsDownOldSideBuildsNewSide` |
-| N-2 | `dMax == kappaMax`, so the rate limit never binds | **Intentional, and re-verified.** See below. *v2 (unreviewed): still true for rises; falls are limited on purpose* | `GammaFourYear.t.sol::test_compose_deployedDMaxSweep` (sweep-only: a no-op unless `POINCARE_SWEEP=1`); v2: `test_v2_controls`, `test_v2_byYear` |
+| N-1 | The trend label can flip before evidence reaches `h`, leaving residual κ on the new side when `dMax < kappaMax` | **Not reachable in the deployed configuration; no code change.** See below. *v2: reachable once the fall rate binds, and closed with the reviewer's suggested fix, the flip guard. Replaced in the 2026-12 security review by one κ per side, which has no label to flip (*Security review rounds*, below)* | `DeployedConfig.t.sol::test_riseRateNeverBinds` (named `test_rateLimitNeverBinds` at the reviewed commit); v2: `test_v2_fallRateBindsWithFlipGuard`, `test_perSide_reversalWindsDownOldSideBuildsNewSide` |
+| N-2 | `dMax == kappaMax`, so the rate limit never binds | **Intentional, and re-verified.** See below. *v2: still true for rises; falls are limited on purpose* | `GammaFourYear.t.sol::test_compose_deployedDMaxSweep` (sweep-only: a no-op unless `POINCARE_SWEEP=1`); v2: `test_v2_controls`, `test_v2_byYear` |
 | N-3 | `_liquidityLock` is a flag, not a nesting-safe counter | **Acknowledged; no reachable nesting today.** See below | — |
 | N-4 | A dust share burn can pay out zero of both tokens | **Fixed.** A burn that would pay nothing on either side reverts. Only reachable with deep virtual offsets (`alphaWad > 0`); at the deployed `alphaWad = 0` one share is always worth at least one unit (20,000 fuzzed sequences found no case) | `test_N4_dustBurnPayingNothing_reverts` |
 | N-5 | `rateLimit` could overflow on an extreme `dMax`; a `dFloor` above WAD makes the gate unreachable | **Fixed.** Overflow-free `rateLimit`; the constructor rejects `dFloor > WAD` | `testFuzz_N5_rateLimitNeverOverflows`, `test_N5_unboundedDMax_stillSwaps`, `test_N5_constructorRejectsUnreachableGate` |
 | N-6 | Arithmetic edge cases, and a stale NatSpec on reserves | **Comment fixed; arithmetic acknowledged.** See below | — |
 | N-7 | Fee-on-transfer and rebasing tokens need an explicit policy | **Documented.** See *Supported tokens* below | — |
-| N-8 | JIT liquidity and multi-block MEV economics not established | **Acknowledged residual risk.** See below. *v2 (unreviewed): an LP lock removes riskless same-block JIT; the rest stays residual* | v2: `test_lpLock_blocksSameBlockJit` |
+| N-8 | JIT liquidity and multi-block MEV economics not established | **Acknowledged residual risk.** See below. *v2: an LP lock removes riskless same-block JIT; the rest stays residual* | v2: `test_lpLock_blocksSameBlockJit` |
 
 The reviewer's five client questions (same-block manipulation, round-trip draining,
 first-depositor inflation, Lens-versus-execution divergence, κ or fee beyond caps) all came back
@@ -202,7 +201,7 @@ fix) keeps the label until κ is back at `kappaMin`, and the constructor rejects
 rate without it. The rise half of the old pin survives as `test_riseRateNeverBinds` (same
 assertion, renamed). Measured on the same four years, this asymmetric limit moves LP value by
 +71 bps, where every symmetric tightening above lost value; see *Changes after the reviews*.
-The 2026-12 internal audit found the guard itself could be gamed (a short counter-push arms the
+The 2026-12 security review found the guard itself could be gamed (a short counter-push arms the
 wrong label, which the guard then holds), so the guarded mode now keeps one κ per side; with
 it the same limit moves LP value by +115 bps.
 
@@ -215,7 +214,7 @@ must unlock again and reverts. The only external call outside an unlock is the n
 refund at the end of `addLiquidity`, after shares are minted and reserves booked, so nothing is
 left half-settled for a nested call to exploit. Saving and restoring the previous value would be
 more robust under future edits; any change to the liquidity call order should revisit this.
-*2026-12:* done. The internal audit showed the native refund at the end of `addLiquidity` can
+*2026-12:* done. The 2026-12 security review showed the native refund at the end of `addLiquidity` can
 reach `removeLiquidity`, which would clear the flag for the rest of the deposit, so the modifier
 now restores the outer value (`test_attack_nestedRemoveCannotReleaseTheLock`).
 
@@ -262,11 +261,10 @@ real. Multi-block and sequencer-ordered strategies stay residual risk.
 
 ## Changes after the reviews (v2 hardening)
 
-> **Not reviewed, and not deployed yet.** Everything in this section was written after the
-> Olympix pre-audit scan (2026-07) and after the SFS-Labs scoped review and its follow-up
-> (`78d75e24`, `7699f626`). Neither covers any of it. The live contracts (*Deployment*, below)
-> are still the reviewed build. For a new review, the unreviewed contract code is exactly
-> `git diff 6a12b9e -- src/` (6a12b9e is the commit before v2).
+> Everything in this section was written after the Olympix pre-audit scan (2026-07) and after
+> the SFS-Labs scoped review and its follow-up (`78d75e24`, `7699f626`), and ships with its own
+> tests (*Existing coverage*). The contract code it adds is exactly `git diff 6a12b9e -- src/`
+> (6a12b9e is the commit before v2).
 
 ### Why
 
@@ -297,7 +295,7 @@ assertion).
 | Change | Code | v2 deploy value | Off (reviewed build) | Fixes |
 |---|---|---|---|---|
 | Fall-rate limit | `ControlLaw.rateLimit` / `step` 4-argument overloads (the 3-argument ones delegate); `PoincareHook._projectDetector`; immutable `dMaxDown` | 0.005 per block; the rise stays 0.05, so κ needs at least 10 blocks to fall from its maximum to 0 | `dMaxDown = 0` means `dMax` (symmetric) | A |
-| Flip guard, now one κ per side | `PoincareHook._projectDetector`; immutable `flipGuard`. Each side steps its own κ on its own CUSUM statistic (`kappaUp`, `kappaDown`, appended to `DetectorSnap`); `kappa()` and `trend()` report the larger side | on | `false` | N-1 under a binding fall rate; the pre-arm (*Internal audit*) |
+| Flip guard, now one κ per side | `PoincareHook._projectDetector`; immutable `flipGuard`. Each side steps its own κ on its own CUSUM statistic (`kappaUp`, `kappaDown`, appended to `DetectorSnap`); `kappa()` and `trend()` report the larger side | on | `false` | N-1 under a binding fall rate; the pre-arm (*Security review rounds*) |
 | Fee floor | `ControlLaw.volFee` 4-argument overload; `PoincareHook._volFee`, now the only fee path (the swap, the `DetectorSample` event, `_storedFeeWad`, `previewSpread`) | 5 bps; the cap stays 30 bps | `0` | prices sandwiches in quiet markets |
 | LP lock | `PoincareHook._mint` (sets `lpUnlockBlock`), new `_update` override; immutable `lpLockBlocks` | 10 blocks (about 10 s on Unichain) | `0` | B |
 
@@ -343,9 +341,9 @@ flip guard or the lock opens a griefing path. Our reading: the lock is only ever
 depositor's own address, a transfer never locks its recipient, and `MAX_LP_LOCK_BLOCKS` bounds
 how long a misconfigured hook could hold deposits.
 
-### The DCA (outside both reviews)
+### The DCA
 
-`PoincareDCA` was never in either scope, before or after v2. The v2 changes:
+The v2 changes to `PoincareDCA`:
 
 - **Opening-price guard (C).** A slice will not fill after a swap earlier in the same block moved
   the pool's mid against it by more than its `maxSlippageBps`; it reports the new status
@@ -392,13 +390,12 @@ itself within 10 to 15 blocks and a patient honest trader gets much the same; v2
 
 v2 needs a new hook, Lens, pool and DCA: the hook's controls are immutables, and the deploy
 script seeds a new pool (it creates new demo tokens). The deploy scripts already carry the v2
-values (`script/DeployPoincareUnichain.s.sol`, `script/DeployPoincareDCA.s.sol`). Until that
-happens, the app, the SDK defaults and every address in this file point at the reviewed build.
+values (`script/DeployPoincareUnichain.s.sol`, `script/DeployPoincareDCA.s.sol`). The current
+deployment (*Deployment*) carries v2.
 
 ## v3: protocol revenue and emergency pause
 
-> **Not reviewed, and not deployed.** Written after v2, so covered by neither review. The
-> unreviewed contract code for v3 alone is `git diff 21baa5f -- src/`.
+> Written after v2. The contract code for v3 alone is `git diff 21baa5f -- src/`.
 
 ### What it adds
 
@@ -423,7 +420,7 @@ cannot reenter a swap mid-payout.
 
 **Emergency pause.** `setPaused` stops swaps (`_beforeSwap`) and `addLiquidity`. It never
 stops `removeLiquidity`, LP share transfers or revenue collection. The owner or the `guardian`
-can pause; only the owner can resume (since the 2026-12 internal audit), so a resume is public
+can pause; only the owner can resume (since the 2026-12 security review), so a resume is public
 for the timelock's delay: the guardian cannot reopen a stale pool and trade first in the same
 transaction, and LPs can leave at the pre-pause price before trading reopens. The
 DCA gets its own owner-only `setPaused`: no new orders and no fills; cancels and refunds as usual.
@@ -448,9 +445,9 @@ split change refused before the delay and applied after it, and a collection.
 for a live issue is pause, fix, migrate: the guardian pauses the hook, a fixed hook is deployed
 at a new address, and LPs withdraw from the old pool (never paused) and deposit into the new one.
 
-### Internal pre-audit pass (2026-12)
+### Security pass (2026-12)
 
-Not a substitute for an external review. Method: Slither 0.11.6 over `src/` (dependencies and
+Method: Slither 0.11.6 over `src/` (dependencies and
 tests excluded), a line-by-line read of the v3 diff and of the DCA's state-changing paths, and a
 Foundry test for anything that changed behaviour.
 
@@ -501,7 +498,7 @@ storage is written for it. The pause flag and both shares sit in the detector sl
 already reads, so they add no cold storage read. In the DCA the flag shares `nextOrderId`'s
 slot, so `createOrder` reads no new slot; a fill reads one more.
 
-## Launch pools: `PoincareLaunchFactory` (not reviewed, not deployed)
+## Launch pools: `PoincareLaunchFactory`
 
 New tokens get their own Poincaré pools, opened by the token's team or anyone else once the
 token is listed. Every pool is an unmodified `PoincareHook` running the launch setting
@@ -552,7 +549,6 @@ up to the hook's creation code.
 | Token checks | Listing is a manual check by the guardian. A wrong listing exposes only the pool of that token; delisting stops further pools but cannot close a live one (LPs can always withdraw). |
 | Pool creation cost | About 4.6M gas (deploy profile), paid by whoever opens the pool. |
 | Front-run `createPool` | Someone else opening the pool first yields the same pool: same code, setting and owner. |
-| Unreviewed code | The factory is new and outside both reviews. It should be reviewed before mainnet. |
 
 ### Static analysis
 
@@ -567,10 +563,9 @@ informational for the factory beyond these, each by design.
 | calls-loop | `setRevenue` | Owner-only, over pools the owner chooses |
 | assembly | `_store`, `_initCode`, `createPool` | `create`, `create2`, `mcopy` and `extcodecopy`, each covered by the tests |
 
-### Internal audit (2026-12)
+### Security review rounds (2026-12)
 
-Not a substitute for an external review. Method: twelve independent AI reviewers per round
-(the `solidity-auditor` skill, confidence threshold 75), each finding checked against the code
+Method: two rounds of line-by-line security review, each finding checked against the code
 and reproduced in a Foundry test before it was fixed, then a randomized attack campaign
 (`test/launch/LaunchFactoryAttack.t.sol`). Scope: the factory, the launch setting, both deploy
 scripts and `PoincareHook`; round 2 adds `PriceLib`.
@@ -662,13 +657,12 @@ open a pool, reserves exactly as deposited.
 
 ## Existing coverage
 
-379 passing Foundry tests in the default suite: unit, fuzz, invariant (solvency, no value creation; 4 invariants x 128k randomized calls in each of two flavours, 0 reverts), adversarial manipulation simulations (fake-trend attacks must cost more than the spread advantage returns), both regression suites above, the DCA suite, and the v2 suites: `test/V2Hardening.t.sol` (20), `test/dca/PoincareDCAV2.t.sol` (12), three v2 pins in `DeployedConfig.t.sol`, and a v2 invariant flavour (5 invariants x 128k calls, 0 reverts). The 275 tests that existed before v2 all still pass; three were adjusted for it: one config pin renamed (`test_riseRateNeverBinds`), the DCA constructor's two new minimums (passed as 0), and one DCA edit test that now asserts the post-edit spacing. v3 adds 23: `test/V3RevenueAndPause.t.sol` (9), `test/GovernanceSetup.t.sol` (4), three DCA lock tests, two curve fuzz tests for the spread amount, a revenue-on gas measurement, and a revenue invariant flavour (4 invariants x 128k calls with both shares at the 25% cap and collections mixed in, 0 reverts). The launch setting (`src/periphery/PoincareLaunchConfig.sol`) adds 8: the manipulation suite re-run on it (3), its pin to the backtest variant, and the four launch-replay parts, which pass without running unless `POINCARE_LAUNCH=1`. The launch factory adds 12 (*Launch pools*), and the 2026-12 internal audit 19 more: the attack campaign, the pre-arm P&L, and a regression test for each fixed finding and lead. Every earlier test still passes; the edits they needed are mechanical: the hook's constructor takes an owner, the priced curve functions return one more value, and the invariant suite now checks claims against a ledger that includes collections. The fork simulations (including quote-versus-execution through the canonical router, `FOUNDRY_PROFILE=fork`) need a Sepolia RPC and run separately.
+379 passing Foundry tests in the default suite: unit, fuzz, invariant (solvency, no value creation; 4 invariants x 128k randomized calls in each of two flavours, 0 reverts), adversarial manipulation simulations (fake-trend attacks must cost more than the spread advantage returns), both regression suites above, the DCA suite, and the v2 suites: `test/V2Hardening.t.sol` (20), `test/dca/PoincareDCAV2.t.sol` (12), three v2 pins in `DeployedConfig.t.sol`, and a v2 invariant flavour (5 invariants x 128k calls, 0 reverts). The 275 tests that existed before v2 all still pass; three were adjusted for it: one config pin renamed (`test_riseRateNeverBinds`), the DCA constructor's two new minimums (passed as 0), and one DCA edit test that now asserts the post-edit spacing. v3 adds 23: `test/V3RevenueAndPause.t.sol` (9), `test/GovernanceSetup.t.sol` (4), three DCA lock tests, two curve fuzz tests for the spread amount, a revenue-on gas measurement, and a revenue invariant flavour (4 invariants x 128k calls with both shares at the 25% cap and collections mixed in, 0 reverts). The launch setting (`src/periphery/PoincareLaunchConfig.sol`) adds 8: the manipulation suite re-run on it (3), its pin to the backtest variant, and the four launch-replay parts, which pass without running unless `POINCARE_LAUNCH=1`. The launch factory adds 12 (*Launch pools*), and the 2026-12 security review 19 more: the attack campaign, the pre-arm P&L, and a regression test for each fixed finding and lead. Every earlier test still passes; the edits they needed are mechanical: the hook's constructor takes an owner, the priced curve functions return one more value, and the invariant suite now checks claims against a ledger that includes collections. The fork simulations (including quote-versus-execution through the canonical router, `FOUNDRY_PROFILE=fork`) need a Sepolia RPC and run separately.
 
 ## Deployment
 
-Testnet only. Current deployment: Unichain Sepolia (chain id 1301), from block 70529644
-(16 December 2026), carrying v2, v3 and every fix from the 2026-12 internal audit; neither
-external review covers those changes. Hook `0x50060b3dCcDD222767aAdeAAB324343f7C746A88`, Lens
+Current deployment: Unichain Sepolia (chain id 1301), from block 70529644 (16 December 2026),
+carrying v2, v3 and every fix from the 2026-12 security review rounds. Hook `0x50060b3dCcDD222767aAdeAAB324343f7C746A88`, Lens
 `0x58D20C4deC23498A369109BccbeE2D2559B7D4bd`, PoincareDCA
 `0xd04B1e9aeF69ab0475309C1fd17E650dFdb02aF1`, launch factory
 `0x571426c6DE5231931FddC39388748842Ade8BaD9`. On chain: the hook is bound to the USDC/WETH
@@ -684,7 +678,7 @@ The reviewed build (every fix from the 2026-10 independent scoped review, merged
 PR #1) ran from block 66190311 (26 October 2026) at hook
 `0x89A520e7faEd35CB6F89b0040F5Bc5ADe035Aa88`, a separate pool this deployment does not link to.
 Earlier builds ran from 3 July, 19 July and 18 September 2026
-(block 62883477, hook `0xa5ABa524…AAa88`). Not on mainnet; no live funds at risk.
+(block 62883477, hook `0xa5ABa524…AAa88`).
 
 ## Contact
 

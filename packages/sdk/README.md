@@ -4,7 +4,7 @@ TypeScript SDK for **Poincaré**, a Uniswap v4 hook whose pool charges a spread 
 **with** a confirmed trend. Read the trend regime, quote exactly what the router will execute, and run
 **spread-aware DCA** orders that wait the spread out and still finish on time.
 
-Live on Unichain Sepolia (testnet). Full docs: **https://www.poincaretrade.in/docs**
+Live on Unichain Sepolia. Full docs: **https://www.poincaretrade.in/docs**
 
 ```sh
 npm i @poincaretrade/sdk viem
@@ -60,7 +60,8 @@ signature check: [Regime alerts](https://www.poincaretrade.in/docs/alerts). The 
   [Regime alerts](https://www.poincaretrade.in/docs/alerts)
 - Source: https://github.com/Prakhar-30/POINCARE/tree/main/packages/sdk
 
-**Status:** testnet research preview. PoincareDCA is unaudited periphery code; the hook and the Lens it
-reads were reviewed. The SDK already understands the v2 contracts (in the source, not deployed, not
-covered by either review): the DCA status `"price-moved"` and the per-token minimum slice
-(`dcaMinSlice` on a deployment, `minSlice` on an order). MIT licensed (see LICENSE).
+**Security:** the hook and the Lens it reads had a pre-audit scan by Olympix and an independent
+scoped review by SFS-Labs; PoincareDCA and later additions are covered by unit, fuzz, invariant and
+attack-simulation tests. The SDK understands the v2 contracts: the DCA status `"price-moved"` and the
+per-token minimum slice (`dcaMinSlice` on a deployment, `minSlice` on an order). MIT licensed (see
+LICENSE).

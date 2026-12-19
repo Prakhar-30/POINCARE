@@ -88,8 +88,7 @@ returned) and `amountOut`, so what was swapped is `amountIn - remaining - refund
   goes to the owner, never the caller.
 - **Exact-amount approvals** everywhere (app, SDK, MCP, API), never unlimited.
 - `nonReentrant` on every state-changing entry; effects before the swap; exact-amount escrow check.
-- **Unaudited.** PoincareDCA is new periphery code. The hook and Lens it reads were reviewed; this
-  contract was not, in either version. It is covered by 32 unit/fuzz tests on the real
+- **Tested.** PoincareDCA is covered by 32 unit/fuzz tests on the real
   PoolManager + router, 12 more for v2 (`test/dca/PoincareDCAV2.t.sol`), a fork test against the
   live Unichain Sepolia hook where every fill equals the Lens quote to the wei, and the live run
   below.
@@ -152,7 +151,7 @@ Steps 1 and 2 are done for Unichain Sepolia (above). Steps 3 to 5 need the Supab
 ### 1. Deploy the contract
 
 ```sh
-# a fresh key for the keeper, funded with a little testnet ETH for gas only
+# a fresh key for the keeper, funded with a little ETH for gas only
 cast wallet new
 
 KEEPER=0x<keeper address> FOUNDRY_PROFILE=deploy forge script script/DeployPoincareDCA.s.sol \

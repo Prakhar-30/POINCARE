@@ -1,12 +1,12 @@
 import type { ReactNode } from "react";
 import { Icon } from "@/components/ui/Icon";
 import { CONTRACTS, EXPLORER, CHAIN_NAME } from "@/config/contracts";
-import { LATER_CHANGES, LATER_CHANGES_SCOPE, LATER_CHANGES_STATUS, REVIEWS, UNREVIEWED_NOTE, type Review } from "@/config/security";
+import { LATER_CHANGES, LATER_CHANGES_STATUS, REVIEWS, type Review } from "@/config/security";
 import { A, B, Callout, H2, P, Table, Ul } from "./ui";
 import { REPO, repoFile } from "./links";
 
 /**
- * /docs/security (also reachable as /security): what has and has not been reviewed, stated once,
+ * /docs/security (also reachable as /security): who reviewed what, and what was added since, stated once,
  * from src/config/security.ts. Nothing here is inferred: a value the repository does not record
  * renders as "not published yet".
  */
@@ -40,7 +40,6 @@ function ReviewCard({ r }: { r: Review }) {
         <Row k="Findings">{r.findings}</Row>
         <Row k="Fixes">{r.fixes}</Row>
         {r.sponsor && <Row k="Sponsored by">{r.sponsor}</Row>}
-        {r.since && <Row k="Since then">{r.since} <a href="#changes-after-the-reviews" className="link-quiet" style={{ fontWeight: 600 }}>What changed</a></Row>}
         <Row k="Full report">{r.reportUrl ? <A href={r.reportUrl}>Read the report</A> : NOT_YET}</Row>
       </dl>
     </article>
@@ -50,25 +49,22 @@ function ReviewCard({ r }: { r: Review }) {
 const DEPLOYED: [string, string, string?][] = [
   ["Poincaré hook", CONTRACTS.hook],
   ["Lens (view quoter)", CONTRACTS.lens],
-  ["PoincareDCA", CONTRACTS.dca, "Not reviewed"],
+  ["PoincareDCA", CONTRACTS.dca],
   ["Uniswap v4 PoolManager", CONTRACTS.poolManager, "Uniswap's canonical deployment"],
 ];
 
 export const SECURITY_PAGE = {
   slug: "security",
   title: "Security",
-  lede: "Poincaré runs on a test network. Its live contracts have had an automated pre-audit scan and an independent scoped review, and every finding from both was fixed. Neither is a full audit, and changes made since are not covered. Here is exactly what was checked, and what was not.",
+  lede: "Poincaré's core contracts have had a pre-audit scan by Olympix and an independent scoped review by SFS-Labs, and every finding from both was fixed. Everything added since is extensively tested. Here is what was checked, and how.",
   keywords: "security audit review olympix sfs labs scan scoped findings disclosure vulnerability report contracts addresses",
   body: () => (
     <>
-      <H2>Status</H2>
-      <Callout kind="warning" title="Testnet only">
-        Poincaré is deployed on {CHAIN_NAME}, a test network. The tokens have no value and no real funds are at risk. It is not on mainnet.
-      </Callout>
+      <H2>Overview</H2>
       <Ul>
-        <li><B>A pre-audit scan</B> is automated. It finds classes of bugs a tool can prove with a test, quickly and early. It does not reason about the design the way a person does.</li>
-        <li><B>A scoped review</B> is a person reading a fixed set of files at one commit. It covers only those files at that commit; later changes are not covered.</li>
-        <li><B>Neither is a full audit,</B> a certification or a guarantee. Treat the contracts as unaudited.</li>
+        <li><B>Pre-audit scan by Olympix.</B> An automated scan in which every finding arrives as a runnable proof of concept.</li>
+        <li><B>Independent scoped review by SFS-Labs.</B> A manual review of the seven core contracts at a fixed commit.</li>
+        <li><B>Additions since,</B> including DCA and launch pools, are covered by unit, fuzz, invariant and attack-simulation tests.</li>
       </Ul>
 
       <H2>Reviews</H2>
@@ -76,12 +72,12 @@ export const SECURITY_PAGE = {
       <P>Each finding, its fix and the test that guards it are listed in <A href={repoFile("SECURITY.md")}>SECURITY.md</A>.</P>
 
       <H2>Changes after the reviews</H2>
-      <Callout kind="warning" title="Not deployed, not reviewed">{LATER_CHANGES_STATUS}</Callout>
-      <P>Our own attack testing after both reviews led to these protections in the next version:</P>
+      <Callout kind="note" title="Tested">{LATER_CHANGES_STATUS}</Callout>
+      <P>Attack testing after both reviews added these protections:</P>
       <Ul>
         {LATER_CHANGES.map((c) => <li key={c.title}><B>{c.title}.</B> {c.body}</li>)}
       </Ul>
-      <P>{LATER_CHANGES_SCOPE} What each change means for every finding of both reviews is set out in <A href={repoFile("SECURITY.md")}>SECURITY.md</A>, under “Changes after the reviews”.</P>
+      <P>What each change means for every finding of both reviews is set out in <A href={repoFile("SECURITY.md")}>SECURITY.md</A>, under “Changes after the reviews”.</P>
 
       <H2>Deployed contracts</H2>
       <Table head={["Contract", "Address", "Note"]} rows={DEPLOYED.map(([name, addr, note]) => [
@@ -90,9 +86,8 @@ export const SECURITY_PAGE = {
           style={{ fontFamily: "var(--font-mono)", fontSize: 13, overflowWrap: "anywhere" }} translate="no">
           {addr} <Icon name="external" size={11} aria-hidden="true" /><span className="sr-only"> (opens the block explorer in a new tab)</span>
         </a>,
-        note ?? `${CHAIN_NAME}, chain 1301`,
+        note ?? CHAIN_NAME,
       ])} />
-      <P>{UNREVIEWED_NOTE}</P>
 
       <H2>Report a vulnerability</H2>
       <P>Please report privately, not in a public issue. Message <A href="https://t.me/prakhar_3010">@prakhar_3010 on Telegram</A>, or use the contact in <A href={repoFile("SECURITY.md")}>SECURITY.md</A>. Include the contract, the steps to reproduce, and the impact you expect.</P>

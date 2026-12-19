@@ -471,7 +471,7 @@ export function Trade() {
               {faucet.minting && <Icon name="spinner" size={17} className="animate-spin" aria-hidden="true" />}
               {faucet.minting ? "Minting test tokens…" : "Get test tokens to trade"}
             </button>
-            <p className="mt-1.5 text-center" style={{ fontSize: 12, color: "var(--text-3)" }}>Free on testnet: 50k USDC + 20 WETH, one confirmation.</p>
+            <p className="mt-1.5 text-center" style={{ fontSize: 12, color: "var(--text-3)" }}>Free demo tokens: 50k USDC + 20 WETH, one confirmation.</p>
           </div>
         ) : (
           <div>

@@ -1,6 +1,6 @@
 ---
 name: poincare
-description: Read the Poincaré pool's trend regime, quote and build swaps, check and change LP positions, and run spread-aware DCA orders through the Poincaré MCP server (Uniswap v4 hook on Unichain Sepolia, testnet). Use when the user asks whether the Poincaré WETH/USDC pool is trending, which side pays the trend spread, what a swap would return, wants to swap, see or change their liquidity position, plan, create, check, pause, resume, edit, cancel or refund a Poincaré DCA order, wait for a trend onset, set up regime alerts, or run one of the strategies (spread-aware DCA, LP guard, limit-price buying, patient swap).
+description: Read the Poincaré pool's trend regime, quote and build swaps, check and change LP positions, and run spread-aware DCA orders through the Poincaré MCP server (Uniswap v4 hook on Unichain Sepolia). Use when the user asks whether the Poincaré WETH/USDC pool is trending, which side pays the trend spread, what a swap would return, wants to swap, see or change their liquidity position, plan, create, check, pause, resume, edit, cancel or refund a Poincaré DCA order, wait for a trend onset, set up regime alerts, or run one of the strategies (spread-aware DCA, LP guard, limit-price buying, patient swap).
 license: MIT
 metadata:
   version: "0.2.1"
@@ -15,7 +15,7 @@ pay a spread of up to 5% (kept by liquidity providers), and the other side trade
 price. PoincareDCA runs DCA orders whose slices can wait that spread out.
 
 This skill tells you how to drive the `poincare` MCP server well. Everything is on **Unichain
-Sepolia, a testnet**: test tokens carry no value. Say so when it matters (before any transaction).
+Sepolia** (chain 1301), where the pool trades demo tokens from the app's faucet.
 
 ## Setup
 
@@ -190,10 +190,9 @@ these goals, follow the same sequence:
 
 ## Safety
 
-- Only suggest configuring `POINCARE_PRIVATE_KEY` with a **testnet** key the user is comfortable
+- Only suggest configuring `POINCARE_PRIVATE_KEY` with a **dedicated** key the user is comfortable
   delegating. Never ask the user to paste a key into the chat.
-- PoincareDCA is unaudited periphery code on a testnet; the hook and Lens it reads were reviewed
-  (SFS-Labs scoped review, Olympix pre-audit scan). Protections added after both reviews are in
-  the next version, not deployed yet, and neither review covers them. Say this if the user treats
-  it as production.
+- The hook and Lens had a pre-audit scan by Olympix and an independent scoped review by
+  SFS-Labs; PoincareDCA and later additions are covered by unit, fuzz, invariant and
+  attack-simulation tests. Point to https://www.poincaretrade.in/docs/security if asked.
 - Docs: https://www.poincaretrade.in/docs

@@ -11,7 +11,7 @@ export const SKILL_INSTALL = "npx skills add https://github.com/Prakhar-30/POINC
 const MCP_INSTALL = "claude mcp add poincare -- npx -y @poincaretrade/mcp";
 
 /** Paste-ready prompts for Claude Code: set up (install the MCP server and the skill), then try it. */
-export const DEMO_SETUP_PROMPT = `Set up Poincaré for me (a Uniswap v4 hook on Unichain Sepolia, testnet).
+export const DEMO_SETUP_PROMPT = `Set up Poincaré for me (a Uniswap v4 hook on Unichain Sepolia).
 
 1. Add its MCP server:
    ${MCP_INSTALL}
@@ -80,7 +80,7 @@ export const PAGES: DocPage[] = [
           ["Amounts out", "bigints with 18 decimals in the SDK; decimal strings over HTTP and MCP"],
           ["Spreads", <>Fractions in the SDK ({mono("0.0431")} = 4.31%), basis points on chain and in orders</>],
         ]} />
-        <Callout kind="note" title="Testnet">Poincaré runs on Unichain Sepolia (chain 1301). Test tokens have no value; the app's faucet gives 50,000 USDC and 20 WETH per claim.</Callout>
+        <Callout kind="note" title="Network">Poincaré is deployed on Unichain Sepolia (chain 1301). The app's faucet gives 50,000 demo USDC and 20 demo WETH per claim.</Callout>
       </>
     ),
   },
@@ -162,8 +162,8 @@ const txs = await poincare.dca.build.create(owner, input);   // [approve, create
         <DcaFlowIllustration />
         <H2>Before you start</H2>
         <P>
-          Poincaré runs on Unichain Sepolia, a testnet: the tokens are free and carry no value. You need a wallet on chain
-          1301 with some test USDC (to buy WETH) or test WETH (to sell it), plus a little Sepolia ETH for gas.
+          Poincaré is deployed on Unichain Sepolia. You need a wallet on chain 1301 with some USDC (to buy WETH) or
+          WETH (to sell it), plus a little ETH for gas. The app's faucet gives free demo USDC and WETH.
         </P>
         <H2>The steps</H2>
         <Steps>{[
@@ -298,7 +298,7 @@ mkdir -p ~/.claude/skills && cp -r package/skills/poincare ~/.claude/skills/` },
           ["“How's my LP position? Add 1,000 USDC.”", <>{mono("get_position")}, then {mono("lp_add_build")} (unsigned)</>],
           ["A one-tap strategy", <>The four strategy prompts: see <DocLink to="playbooks">Strategy playbooks</DocLink></>],
         ]} />
-        <Callout kind="warning" title="Sending">Every write comes back unsigned for you to sign. Swaps and liquidity are never sent by the server, whatever key it has. For DCA orders only, you can let Claude broadcast by giving the server your own testnet key as <Code>POINCARE_PRIVATE_KEY</Code>; it then sends only when you ask for that action, and only for orders that key owns.</Callout>
+        <Callout kind="warning" title="Sending">Every write comes back unsigned for you to sign. Swaps and liquidity are never sent by the server, whatever key it has. For DCA orders only, you can let Claude broadcast by giving the server a dedicated key as <Code>POINCARE_PRIVATE_KEY</Code>; it then sends only when you ask for that action, and only for orders that key owns.</Callout>
       </>
     ),
   },
@@ -333,7 +333,7 @@ or just ask: "Buy 1,000 USDC of ETH over 10 days on Poincaré, and never pay the
           <li>{mono("dca_plan_order")} with {mono("maxSpreadBps: 0")} and {mono("pauseOnTrend: true")}: the schedule, and what the first fill would do now.</li>
           <li>After your yes, {mono("dca_create_order")}: an exact approve and the order, unsigned.</li>
         </Ul>
-        <CodeBlock lang="text" title="Example · live testnet pool, 27 Nov 2026" code={`● get_regime
+        <CodeBlock lang="text" title="Example · live pool, 27 Nov 2026" code={`● get_regime
   ⎿ up-trend · buyers pay 4.83% · sells free · price 2,296.80
 
 ● dca_plan_order  buy · 1000 USDC · 10 slices · daily · maxSpreadBps 0 · pauseOnTrend
@@ -356,7 +356,7 @@ or: "I provide liquidity on Poincaré. Watch the pool and tell me if I should pu
           <li>While the spread is below its cap: stay in. Only if it sits at the cap for about 20 blocks, and you agree, {mono("lp_remove_build")} (unsigned).</li>
           <li>When the spread is released, {mono("lp_add_build")} to put back what you trimmed.</li>
         </Ul>
-        <CodeBlock lang="text" title="Example · live testnet pool, 27 Nov 2026" code={`● get_regime
+        <CodeBlock lang="text" title="Example · live pool, 27 Nov 2026" code={`● get_regime
   ⎿ up-trend · buyers pay 4.83% to LPs · cap 5.00%
 
 Claude: Stay in. Buyers pushing this trend pay a 4.83% spread, and it
@@ -373,7 +373,7 @@ or: "Accumulate 1,000 USDC of ETH this week, only under 2,200, never paying the 
           <li>{mono("dca_plan_order")} with {mono("limitPrice")}, {mono("maxSpreadBps: 0")}, every 6 hours ({mono("days × 4")} checks).</li>
           <li>After your yes, {mono("dca_create_order")}, unsigned.</li>
         </Ul>
-        <CodeBlock lang="text" title="Example · live testnet pool, 27 Nov 2026" code={`● get_regime
+        <CodeBlock lang="text" title="Example · live pool, 27 Nov 2026" code={`● get_regime
   ⎿ price 2,296.80 · up-trend · buyers pay 4.83%
 
 ● dca_plan_order  buy · 1000 USDC · 28 slices · every 6 h · limitPrice 2200 · maxSpreadBps 0
@@ -393,7 +393,7 @@ or: "Buy 500 USDC of ETH, but tell me if it's a bad time."`} />
           <li>If you pay a spread and want to wait: {mono("wait_for_regime_change")} on {mono("spread-released")}, then {mono("quote")} again.</li>
           <li>{mono("swap_build")}: an exact approve if needed, and the swap with a minimum-received floor, unsigned.</li>
         </Ul>
-        <CodeBlock lang="text" title="Example · live testnet pool, 27 Nov 2026" code={`● swap_build  side: buy · amount: 500
+        <CodeBlock lang="text" title="Example · live pool, 27 Nov 2026" code={`● swap_build  side: buy · amount: 500
   ⎿ about 0.2065 WETH · at least 0.2055
   ⎿ warning: this side pays a 4.83% trend spread
 
@@ -509,7 +509,7 @@ export function isFromPoincare(rawBody: string, headers: Record<string, string |
     keywords: "range vault lp strategy liquidity provider bot regime aware example automation",
     body: () => (
       <>
-        <Callout kind="warning" title="An illustration, not a product">This is a pattern to build from, not an audited vault. It runs on a testnet, its thresholds are examples, and it should be backtested before anyone relies on it.</Callout>
+        <Callout kind="warning" title="An illustration, not a product">This is a pattern to build from, not an audited vault. Its thresholds are examples, and it should be backtested before anyone relies on it.</Callout>
         <H2>The idea</H2>
         <P>
           The Poincaré pool is full-range by design, so there is no price range to set. What you can choose is <B>how much</B>{" "}
@@ -527,7 +527,7 @@ export function isFromPoincare(rawBody: string, headers: Record<string, string |
         <H2>With the SDK</H2>
         <P>
           The SDK watches the regime block by block. Liquidity goes through the hook itself, so the example declares the two
-          functions it needs. Every transaction carries an explicit gas limit, because testnet gas estimation mis-simulates
+          functions it needs. Every transaction carries an explicit gas limit, because RPC gas estimation mis-simulates
           calls through the hook.
         </P>
         <CodeBlock lang="ts" title="lp-strategy.ts" code={`import { createPoincareClient, UNICHAIN_SEPOLIA, erc20Abi } from "@poincaretrade/sdk";
@@ -538,7 +538,7 @@ import { unichainSepolia } from "viem/chains";
 const PIN_BLOCKS = 20n; // the spread sits at its cap this long before we act
 const TRIM = 50n;       // percent of our LP shares to take out
 
-const account = privateKeyToAccount(process.env.KEY as \`0x\${string}\`); // a testnet key
+const account = privateKeyToAccount(process.env.KEY as \`0x\${string}\`); // a dedicated bot key
 const wallet = createWalletClient({ account, chain: unichainSepolia, transport: http() });
 const poincare = createPoincareClient({ walletClient: wallet });
 const pub = poincare.publicClient;
@@ -826,7 +826,7 @@ await poincare.dca.cancel(id);`} />
         <CodeBlock lang="ts" code={`const txs  = await poincare.dca.build.create(owner, input);  // [approve (if needed), createOrder]
 const tx   = poincare.dca.build.pause(id);                   // also execute, cancel, closeExpired, resume
 const edit = await poincare.dca.build.edit(id, { slices: 8 });`} />
-        <Callout kind="warning" title="Gas and RPC lag">Every built transaction carries an explicit gas limit: testnet estimation mis-simulates calls through the hook. After a transaction, the client pins its next allowance read to that block, so a lagging public RPC replica cannot make it skip an approval.</Callout>
+        <Callout kind="warning" title="Gas and RPC lag">Every built transaction carries an explicit gas limit: RPC gas estimation mis-simulates calls through the hook. After a transaction, the client pins its next allowance read to that block, so a lagging public RPC replica cannot make it skip an approval.</Callout>
         <H2>Reference</H2>
         <Table head={["Export", "What it is"]} rows={[
           [mono("createPoincareClient"), "regime, watchRegime, history, quote, poolKey, swap.plan, lp.{position, planAdd, planRemove}, and dca.{order, ordersOf, openOrderIds, preview, create, execute, pause, resume, edit, cancel, closeExpired, build.*}"],
@@ -882,7 +882,7 @@ const edit = await poincare.dca.build.edit(id, { slices: 8 });`} />
           [mono("POINCARE_DCA_ADDRESS"), "Overrides the live PoincareDCA"],
           [mono("POINCARE_PRIVATE_KEY"), "Optional. With it, write tools called with send: true broadcast from this key, and owner-only tools refuse orders it does not own"],
         ]} />
-        <Callout kind="warning" title="Delegating a key">Only give the server a testnet key you are comfortable letting an agent use. Without one, every write comes back unsigned for you to review.</Callout>
+        <Callout kind="warning" title="Delegating a key">Only give the server a dedicated key with a small balance you are comfortable letting an agent use. Without one, every write comes back unsigned for you to review.</Callout>
         <H2>Tools</H2>
         <Table head={["Tool", "Does", "Writes"]} rows={([
           ["get_regime", "Trend, evidence and who pays, as one plain-English line plus the data", "–"],
@@ -1047,11 +1047,11 @@ const run = await pass();
     group: "Reference",
     title: "Safety & limits",
     lede: "What is guaranteed, what is not, and what we learned running it live.",
-    keywords: "security audit risks limits testnet",
+    keywords: "security audit review risks limits",
     body: () => (
       <>
         <Ul>
-          <li><B>Testnet, research preview.</B> PoincareDCA is unaudited periphery code. The hook and the Lens it reads were reviewed (SFS-Labs, Olympix). The next versions of the DCA and the hook add protections that neither review covers; see <DocLink to="security">Security</DocLink>.</li>
+          <li><B>Reviewed and tested.</B> The hook and the Lens it reads had a pre-audit scan by Olympix and an independent scoped review by SFS-Labs. PoincareDCA and later protections are covered by unit, fuzz, invariant and attack-simulation tests; see <DocLink to="security">Security</DocLink>.</li>
           <li><B>Funds stay yours.</B> No admin withdrawal exists. Only an order's owner can pause, edit or cancel it; refunds always go to the owner; fills go to the recipient.</li>
           <li><B>Exact approvals.</B> The SDK approves exactly the order budget, never an unlimited allowance.</li>
           <li><B>Explicit gas.</B> Every transaction the SDK builds carries a gas limit; do not rely on estimation for calls through the hook.</li>

@@ -29,7 +29,7 @@ claude mcp add poincare -- npx -y @poincaretrade/mcp
 |---|---|
 | `POINCARE_RPC_URL` | RPC endpoint (default: the public Unichain Sepolia RPC) |
 | `POINCARE_DCA_ADDRESS` | Overrides the live PoincareDCA |
-| `POINCARE_PRIVATE_KEY` | Optional. With it, tools called with `send: true` broadcast from this key, and owner-only tools refuse orders it does not own. Use a testnet key you are happy to delegate |
+| `POINCARE_PRIVATE_KEY` | Optional. With it, tools called with `send: true` broadcast from this key, and owner-only tools refuse orders it does not own. Use a dedicated key you are happy to delegate |
 
 ## Tools
 
@@ -49,4 +49,4 @@ right sequence of tools, with the safety rules built in.
 Try: *"Is the Poincaré pool trending right now, and which side pays?"* or *"Plan a DCA that buys 500 USDC
 of WETH over a day without ever paying the trend spread."*
 
-**Status:** testnet research preview. MIT licensed (see LICENSE).
+MIT licensed (see LICENSE).

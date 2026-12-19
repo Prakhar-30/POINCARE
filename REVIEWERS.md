@@ -121,7 +121,7 @@ swapped that block (`test/PoincareLens.t.sol`).
 
 ## Live
 
-Unichain Sepolia (chain id 1301), testnet only:
+Unichain Sepolia (chain id 1301):
 
 | | |
 |---|---|

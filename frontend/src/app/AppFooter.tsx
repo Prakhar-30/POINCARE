@@ -25,7 +25,7 @@ function ExplorerLink({ label, address }: { label: string; address: string }) {
   );
 }
 
-/** Fund the connected wallet with the demo tokens straight from the footer. Testnet only. */
+/** Fund the connected wallet with the demo tokens straight from the footer. */
 function FaucetButton() {
   const faucet = useFaucet();
   return (
@@ -46,7 +46,7 @@ function FaucetButton() {
         )}
       </button>
       <span style={{ fontSize: 12, fontWeight: 600, color: "var(--muted)" }}>
-        Testnet only · test tokens have no value
+        Demo tokens have no value
       </span>
     </div>
   );
@@ -63,7 +63,7 @@ export function AppFooter() {
             <Wordmark size={26} />
             <span className="flex items-center gap-1.5" style={{ fontSize: 13, fontWeight: 600, color: "var(--text-3)" }}>
               <span aria-hidden="true" style={{ width: 7, height: 7, borderRadius: 99, background: "var(--lav)" }} />
-              {CHAIN_NAME} · testnet · research preview
+              {CHAIN_NAME}
             </span>
           </div>
 

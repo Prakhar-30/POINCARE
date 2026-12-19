@@ -113,7 +113,7 @@ claude mcp add poincare -- npx -y @poincaretrade/mcp
 **Sending transactions.** By default every write tool returns unsigned transactions for you to
 sign. To let your agent send them, add your own key as `POINCARE_PRIVATE_KEY` in the server's
 `env`; it then broadcasts only when a tool is called with `send: true`, and only orders owned by
-that key. Use a testnet key you are comfortable delegating.
+that key. Use a dedicated key you are comfortable delegating.
 
 ## HTTP API
 

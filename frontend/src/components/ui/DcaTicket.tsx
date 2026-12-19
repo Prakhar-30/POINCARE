@@ -354,7 +354,6 @@ function Review({
         <p className="rounded-lg" style={{ padding: "8px 10px", fontSize: 12, lineHeight: 1.5, color: "var(--text-2)", background: "var(--lav-soft)", border: "1px solid var(--lav-dim)" }}>
           Your budget is held by the PoincareDCA contract. A keeper submits each {one} and the contract re-checks your protection
           every time; skipped {one}s {catchUp ? "are made up later" : "are not made up"}. Cancel any time to get the rest back.
-          Unaudited periphery contract on a testnet.
         </p>
       </div>
 
