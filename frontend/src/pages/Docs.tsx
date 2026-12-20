@@ -316,7 +316,7 @@ function Article({ page, titleRef }: { page: DocPage; titleRef: RefObject<HTMLHe
           {next ? <Pager page={next} dir="next" /> : <span />}
         </nav>
         <p className="lx-meta flex flex-wrap items-center justify-between gap-3" style={{ marginTop: 28, paddingTop: 16, borderTop: "1px solid var(--lx-line)" }}>
-          <span>Unichain Sepolia · chain 1301</span>
+          <span>Base · chain 8453</span>
           <span className="flex items-center gap-4">
             <Link to="/docs/security" className="lx-link">Security</Link>
             <Link to="/app" className="lx-link">Launch app</Link>
@@ -585,7 +585,7 @@ ${SKILL_INSTALL}` },
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-6" style={{ padding: "clamp(28px, 4vw, 44px)" }}>
           <div>
             <h2 id="try-title" className="lx-h" style={{ fontSize: "clamp(26px, 3vw, 34px)" }}>Try it on the live pool</h2>
-            <p className="lx-sub mt-2" style={{ fontSize: 16, maxWidth: "34rem" }}>Mint free test tokens on Unichain Sepolia, then trade against the trend at the plain price or start a spread-aware DCA plan.</p>
+            <p className="lx-sub mt-2" style={{ fontSize: 16, maxWidth: "34rem" }}>Connect a wallet on Base, then trade against the trend at the plain price or start a spread-aware DCA plan.</p>
           </div>
           <Link to="/app" className="lx-btn lx-btn-light shrink-0">Launch app</Link>
         </div>

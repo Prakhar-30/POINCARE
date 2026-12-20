@@ -1,6 +1,5 @@
 import { getDefaultConfig } from "@rainbow-me/rainbowkit";
 import type { Config } from "wagmi";
-import type { Chain } from "viem";
 import { LIVE_CHAINS, TRANSPORTS } from "./chains";
 
 // The full wallet config (RainbowKit's connectors: MetaMask SDK, WalletConnect, Coinbase, ...).
@@ -14,7 +13,7 @@ const projectId = import.meta.env.VITE_WALLETCONNECT_PROJECT_ID || "POINCARE_DEV
 export const wagmiConfig: Config = getDefaultConfig({
   appName: "Poincaré",
   projectId,
-  chains: LIVE_CHAINS as [Chain, ...Chain[]],
+  chains: LIVE_CHAINS,
   transports: TRANSPORTS,
   ssr: false,
 });

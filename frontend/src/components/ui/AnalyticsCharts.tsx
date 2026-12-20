@@ -8,8 +8,8 @@ import { fmtUsd, fmtPct } from "@/lib/format";
  * The Analytics page's own charts. Hand-rolled SVG rather than a charting dependency: these are
  * a handful of small, fixed shapes, and a library would cost more bundle than it saves in code.
  *
- * Each one renders an empty state rather than a misleading zero when there is no data yet. The
- * testnet pool can genuinely have no swaps, and a savings curve flat at $0 reads as "the hook
+ * Each one renders an empty state rather than a misleading zero when there is no data yet. A
+ * new pool can genuinely have no swaps, and a savings curve flat at $0 reads as "the hook
  * saved nothing" rather than "nothing has happened".
  */
 

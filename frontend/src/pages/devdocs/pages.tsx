@@ -1,7 +1,6 @@
 import type { ReactNode } from "react";
-import { CONTRACTS, EXPLORER } from "@/config/contracts";
-import { Icon } from "@/components/ui/Icon";
-import { A, B, Callout, CardGrid, Code, CodeBlock, CodeTabs, DocLink, H2, H3, P, Steps, Table, Ul } from "./ui";
+import { CONTRACTS } from "@/config/contracts";
+import { A, AddressLink, B, Callout, CardGrid, Code, CodeBlock, CodeTabs, DocLink, H2, H3, P, Steps, Table, Ul } from "./ui";
 import { DcaFlowIllustration, DcaTimelineIllustration, LpStrategyIllustration } from "./illustrations";
 import { UNDERSTAND_PAGES } from "./understand";
 import { AlertsBuilder, ALERTS_NPX } from "./alertsBuilder";
@@ -11,7 +10,7 @@ export const SKILL_INSTALL = "npx skills add https://github.com/Prakhar-30/POINC
 const MCP_INSTALL = "claude mcp add poincare -- npx -y @poincaretrade/mcp";
 
 /** Paste-ready prompts for Claude Code: set up (install the MCP server and the skill), then try it. */
-export const DEMO_SETUP_PROMPT = `Set up Poincaré for me (a Uniswap v4 hook on Unichain Sepolia).
+export const DEMO_SETUP_PROMPT = `Set up Poincaré for me (a Uniswap v4 hook on Base).
 
 1. Add its MCP server:
    ${MCP_INSTALL}
@@ -53,7 +52,7 @@ export const PAGES: DocPage[] = [
     slug: "overview",
     group: "Get started",
     title: "Introduction",
-    lede: "Read the pool's trend regime, quote exactly what the router will execute, and run spread-aware DCA orders: from TypeScript, from an AI agent, or over plain HTTP. No API keys and no oracle; everything comes from the live pool on Unichain Sepolia.",
+    lede: "Read the pool's trend regime, quote exactly what the router will execute, and run spread-aware DCA orders: from TypeScript, from an AI agent, or over plain HTTP. No API keys and no oracle; everything comes from the live pool on Base.",
     keywords: "intro sdk mcp api tools",
     body: () => (
       <>
@@ -80,7 +79,7 @@ export const PAGES: DocPage[] = [
           ["Amounts out", "bigints with 18 decimals in the SDK; decimal strings over HTTP and MCP"],
           ["Spreads", <>Fractions in the SDK ({mono("0.0431")} = 4.31%), basis points on chain and in orders</>],
         ]} />
-        <Callout kind="note" title="Network">Poincaré is deployed on Unichain Sepolia (chain 1301). The app's faucet gives 50,000 demo USDC and 20 demo WETH per claim.</Callout>
+        <Callout kind="note" title="Network">Poincaré runs on Base (chain 8453). You need WETH or USDC in your wallet, plus a little ETH for gas.</Callout>
       </>
     ),
   },
@@ -155,26 +154,26 @@ const txs = await poincare.dca.build.create(owner, input);   // [approve, create
     slug: "dca-guide",
     group: "Guides",
     title: "Run a DCA plan, step by step",
-    lede: "From test tokens to a running plan that never pays the trend spread, in the app, from TypeScript, over HTTP or by asking Claude. Every step shows all four.",
+    lede: "From a funded wallet to a running plan that never pays the trend spread, in the app, from TypeScript, over HTTP or by asking Claude. Every step shows all four.",
     keywords: "guide tutorial walkthrough dca twap recurring step by step example create pause edit cancel",
     body: () => (
       <>
         <DcaFlowIllustration />
         <H2>Before you start</H2>
         <P>
-          Poincaré is deployed on Unichain Sepolia. You need a wallet on chain 1301 with some USDC (to buy WETH) or
-          WETH (to sell it), plus a little ETH for gas. The app's faucet gives free demo USDC and WETH.
+          Poincaré runs on Base. You need a wallet on chain 8453 with some USDC (to buy WETH) or
+          WETH (to sell it), plus a little ETH for gas.
         </P>
         <H2>The steps</H2>
         <Steps>{[
           <div key="1">
-            <B>Get test tokens.</B> One claim gives 50,000 USDC and 20 WETH.
+            <B>Get WETH or USDC.</B> Buy either on any exchange, or follow the links in the app.
             <CodeTabs tabs={[
               { label: "App", lang: "text", code: `Launch app → connect your wallet
-→ "Get test tokens" (in the footer, or on the Trade ticket when your balance is empty)` },
-              { label: "SDK", lang: "text", code: "Use the app's faucet once; the SDK reads balances but does not mint." },
-              { label: "HTTP", lang: "text", code: "Use the app's faucet once; the API never holds keys, so it cannot mint for you." },
-              { label: "Claude", lang: "text", code: "Use the app's faucet once; then ask Claude anything below." },
+→ "Get WETH" or "Get USDC" (in the footer, or on the Trade ticket when your balance is empty)` },
+              { label: "SDK", lang: "text", code: "Fund the wallet once; the SDK reads balances but never moves funds on its own." },
+              { label: "HTTP", lang: "text", code: "Fund the wallet once; the API never holds keys, so it cannot fund it for you." },
+              { label: "Claude", lang: "text", code: "Fund the wallet once; then ask Claude anything below." },
             ]} />
           </div>,
           <div key="2">
@@ -472,7 +471,7 @@ Poincaré: buyers now pay a 4.83% trend spread, kept by LPs. Mid 2,296.80 USDC p
   "version": 1,
   "event": "spread-engaged",
   "summary": "Poincaré: buyers now pay a 4.83% trend spread, kept by LPs. Mid 2,296.80 USDC per WETH.",
-  "chainId": 1301,
+  "chainId": 8453,
   "blockNumber": "69520114",
   "price": 2296.8,
   "trend": "up",
@@ -530,19 +529,19 @@ export function isFromPoincare(rawBody: string, headers: Record<string, string |
           functions it needs. Every transaction carries an explicit gas limit, because RPC gas estimation mis-simulates
           calls through the hook.
         </P>
-        <CodeBlock lang="ts" title="lp-strategy.ts" code={`import { createPoincareClient, UNICHAIN_SEPOLIA, erc20Abi } from "@poincaretrade/sdk";
+        <CodeBlock lang="ts" title="lp-strategy.ts" code={`import { createPoincareClient, BASE, erc20Abi } from "@poincaretrade/sdk";
 import { createWalletClient, http, parseAbi, zeroHash } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { unichainSepolia } from "viem/chains";
+import { base } from "viem/chains";
 
 const PIN_BLOCKS = 20n; // the spread sits at its cap this long before we act
 const TRIM = 50n;       // percent of our LP shares to take out
 
 const account = privateKeyToAccount(process.env.KEY as \`0x\${string}\`); // a dedicated bot key
-const wallet = createWalletClient({ account, chain: unichainSepolia, transport: http() });
+const wallet = createWalletClient({ account, chain: base, transport: http() });
 const poincare = createPoincareClient({ walletClient: wallet });
 const pub = poincare.publicClient;
-const { hook, usdc, weth } = UNICHAIN_SEPOLIA;
+const { hook, usdc, weth } = BASE;
 
 const lpAbi = parseAbi([
   "function balanceOf(address) view returns (uint256)",
@@ -764,7 +763,7 @@ curl -s "${API_BASE}/lp/remove/build?owner=0xYourWallet&percent=50"`} />
         <H2>Create a client</H2>
         <CodeBlock lang="ts" code={`import { createPoincareClient } from "@poincaretrade/sdk";
 
-const poincare = createPoincareClient();      // the live Unichain Sepolia deployment, public RPC
+const poincare = createPoincareClient();      // the live Base deployment, public RPC
 // createPoincareClient({ rpcUrl, publicClient, walletClient, deployment })`} />
         <H2>Regime and quotes</H2>
         <CodeBlock lang="ts" code={`const r = await poincare.regime();
@@ -840,7 +839,7 @@ const edit = await poincare.dca.build.edit(id, { slices: 8 });`} />
           [mono("readRegime · diffRegime · trendOnsets"), "Lower-level regime reads and event diffing"],
           [mono("build*Tx · sendTx · DCA_GAS"), "Unsigned transactions with explicit gas, and a sender that fails loudly on a revert"],
           [mono("hookAbi · lensAbi · dcaAbi · erc20Abi · routerAbi · liquidityAbi"), "Typed ABIs for the contracts the SDK calls"],
-          [mono("UNICHAIN_SEPOLIA · withDca"), "The live deployment, and a helper to point at another PoincareDCA"],
+          [mono("BASE · withDca"), "The live deployment, and a helper to point at another PoincareDCA"],
         ]} />
       </>
     ),
@@ -861,7 +860,7 @@ const edit = await poincare.dca.build.edit(id, { slices: 8 });`} />
     "poincare": {
       "command": "npx",
       "args": ["-y", "@poincaretrade/mcp"],
-      "env": { "POINCARE_RPC_URL": "https://sepolia.unichain.org" }
+      "env": { "POINCARE_RPC_URL": "https://mainnet.base.org" }
     }
   }
 }` },
@@ -878,7 +877,7 @@ const edit = await poincare.dca.build.edit(id, { slices: 8 });`} />
         </P>
         <H2>Configuration</H2>
         <Table head={["Variable", "Meaning"]} rows={[
-          [mono("POINCARE_RPC_URL"), "RPC endpoint (default: the public Unichain Sepolia RPC)"],
+          [mono("POINCARE_RPC_URL"), "RPC endpoint (default: the public Base RPC)"],
           [mono("POINCARE_DCA_ADDRESS"), "Overrides the live PoincareDCA"],
           [mono("POINCARE_PRIVATE_KEY"), "Optional. With it, write tools called with send: true broadcast from this key, and owner-only tools refuse orders it does not own"],
         ]} />
@@ -1011,23 +1010,19 @@ const run = await pass();
     slug: "contracts",
     group: "Reference",
     title: "Contracts & events",
-    lede: "Every address on Unichain Sepolia, and the events PoincareDCA emits.",
+    lede: "Every address on Base, and the events PoincareDCA emits.",
     keywords: "addresses explorer abi events hook lens router usdc weth",
     body: () => (
       <>
         <H2>Addresses</H2>
-        <Table head={["Contract", "Address (chain 1301)"]} rows={([
+        <Table head={["Contract", "Address (chain 8453)"]} rows={([
           ["Hook", CONTRACTS.hook],
           ["Lens (quotes)", CONTRACTS.lens],
           ["PoincareDCA", CONTRACTS.dca],
           ["v4 router", CONTRACTS.router],
-          ["USDC (currency0)", CONTRACTS.usdc],
-          ["WETH (currency1)", CONTRACTS.weth],
-        ] as const).map(([k, v]) => [k, (
-          <a key={k} href={`${EXPLORER}/address/${v}`} target="_blank" rel="noreferrer" className="link-quiet inline-flex items-center gap-1" style={{ fontFamily: "var(--font-mono)", fontSize: 13, overflowWrap: "anywhere" }} translate="no">
-            {v} <Icon name="external" size={11} aria-hidden="true" />
-          </a>
-        )])} />
+          ["WETH (currency0)", CONTRACTS.weth],
+          ["USDC (currency1)", CONTRACTS.usdc],
+        ] as const).map(([k, v]) => [k, <AddressLink key={k} address={v} />])} />
         <H2>PoincareDCA events</H2>
         <Table head={["Event", "Fields"]} rows={([
           ["OrderCreated", "id, owner, zeroForOne, amountIn, slices, interval, startTime, deadline"],
@@ -1059,7 +1054,7 @@ const run = await pass();
           <li><B>Quotes are for this block.</B> A spread can engage between a quote and a swap that lands later; the router's slippage bound then reverts it.</li>
           <li><B>The deadline is exact.</B> A slice that lands one second late reverts as expired, and the rest is refunded instead.</li>
         </Ul>
-        <Callout kind="note" title="Tested live">Every order of the live Unichain Sepolia run was audited against the chain's events: filled plus refunded equals deposited on all of them. Details in <A href={`${REPO}/blob/main/DCA.md`}>DCA.md</A>.</Callout>
+        <Callout kind="note" title="Tested live">Every order of the pre-launch live run was audited against the chain's events: filled plus refunded equals deposited on all of them. Details in <A href={`${REPO}/blob/main/DCA.md`}>DCA.md</A>.</Callout>
       </>
     ),
   },

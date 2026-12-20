@@ -1,5 +1,5 @@
 import { useReadContracts } from "wagmi";
-import { CONTRACTS, HOOK_ABI, TREND, type TrendLabel } from "@/config/contracts";
+import { CONTRACTS, IS_LIVE, HOOK_ABI, TREND, type TrendLabel } from "@/config/contracts";
 import { fromWei, fromWad } from "@/lib/units";
 
 const hook = { address: CONTRACTS.hook as `0x${string}`, abi: HOOK_ABI } as const;
@@ -29,7 +29,7 @@ export type PoolState = {
   loading: boolean;
 };
 
-/** Live read of the deployed PoincareHook on Unichain Sepolia. Polls every block-ish.
+/** Live read of the deployed PoincareHook on Base. Polls every block-ish.
  *  Reads that the deployed hook doesn't support yet (older deployment) fail soft and
  *  fall back: previewSpread -> effectiveSpread, sigma/fee -> 0, paused -> false. */
 export function usePoolState(): PoolState {
@@ -49,7 +49,7 @@ export function usePoolState(): PoolState {
       { ...hook, functionName: "protocolFeeShareBps" },
       { ...hook, functionName: "protocolSpreadShareBps" },
     ],
-    query: { refetchInterval: 4000 },
+    query: { enabled: IS_LIVE, refetchInterval: 4000 },
   });
 
   const reserves = data?.[0]?.result as readonly [bigint, bigint] | undefined;

@@ -132,7 +132,7 @@ export function Analytics() {
     <header className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3" style={{ padding: "4px 4px 0" }}>
       <div className="flex flex-col gap-1.5 min-w-0">
         <h1 id="an-title" style={{ fontSize: 22, fontWeight: 650, letterSpacing: "-0.02em", color: "var(--text)", margin: 0 }}>
-          WETH / USDC <span style={{ fontSize: 13, fontWeight: 500, color: "var(--muted)", letterSpacing: 0 }}>Unichain Sepolia</span>
+          WETH / USDC <span style={{ fontSize: 13, fontWeight: 500, color: "var(--muted)", letterSpacing: 0 }}>Base</span>
         </h1>
         <span style={{ fontSize: 13, color: "var(--text-3)" }}>
           Pool analytics{lastTrade ? ` · last trade ${timeAgo(lastTrade)}` : ""}
@@ -257,7 +257,7 @@ export function Analytics() {
       </section>
       {summary}
       <p style={{ fontSize: 12, color: "var(--muted)", textAlign: "center", margin: "4px auto 0" }}>
-        Figures from demo tokens. Not investment advice.
+        Not investment advice.
       </p>
     </div>
   );

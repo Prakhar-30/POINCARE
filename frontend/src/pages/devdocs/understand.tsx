@@ -170,7 +170,7 @@ export const UNDERSTAND_PAGES: Page[] = [
           ["Volume that paid extra", "22.9%"],
         ]} />
         <Ul>
-          <li><B>Demo tokens.</B> The replay trades demo tokens, so the dollar amounts are not real money.</li>
+          <li><B>Replay amounts.</B> The dollar amounts of the on-chain replay are not real money.</li>
           <li><B>The replay places the trades.</B> It makes up 99.6% of the volume; real traders would choose when and where to trade.</li>
           <li><B>No side-by-side pool.</B> This counts what the pool charged. The two backtests below make the comparison.</li>
         </Ul>

@@ -1,5 +1,5 @@
-import { encodeAbiParameters, keccak256, parseAbiItem, type PublicClient } from "viem";
-import { CONTRACTS, TREND, type TrendLabel } from "@/config/contracts";
+import { encodeAbiParameters, keccak256, parseAbiItem, zeroHash, type PublicClient } from "viem";
+import { CONTRACTS, IS_LIVE, TREND, type TrendLabel } from "@/config/contracts";
 import { fromWei, fromWad } from "@/lib/units";
 import type { SwapRow } from "@/lib/db";
 
@@ -19,7 +19,7 @@ export const HOOK_SWAP_EVENT = parseAbiItem(
 );
 
 /** PoolId = keccak256(abi.encode(PoolKey)), verified against on-chain logs. */
-export const POOL_ID = keccak256(
+export const POOL_ID = !IS_LIVE ? zeroHash : keccak256(
   encodeAbiParameters(
     [{ type: "address" }, { type: "address" }, { type: "uint24" }, { type: "int24" }, { type: "address" }],
     [

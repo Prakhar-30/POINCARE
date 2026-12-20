@@ -4,7 +4,7 @@ import { TOKENS, type TokenSym } from "@/config/contracts";
 /**
  * All token-amount conversions go through here so the token's actual decimals are
  * used everywhere. Never `parseUnits(x, 18)` or `Number(x) / 1e18` in feature code:
- * the demo tokens happen to be 18-decimals, but real USDC is 6 and a hardcoded 18
+ * USDC is 6 decimals and WETH is 18, so a hardcoded 18
  * fails silently (off by 1e12).
  */
 

@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import { useReadContracts } from "wagmi";
-import { CONTRACTS, HOOK_ABI } from "@/config/contracts";
+import { CONTRACTS, HOOK_ABI, IS_LIVE } from "@/config/contracts";
 
 const hook = { address: CONTRACTS.hook as `0x${string}`, abi: HOOK_ABI } as const;
 const WAD = 1e18;
@@ -36,7 +36,7 @@ export function useDetectorConfig(): DetectorConfig {
       { ...hook, functionName: "lastSampledBlock" },
       { ...hook, functionName: "adaptive" },
     ],
-    query: { refetchInterval: 12000 },
+    query: { enabled: IS_LIVE, refetchInterval: 12000 },
   });
 
   return useMemo(() => {

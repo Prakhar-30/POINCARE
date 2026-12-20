@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useNavigate } from "react-router-dom";
-import { CONTRACTS, EXPLORER } from "@/config/contracts";
+import { CONTRACTS, EXPLORER, IS_LIVE } from "@/config/contracts";
 import { useTheme } from "@/providers/ThemeProvider";
 import { useToast } from "@/components/ui/Toast";
 import { Icon, type IconName } from "@/components/ui/Icon";
@@ -39,7 +39,7 @@ export function CommandMenu({ setTab, open, setOpen }: { setTab: (t: Tab) => voi
     },
     { id: "developers", label: "Developer docs: SDK, MCP, API", icon: "spark", run: () => navigate("/docs") },
     { id: "theme", label: `Switch to ${theme === "dark" ? "light" : "dark"} theme`, icon: theme === "dark" ? "sun" : "moon", run: toggle },
-    {
+    ...(IS_LIVE ? [{
       id: "copy-hook", label: "Copy hook address", icon: "copy",
       run: () => {
         navigator.clipboard?.writeText(CONTRACTS.hook).then(
@@ -48,7 +48,7 @@ export function CommandMenu({ setTab, open, setOpen }: { setTab: (t: Tab) => voi
         );
       },
     },
-    { id: "explorer", label: "Open the hook on the block explorer", icon: "external", run: () => window.open(`${EXPLORER}/address/${CONTRACTS.hook}`, "_blank", "noopener") },
+    { id: "explorer", label: "Open the hook on the block explorer", icon: "external", run: () => window.open(`${EXPLORER}/address/${CONTRACTS.hook}`, "_blank", "noopener") }] : []),
     { id: "research", label: "View the source on GitHub", icon: "external", run: () => window.open(README, "_blank", "noopener") },
     { id: "home", label: "Back to the home page", icon: "arrowRight", run: () => navigate("/") },
   ], [theme, toggle, toast, navigate, setTab]);

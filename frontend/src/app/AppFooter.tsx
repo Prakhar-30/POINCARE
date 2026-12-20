@@ -1,8 +1,7 @@
 import { Link } from "react-router-dom";
 import { Wordmark } from "@/components/brand/Logo";
 import { Icon } from "@/components/ui/Icon";
-import { TokenIcon } from "@/components/ui/TokenIcon";
-import { useFaucet } from "@/hooks/useSwap";
+import { GetTokens } from "@/components/ui/GetTokens";
 import { CONTRACTS, EXPLORER, CHAIN_NAME } from "@/config/contracts";
 import { shorten } from "@/lib/format";
 import { SECURITY_PATH } from "@/config/security";
@@ -25,33 +24,6 @@ function ExplorerLink({ label, address }: { label: string; address: string }) {
   );
 }
 
-/** Fund the connected wallet with the demo tokens straight from the footer. */
-function FaucetButton() {
-  const faucet = useFaucet();
-  return (
-    <div className="flex items-center gap-3 flex-wrap">
-      <button
-        type="button"
-        onClick={() => faucet.mint()}
-        disabled={faucet.minting}
-        aria-busy={faucet.minting}
-        className="btn btn-soft btn-sm"
-      >
-        <span className="flex items-center" style={{ marginRight: 1 }} aria-hidden="true">
-          <TokenIcon sym="USDC" size={16} />
-          <span style={{ marginLeft: -5 }}><TokenIcon sym="WETH" size={16} /></span>
-        </span>
-        {faucet.minting ? "Sending…" : (
-          <span>Get test tokens<span className="hidden sm:inline"> · 50k&nbsp;USDC + 20&nbsp;WETH</span></span>
-        )}
-      </button>
-      <span style={{ fontSize: 12, fontWeight: 600, color: "var(--muted)" }}>
-        Demo tokens have no value
-      </span>
-    </div>
-  );
-}
-
 /** Footer for the wallet-gated app. Links contract addresses out to the explorer. */
 export function AppFooter() {
   return (
@@ -68,9 +40,9 @@ export function AppFooter() {
           </div>
 
           <nav aria-label="Contracts and links" className="flex items-center gap-x-5 gap-y-1 flex-wrap">
-            <ExplorerLink label="Hook" address={CONTRACTS.hook} />
-            <ExplorerLink label="Pool manager" address={CONTRACTS.poolManager} />
-            <ExplorerLink label="Router" address={CONTRACTS.router} />
+            {[["Hook", CONTRACTS.hook], ["Pool manager", CONTRACTS.poolManager], ["Router", CONTRACTS.router]].map(
+              ([label, address]) => address && <ExplorerLink key={label} label={label} address={address} />,
+            )}
             <a
               href={X_PROFILE}
               target="_blank"
@@ -86,7 +58,7 @@ export function AppFooter() {
         </div>
 
         <div className="mt-5 flex flex-wrap items-center justify-between gap-4">
-          <FaucetButton />
+          <GetTokens className="btn btn-soft btn-sm" />
           <div className="flex flex-wrap items-center gap-2">
             <Link to={SECURITY_PATH} className="btn btn-secondary btn-sm">
               <Icon name="shield" size={14} aria-hidden="true" /> Security

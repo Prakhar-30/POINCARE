@@ -13,7 +13,7 @@ import { useDetectorConfig } from "@/hooks/useDetectorConfig";
 import { usePoolTotals } from "@/hooks/useBackend";
 import { fromWei } from "@/lib/units";
 import { fmtNum, fmtPct, fmtUsd, shorten } from "@/lib/format";
-import { CONTRACTS, EXPLORER } from "@/config/contracts";
+import { CONTRACTS, EXPLORER, IS_LIVE } from "@/config/contracts";
 import { loadAppRoute } from "@/app/preload";
 import { scrollBehavior } from "@/lib/platform";
 import { liveRegimeOf } from "@/lib/regime";
@@ -66,7 +66,7 @@ export function Landing() {
       <Nav />
       <main id="top" tabIndex={-1} className="flex flex-col" style={{ outline: "none", gap: "clamp(16px, 2vw, 24px)" }}>
         <Hero />
-        <LiveFigures />
+        {IS_LIVE && <LiveFigures />}
         <How />
         <Evidence />
         <Arbitrage />
@@ -160,9 +160,10 @@ function Hero() {
   const preview = mode === "trend";
   // three facts, each a reading of the book in the middle: what is charged, what trades free, and
   // what a spread-aware DCA plan (the default "skip the spread" protection) does with it
-  const spreadV = !ready ? <Skel w="8ch" /> : charged ? `+${fmtPct(Math.max(buy, sell))} on ${chargedSide}` : "None";
-  const freeV = !ready ? <Skel w="7ch" /> : !charged ? "Every swap" : buy > 0 ? "Every sell" : "Every buy";
-  const dcaV = !ready ? <Skel w="9ch" /> : !charged ? "Every slice fills" : buy > 0 ? "Buys wait, sells fill" : "Sells wait, buys fill";
+  const wait = (w: string) => (IS_LIVE ? <Skel w={w} /> : "—");
+  const spreadV = !ready ? wait("8ch") : charged ? `+${fmtPct(Math.max(buy, sell))} on ${chargedSide}` : "None";
+  const freeV = !ready ? wait("7ch") : !charged ? "Every swap" : buy > 0 ? "Every sell" : "Every buy";
+  const dcaV = !ready ? wait("9ch") : !charged ? "Every slice fills" : buy > 0 ? "Buys wait, sells fill" : "Sells wait, buys fill";
   return (
     <header className="lx-chapter">
       <div className="mx-auto px-5 sm:px-8 text-center" style={{ maxWidth: WIDTH + 64, paddingTop: "clamp(64px, 9vw, 120px)", paddingBottom: "clamp(40px, 6vw, 72px)" }}>
@@ -282,7 +283,7 @@ function LivePanel({ mode, setMode }: { mode: "live" | "trend"; setMode: (m: "li
         </div>
         <span className="inline-flex items-center gap-1.5" style={{ fontSize: 12, fontWeight: 600, color: "var(--lx-sub)" }}>
           <span className="anim-pulse-dot" aria-hidden="true" style={{ width: 6, height: 6, borderRadius: 99, background: "var(--up)" }} />
-          Live · {regime.toLowerCase()}
+          {IS_LIVE ? `Live · ${regime.toLowerCase()}` : "Launching on Base"}
         </span>
       </div>
       <div className="px-4 pt-3 pb-2">
@@ -552,7 +553,7 @@ function Faq() {
     { q: "Does Poincaré make trading more expensive?", a: "Only for flow pushing with a confirmed trend, and only up to the spread cap. Counter-trend swaps and every swap in a calm market pay the plain constant-product price plus the base fee, so most volume is never charged." },
     { q: "Can someone fake a trend to exploit it?", a: "To trigger it you have to really move the price in one direction and keep it there, paying impact the whole way and then the spread you triggered. The reward is capped by the spread limit, and arbitrageurs restore the price as soon as you stop." },
     { q: "How is this different from a dynamic fee?", a: "A dynamic fee raises the price for everyone, including the uninformed flow LPs want to keep. Poincaré charges one side of the book only. At a matched friction budget it keeps 45% more LP value than a vol-scaled fee on the 12-month replay." },
-    { q: "Is it live, and has it been reviewed?", a: "It is live on Unichain Sepolia today, with mainnet next. The core contracts have had a pre-audit scan by Olympix (every finding fixed) and an independent scoped review by SFS-Labs (no Critical, High or Medium issues confirmed; two Low findings, both fixed). Everything added since, including DCA and launch pools, is covered by unit, fuzz, invariant and attack-simulation tests." },
+    { q: "Is it live, and has it been reviewed?", a: "It is launching on Base. The core contracts have had a pre-audit scan by Olympix (every finding fixed) and an independent scoped review by SFS-Labs (no Critical, High or Medium issues confirmed; two Low findings, both fixed). Everything added since, including DCA and launch pools, is covered by unit, fuzz, invariant and attack-simulation tests." },
   ];
   return (
     <section id="faq" aria-labelledby="faq-title" className="mx-auto w-full px-5 sm:px-8" style={{ maxWidth: 840, padding: "clamp(64px, 8vw, 112px) 20px", scrollMarginTop: 84 }}>
@@ -578,7 +579,7 @@ function Closing() {
   return (
     <Chapter labelledBy="closing-title">
       <ChapterHead id="closing-title" title="Try it on the live pool"
-        lede="Connect a wallet on Unichain Sepolia and mint free test tokens to start. Provide liquidity to earn the trend spread, or swap against the trend at the plain price." />
+        lede="Connect a wallet on Base to start. Provide liquidity to earn the trend spread, or swap against the trend at the plain price." />
       <div className="mt-9 flex flex-wrap items-center justify-center gap-3">
         <Link to={{ pathname: "/app", search: "?tab=pool" }} {...warmApp} className="lx-btn lx-btn-primary">Provide liquidity</Link>
         <Link to={{ pathname: "/app", search: "?tab=trade" }} {...warmApp} className="lx-btn lx-btn-secondary">Open the terminal</Link>

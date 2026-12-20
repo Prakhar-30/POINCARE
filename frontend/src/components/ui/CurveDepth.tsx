@@ -1,3 +1,4 @@
+import { IS_LIVE } from "@/config/contracts";
 import { useState } from "react";
 import { fmtPct } from "@/lib/format";
 
@@ -71,7 +72,7 @@ export function CurveDepth({
   const [hover, setHover] = useState<{ side: "buy" | "sell"; idx: number } | null>(null);
   const { asks, bids, mid, bestAsk, bestBid } = book;
   if (!mid) {
-    return <div className="flex items-center justify-center" style={{ height: 200, fontSize: 13, color: "var(--muted)" }}>Reading reserves…</div>;
+    return <div className="flex items-center justify-center" style={{ height: 200, fontSize: 13, color: "var(--muted)" }}>{IS_LIVE ? "Reading reserves…" : "Not live yet"}</div>;
   }
   const maxCum = Math.max(asks[asks.length - 1]?.cumWeth ?? 0, bids[bids.length - 1]?.cumWeth ?? 0, 1e-12);
   const gap = (bestAsk - bestBid) / mid;

@@ -4,7 +4,7 @@ import { usePoolState } from "@/hooks/usePoolState";
 import { usePosition } from "@/hooks/usePosition";
 import { useBalances } from "@/hooks/useBalances";
 import { useLiquidity } from "@/hooks/useLiquidity";
-import { useFaucet } from "@/hooks/useSwap";
+import { GetTokens } from "@/components/ui/GetTokens";
 import { usePoolTotals, useWalletActivity } from "@/hooks/useBackend";
 import { useDetectorConfig } from "@/hooks/useDetectorConfig";
 import { useParam } from "@/hooks/useParam";
@@ -420,7 +420,6 @@ function AddPanel({ price, poolValue, bal, lp, paused, pinned, sticky, facts }: 
     if (price > 0 && n > 0) setUsdc((n * price).toFixed(2));
   };
 
-  const faucet = useFaucet();
   const u = Number(usdc) || 0;
   const w = Number(weth) || 0;
   const valueUsdc = u + w * price;
@@ -479,10 +478,7 @@ function AddPanel({ price, poolValue, bal, lp, paused, pinned, sticky, facts }: 
             {paused ? "Deposits paused" : busy ? "Confirming…" : lp.status === "success" ? "Added" : insufficient ? "Insufficient balance" : "Add liquidity"}
           </button>
           {insufficient && (
-            <button type="button" onClick={() => void faucet.mint().then(() => bal.refetch())} disabled={faucet.minting} aria-busy={faucet.minting}
-              className="link-quiet w-full mt-1.5" style={{ fontSize: 12, fontWeight: 600, minHeight: 28 }}>
-              {faucet.minting ? "Minting test tokens…" : "Get free test tokens: 50k USDC + 20 WETH"}
-            </button>
+            <div className="text-center mt-1.5"><GetTokens style={{ fontSize: 12, fontWeight: 600 }} /></div>
           )}
           <InlineSecurityNotice />
         </>}

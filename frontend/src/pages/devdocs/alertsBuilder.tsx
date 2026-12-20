@@ -78,9 +78,9 @@ export function buildAlerts(o: { events: string[]; spread: string; below: string
 #    \`read -s\` keeps them out of your shell history and off the screen\n#    (works in bash and zsh).
 ${(d.notes ?? []).map((n) => `#    ${n}`).join("\n")}${d.notes?.length ? "\n" : ""}${setEnv}
 
-# Optional: use your own RPC. The public Unichain Sepolia endpoint is the default,
+# Optional: use your own RPC. The public Base endpoint is the default,
 # and the first thing to fail or hit rate limits.
-# export POINCARE_RPC_URL="https://your-unichain-sepolia-rpc"
+# export POINCARE_RPC_URL="https://your-base-rpc"
 
 # 2. Test: take one reading and print the alerts instead of sending them
 ${why.join("\n")}${why.length ? "\n" : ""}${join(ALERTS_NPX, [...flags, "--once --notify-current --dry-run"])}

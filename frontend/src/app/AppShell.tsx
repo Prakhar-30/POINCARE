@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useAccount } from "wagmi";
-import { ACTIVE_CHAIN_ID, LIVE_CHAIN_IDS, setActiveChain } from "@/config/contracts";
+import { IS_LIVE } from "@/config/contracts";
 import { TopNav, BottomNav, TABS, type Tab } from "./TopNav";
 import { useIsMobile } from "@/hooks/useMediaQuery";
 import { Dashboard } from "./screens/Dashboard";
@@ -12,20 +12,10 @@ import { Analytics } from "./screens/Analytics";
 import { AppFooter } from "./AppFooter";
 import { CommandMenu } from "./CommandMenu";
 import { SecurityStatusBar } from "@/components/ui/SecurityStatusBar";
+import { LaunchingOnBase } from "@/components/ui/LaunchingOnBase";
 import { WrongNetworkBanner } from "@/components/ui/WrongNetworkBanner";
 import { useFlushPendingRecords, useWalletIdentity } from "@/hooks/useBackend";
 import { track } from "@/lib/telemetry";
-
-/** The config layer binds to one chain per page load; when the wallet lands on another
- *  live chain, persist that choice and reload so every module-level capture follows. */
-function useChainSync() {
-  const { chain } = useAccount();
-  useEffect(() => {
-    if (chain && chain.id !== ACTIVE_CHAIN_ID && LIVE_CHAIN_IDS.includes(chain.id)) {
-      setActiveChain(chain.id);
-    }
-  }, [chain?.id]);
-}
 
 /** One `wallet_connected` event per page load: the chain id only, never the address.
  *  Per page load, not per browser session, because that is what a visitor is to the analytics
@@ -63,7 +53,6 @@ export function AppShell() {
   const mobile = useIsMobile();
   useWalletIdentity();
   useFlushPendingRecords();
-  useChainSync();
   useConnectedEvent();
 
   return (
@@ -78,11 +67,12 @@ export function AppShell() {
       {tab !== "analytics" && <SecurityStatusBar />}
       <main id="main" tabIndex={-1} className="flex-1 mx-auto w-full" style={{ maxWidth: 1600, outline: "none" }} aria-labelledby="screen-title">
         <h1 id="screen-title" className="sr-only">{TABS.find((t) => t.id === tab)?.label}</h1>
-        {tab === "dashboard" && <Dashboard />}
-        {tab === "trade" && <Trade />}
-        {tab === "pool" && <Pool />}
+        {!IS_LIVE && tab !== "launch" && <LaunchingOnBase />}
+        {IS_LIVE && tab === "dashboard" && <Dashboard />}
+        {IS_LIVE && tab === "trade" && <Trade />}
+        {IS_LIVE && tab === "pool" && <Pool />}
         {tab === "launch" && <Launch />}
-        {tab === "analytics" && <Analytics />}
+        {IS_LIVE && tab === "analytics" && <Analytics />}
       </main>
       <AppFooter />
       {mobile && <BottomNav tab={tab} setTab={setTab} />}

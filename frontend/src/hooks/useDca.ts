@@ -5,7 +5,6 @@ import { useSigner, type Signer } from "@/hooks/useSigner";
 import type { PublicClient } from "viem";
 import { CONTRACTS, EXPLORER, hasDca } from "@/config/contracts";
 import {
-  UNICHAIN_SEPOLIA,
   allowanceFor,
   buildApproveTx,
   buildCancelTx,
@@ -41,16 +40,19 @@ import { fmtNum } from "@/lib/format";
 export const DCA_DEPLOYMENT: PoincareDeployment | null = hasDca
   ? withDca(
       {
-        ...UNICHAIN_SEPOLIA,
+        chainId: CONTRACTS.chainId,
+        name: CONTRACTS.name,
+        rpcUrl: "https://mainnet.base.org",
+        explorer: CONTRACTS.explorer,
+        poolManager: CONTRACTS.poolManager as `0x${string}`,
         hook: CONTRACTS.hook as `0x${string}`,
         lens: CONTRACTS.lens as `0x${string}`,
         router: CONTRACTS.router as `0x${string}`,
         usdc: CONTRACTS.usdc as `0x${string}`,
         weth: CONTRACTS.weth as `0x${string}`,
+        deployBlock: CONTRACTS.deployBlock,
       },
       CONTRACTS.dca as `0x${string}`,
-      // the shipped deployment's block bounds the recent-fills lookup
-      CONTRACTS.dca.toLowerCase() === UNICHAIN_SEPOLIA.dca?.toLowerCase() ? UNICHAIN_SEPOLIA.dcaDeployBlock : undefined,
     )
   : null;
 

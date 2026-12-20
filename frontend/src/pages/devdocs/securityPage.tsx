@@ -1,8 +1,7 @@
 import type { ReactNode } from "react";
-import { Icon } from "@/components/ui/Icon";
-import { CONTRACTS, EXPLORER, CHAIN_NAME } from "@/config/contracts";
+import { CONTRACTS, CHAIN_NAME } from "@/config/contracts";
 import { LATER_CHANGES, LATER_CHANGES_STATUS, REVIEWS, type Review } from "@/config/security";
-import { A, B, Callout, H2, P, Table, Ul } from "./ui";
+import { A, AddressLink, B, Callout, H2, P, Table, Ul } from "./ui";
 import { REPO, repoFile } from "./links";
 
 /**
@@ -82,10 +81,7 @@ export const SECURITY_PAGE = {
       <H2>Deployed contracts</H2>
       <Table head={["Contract", "Address", "Note"]} rows={DEPLOYED.map(([name, addr, note]) => [
         name,
-        <a key={name} href={`${EXPLORER}/address/${addr}`} target="_blank" rel="noreferrer" className="link-quiet inline-flex items-center gap-1"
-          style={{ fontFamily: "var(--font-mono)", fontSize: 13, overflowWrap: "anywhere" }} translate="no">
-          {addr} <Icon name="external" size={11} aria-hidden="true" /><span className="sr-only"> (opens the block explorer in a new tab)</span>
-        </a>,
+        <AddressLink key={name} address={addr} />,
         note ?? CHAIN_NAME,
       ])} />
 

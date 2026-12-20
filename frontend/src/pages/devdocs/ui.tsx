@@ -1,6 +1,7 @@
 import { useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { Icon, type IconName } from "@/components/ui/Icon";
+import { EXPLORER } from "@/config/contracts";
 
 /** Building blocks for the docs: the vocabulary of the big docs sites (callouts, tabbed code,
  *  reference tables, step lists, icon cards), drawn in the landing page's system (lx-*): Inter at
@@ -227,5 +228,16 @@ export function CardGrid({ items }: { items: { to: string; title: string; body: 
         </Link>
       ))}
     </div>
+  );
+}
+
+/** A contract address as a block-explorer link; "Not deployed yet" while the address is empty. */
+export function AddressLink({ address }: { address: string }) {
+  if (!address) return <span style={{ color: "var(--text-3)", fontStyle: "italic" }}>Not deployed yet</span>;
+  return (
+    <a href={`${EXPLORER}/address/${address}`} target="_blank" rel="noreferrer" className="link-quiet inline-flex items-center gap-1"
+      style={{ fontFamily: "var(--font-mono)", fontSize: 13, overflowWrap: "anywhere" }} translate="no">
+      {address} <Icon name="external" size={11} aria-hidden="true" /><span className="sr-only"> (opens the block explorer in a new tab)</span>
+    </a>
   );
 }

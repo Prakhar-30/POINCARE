@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { useAccount, usePublicClient } from "wagmi";
 import { useSigner } from "@/hooks/useSigner";
-import { CONTRACTS, ERC20_ABI, EXPLORER, FAUCET_ABI, POOL_KEY, ROUTER_ABI, hasFaucet } from "@/config/contracts";
+import { CONTRACTS, ERC20_ABI, EXPLORER, POOL_KEY, ROUTER_ABI } from "@/config/contracts";
 import { recordSwap } from "@/lib/db";
 import { resolveGas, GAS, nextNonce, waitForSuccess } from "@/lib/gas";
 import { humanizeError } from "@/lib/errors";
@@ -127,63 +127,4 @@ export function useSwap() {
   }
 
   return { swap, status, stepper, reset: () => setStatus("idle") };
-}
-
-/** Fund a fresh wallet with the demo tokens. One `drip` transaction when the faucet
- *  contract is deployed; otherwise falls back to two sequential mints (older deployment). */
-export function useFaucet() {
-  const { address } = useAccount();
-  const publicClient = usePublicClient();
-  const { getSigner } = useSigner();
-  const toast = useToast();
-  const [minting, setMinting] = useState(false);
-
-  const USDC_AMT = "50000";
-  const WETH_AMT = "20";
-
-  // Same guard as swaps: `minting` only disables the button after a re-render, so a fast double
-  // click could otherwise send two drips.
-  const inFlight = useRef(false);
-
-  async function mint() {
-    if (inFlight.current) return;
-    inFlight.current = true;
-    setMinting(true);
-    try {
-      // Signed out: every "Get test tokens" button doubles as a way in (getSigner opens the
-      // connect modal). Connected but the wallet is asleep: getSigner says so.
-      const walletClient = await getSigner();
-      if (!walletClient || !address || !publicClient) return;
-      if (hasFaucet) {
-        // One transaction, one wallet confirmation: the faucet mints both tokens.
-        const faucet = CONTRACTS.faucet as `0x${string}`;
-        const gas = await resolveGas(publicClient, { address: faucet, abi: FAUCET_ABI, functionName: "drip", args: [address], account: address }, GAS.mint * 2n);
-        const hash = await walletClient.writeContract({ address: faucet, abi: FAUCET_ABI, functionName: "drip", args: [address], gas, nonce: await nextNonce(publicClient, address) });
-        await waitForSuccess(publicClient, hash);
-      } else {
-        // Older deployment: two mints, strictly sequential, each with the pending nonce
-        // pinned from the node. MetaMask's own nonce cache goes stale on this chain and
-        // rejects the second tx even after an activity-tab reset (see nextNonce).
-        const usdc = erc20(CONTRACTS.usdc as `0x${string}`);
-        const weth = erc20(CONTRACTS.weth as `0x${string}`);
-        const usdcWei = toWei(USDC_AMT, "USDC");
-        const wethWei = toWei(WETH_AMT, "WETH");
-
-        const g1 = await resolveGas(publicClient, { ...usdc, functionName: "mint", args: [address, usdcWei], account: address }, GAS.mint);
-        const h1 = await walletClient.writeContract({ ...usdc, functionName: "mint", args: [address, usdcWei], gas: g1, nonce: await nextNonce(publicClient, address) });
-        await waitForSuccess(publicClient, h1);
-
-        const g2 = await resolveGas(publicClient, { ...weth, functionName: "mint", args: [address, wethWei], account: address }, GAS.mint);
-        const h2 = await walletClient.writeContract({ ...weth, functionName: "mint", args: [address, wethWei], gas: g2, nonce: await nextNonce(publicClient, address) });
-        await waitForSuccess(publicClient, h2);
-      }
-      toast.success("Test tokens received", `${fmtNum(Number(USDC_AMT))} USDC and ${fmtNum(Number(WETH_AMT))} WETH added to your wallet`);
-    } catch (e) {
-      toast.error("Faucet failed", humanizeError(e));
-    } finally {
-      inFlight.current = false;
-      setMinting(false);
-    }
-  }
-  return { mint, minting };
 }

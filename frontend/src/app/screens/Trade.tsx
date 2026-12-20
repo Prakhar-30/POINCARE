@@ -3,7 +3,8 @@ import { useSearchParams } from "react-router-dom";
 import { useAccount } from "wagmi";
 import { usePoolState, type PoolState } from "@/hooks/usePoolState";
 import { useBalances } from "@/hooks/useBalances";
-import { useSwap, useFaucet } from "@/hooks/useSwap";
+import { GetTokens } from "@/components/ui/GetTokens";
+import { useSwap } from "@/hooks/useSwap";
 import { useTradeQuote, type TradeQuote } from "@/hooks/useQuote";
 import { useOnchainTape } from "@/hooks/useOnchainTape";
 import { useDetectorSeries } from "@/hooks/useDetectorSeries";
@@ -124,7 +125,6 @@ export function Trade() {
   const bal = useBalances();
   const { address, isConnected } = useAccount();
   const { swap, status, stepper, reset } = useSwap();
-  const faucet = useFaucet();
   const tape = useOnchainTape();
   const narrow = useIsNarrow();
   const tablet = useIsTablet();
@@ -200,8 +200,8 @@ export function Trade() {
   const busy = status === "busy";
   const empty = invalid || !amt || amtNum <= 0;
   const disabled = s.paused || busy || empty || q.out <= 0 || insufficient || (highImpact && !impactAck);
-  // With nothing to trade, the faucet is the next step, so it takes the primary slot.
-  const faucetFirst = isConnected && payBal < 1 && insufficient;
+  // With nothing to trade, getting tokens is the next step, so it takes the primary slot.
+  const getTokensFirst = isConnected && payBal <= 0 && insufficient;
 
   const round = (v: number, sym: string) => {
     const f = sym === "WETH" ? 1e6 : 1e2;
@@ -259,10 +259,6 @@ export function Trade() {
     if (disabled) return;
     setReviewOpen(false);
     void onTrade();
-  }
-  async function onFaucet() {
-    await faucet.mint();
-    bal.refetch();
   }
 
   // ---- book / trades panel ----
@@ -377,7 +373,7 @@ export function Trade() {
               </span>
             </div>
           }
-          error={invalid ? "Use digits and one decimal point, e.g. 1250.5" : isConnected && insufficient && amtNum > 0 && !faucetFirst ? `More than your ${fmtNum(payBal, 4)} ${paySym}` : null}>
+          error={invalid ? "Use digits and one decimal point, e.g. 1250.5" : isConnected && insufficient && amtNum > 0 && !getTokensFirst ? `More than your ${fmtNum(payBal, 4)} ${paySym}` : null}>
           <input
             id="ticket-amount"
             name="amount"
@@ -389,7 +385,7 @@ export function Trade() {
             spellCheck={false}
             placeholder={zeroForOne ? "1000…" : "0.5…"}
             aria-invalid={invalid || (insufficient && amtNum > 0)}
-            aria-describedby={invalid || (insufficient && amtNum > 0 && !faucetFirst) ? "ticket-amount-error" : undefined}
+            aria-describedby={invalid || (insufficient && amtNum > 0 && !getTokensFirst) ? "ticket-amount-error" : undefined}
             className="w-full text-right num-input"
             style={{ background: "transparent", border: "none", fontSize: 16, fontWeight: 650, color: "var(--text)", minWidth: 0 }}
           />
@@ -465,13 +461,10 @@ export function Trade() {
             <ConnectCta label={`Connect wallet to ${verb.toLowerCase()}`} />
             <p className="mt-1.5 text-center" style={{ fontSize: 12, color: "var(--text-3)" }}>The quote above is live. Connecting only lets you sign.</p>
           </div>
-        ) : faucetFirst ? (
-          <div>
-            <button type="button" onClick={onFaucet} disabled={faucet.minting} aria-busy={faucet.minting} className="btn btn-primary btn-lg btn-block">
-              {faucet.minting && <Icon name="spinner" size={17} className="animate-spin" aria-hidden="true" />}
-              {faucet.minting ? "Minting test tokens…" : "Get test tokens to trade"}
-            </button>
-            <p className="mt-1.5 text-center" style={{ fontSize: 12, color: "var(--text-3)" }}>Free demo tokens: 50k USDC + 20 WETH, one confirmation.</p>
+        ) : getTokensFirst ? (
+          <div className="text-center">
+            <GetTokens className="btn btn-primary btn-lg btn-block" />
+            <p className="mt-1.5" style={{ fontSize: 12, color: "var(--text-3)" }}>You need {paySym} in your wallet on Base to trade.</p>
           </div>
         ) : (
           <div>
@@ -480,11 +473,7 @@ export function Trade() {
               {status === "success" && <Icon name="check" size={17} aria-hidden="true" />}
               {ctaLabel}
             </button>
-            {payBal < 1 && (
-              <button type="button" onClick={onFaucet} disabled={faucet.minting} aria-busy={faucet.minting} className="link-quiet w-full mt-1.5" style={{ fontSize: 12, fontWeight: 600, minHeight: 28 }}>
-                {faucet.minting ? "Minting test tokens…" : "Get free test tokens"}
-              </button>
-            )}
+            {payBal <= 0 && <div className="text-center mt-1.5"><GetTokens style={{ fontSize: 12, fontWeight: 600 }} /></div>}
           </div>
         )}
         <InlineSecurityNotice />

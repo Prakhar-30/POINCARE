@@ -8,9 +8,9 @@ import { useDetectorConfig } from "@/hooks/useDetectorConfig";
 import { useDetectorSeries } from "@/hooks/useDetectorSeries";
 import { useBalances } from "@/hooks/useBalances";
 import { usePosition } from "@/hooks/usePosition";
-import { useFaucet } from "@/hooks/useSwap";
+import { GetTokens } from "@/components/ui/GetTokens";
 import { fmtUsd, fmtNum, fmtPct, shorten } from "@/lib/format";
-import { CONTRACTS, EXPLORER } from "@/config/contracts";
+import { CHAIN_NAME, CONTRACTS, EXPLORER } from "@/config/contracts";
 import { fromWei } from "@/lib/units";
 import { priceOf, type LpEvent, type SwapRow } from "@/lib/db";
 import { useIsNarrow } from "@/hooks/useMediaQuery";
@@ -89,7 +89,6 @@ export function Dashboard() {
   const bal = useBalances();
   const pos = usePosition();
   const me = useWalletActivity();
-  const faucet = useFaucet();
   const narrow = useIsNarrow();
 
   const price = s.price;
@@ -110,8 +109,6 @@ export function Dashboard() {
       lpValue={lpValue}
       trades={trades}
       empty={bal.usdc + bal.weth < 1e-9 && pos.shares === 0}
-      onFaucet={async () => { await faucet.mint(); bal.refetch(); }}
-      minting={faucet.minting}
       hide={hide}
       onToggleHide={() => setHide(!hide)}
     />
@@ -183,7 +180,7 @@ function useHiddenBalances() {
 }
 
 function AccountBar({
-  address, firstSeen, visits, total, walletValue, lpValue, trades, empty, onFaucet, minting, hide, onToggleHide,
+  address, firstSeen, visits, total, walletValue, lpValue, trades, empty, hide, onToggleHide,
 }: {
   address?: string;
   firstSeen?: string;
@@ -193,8 +190,6 @@ function AccountBar({
   lpValue: number;
   trades: ReturnType<typeof tradeStatsOf>;
   empty: boolean;
-  onFaucet: () => void;
-  minting: boolean;
   hide: boolean;
   onToggleHide: () => void;
 }) {
@@ -236,7 +231,7 @@ function AccountBar({
               {/* phones: the top bar already carries this network chip */}
               <span className="hidden sm:inline-flex items-center gap-1.5 rounded-full px-2 py-0.5" style={{ fontWeight: 600, color: "var(--text-2)", background: "var(--surface-2)", border: "1px solid var(--border)" }}>
                 <span aria-hidden="true" style={{ width: 6, height: 6, borderRadius: 99, background: "var(--up)" }} />
-                Unichain Sepolia
+                {CHAIN_NAME}
               </span>
             </div>
           </div>
@@ -246,10 +241,7 @@ function AccountBar({
           {!addr ? (
             <ConnectCta size="sm" block={false} />
           ) : empty ? (
-            <button type="button" className="btn btn-primary btn-sm" onClick={onFaucet} disabled={minting} aria-busy={minting}>
-              {minting && <Icon name="spinner" size={14} className="animate-spin" aria-hidden="true" />}
-              {minting ? "Minting…" : "Get test tokens"}
-            </button>
+            <GetTokens className="btn btn-primary btn-sm" />
           ) : null}
           <Link to={{ search: "?tab=trade" }} onClick={goTop} className={`btn btn-sm ${addr ? "btn-primary" : "btn-secondary"}`}>
             <Icon name="swap" size={14} aria-hidden="true" /> Trade
