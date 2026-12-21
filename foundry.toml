@@ -11,7 +11,8 @@ via_ir = false
 # The Sepolia-fork simulation lives in test/sim and needs the IR pipeline (the large simulation
 # contract is stack-too-deep without it) + a fork RPC. Keep it OUT of the default build/test so
 # `forge test` stays fast and via-ir-free; run it under the `sim` profile (below).
-skip = ["test/sim/**"]
+# The Monte Carlo attack suite (test/mc) is heavy too; run it under the `mc` profile (below).
+skip = ["test/sim/**", "test/mc/**"]
 
 # Isolated profile for the heavy fork simulation: enables IR and re-includes test/sim.
 # Inherits everything else from [profile.default]. Run: FOUNDRY_PROFILE=sim forge test --match-path test/sim/...
@@ -65,3 +66,22 @@ lint_on_build = false
 [profile.sweep]
 gas_limit = "18446744073709551615"
 memory_limit = 4294967296
+
+# Monte Carlo attack simulation (test/mc, analysis/simulation/mc/DESIGN.md §5). Lifts the gas and
+# memory caps like `sweep`, and turns the fuzz dictionary off so every run's parameters come from
+# the episode RNG keyed on the fuzz input (replayable from seed + run). CSVs go to
+# analysis/simulation/mc/ (already writable via fs_permissions).
+# Run: FOUNDRY_PROFILE=mc forge test --match-path test/mc/McS2RoundTrip.t.sol --fuzz-runs 100 --fuzz-seed 1
+[profile.mc]
+skip = ["test/sim/**"]
+gas_limit = "18446744073709551615"
+memory_limit = 4294967296
+
+[profile.mc.fuzz]
+dictionary_weight = 0
+include_storage = false
+include_push_bytes = false
+
+[profile.mc.invariant]
+depth = 300
+fail_on_revert = false
