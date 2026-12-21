@@ -4,36 +4,34 @@ pragma solidity ^0.8.26;
 import {Script, console2} from "forge-std/Script.sol";
 import {AddressConstants} from "hookmate/constants/AddressConstants.sol";
 import {IUniswapV4Router04} from "hookmate/interfaces/router/IUniswapV4Router04.sol";
+import {IERC20Metadata} from "@openzeppelin/contracts/token/ERC20/extensions/IERC20Metadata.sol";
 
 import {PoincareLens} from "../src/PoincareLens.sol";
 import {PoincareDCA} from "../src/periphery/PoincareDCA.sol";
 
 /// @title DeployPoincareDCA: the spread-aware DCA periphery for the live Poincaré pool
-/// @notice Reads the live hook / Lens from deployments/unichain-sepolia.json (written by the
-///         hook's deploy script), uses the canonical v4 router the app already trades through,
-///         deploys PoincareDCA owned by the broadcaster, and allowlists the keeper.
+/// @notice Reads the live hook / Lens from deployments/<NETWORK>.json (written by the hook's
+///         deploy script; NETWORK defaults to unichain-sepolia), uses the canonical v4 router the
+///         app already trades through, deploys PoincareDCA owned by the broadcaster, and
+///         allowlists the keeper.
 ///
 ///         Touches nothing that is already deployed: the hook, Lens and pool are only read.
 ///
-///   KEEPER=0x... FOUNDRY_PROFILE=deploy forge script script/DeployPoincareDCA.s.sol \
-///     --rpc-url unichain_sepolia --private-key $PK --broadcast
+///   NETWORK=base KEEPER=0x... FOUNDRY_PROFILE=deploy forge script script/DeployPoincareDCA.s.sol \
+///     --rpc-url $RPC --private-key $PK --broadcast
 ///
-///         (The deploy profile's optimizer brings the runtime to ~10 KB; unoptimized it is ~21 KB,
-///         also under the EIP-170 limit.)
+///         (The deploy profile's optimizer brings the runtime to ~14 KB, under the EIP-170 limit.)
 ///
-///         Writes deployments/unichain-sepolia-dca.json for the app, API, keeper and SDK.
+///         Writes deployments/<NETWORK>-dca.json for the app, API, keeper and SDK.
 ///
 ///         v2: the contract takes a minimum planned slice per input token, so no order can make
-///         the keeper pay gas for dust. Defaults: 1 USDC and 0.0005 WETH (about $1 each at the
-///         demo pool's price), overridable with MIN_SLICE_USDC / MIN_SLICE_WETH (raw units).
+///         the keeper pay gas for dust. Defaults: 1 USDC and 0.0005 WETH (about $1 each), scaled
+///         by each token's own `decimals()` (Base USDC has 6, the demo USDC 18), overridable with
+///         MIN_SLICE_USDC / MIN_SLICE_WETH (raw units). The minimums are immutable.
 contract DeployPoincareDCA is Script {
-    string internal constant DEPLOYMENTS = "./deployments/unichain-sepolia.json";
-    string internal constant OUT = "./deployments/unichain-sepolia-dca.json";
-    uint256 internal constant MIN_SLICE_USDC = 1e18; // the demo USDC has 18 decimals
-    uint256 internal constant MIN_SLICE_WETH = 5e14;
-
     function run() external returns (PoincareDCA dca) {
-        string memory json = vm.readFile(DEPLOYMENTS);
+        string memory network = vm.envOr("NETWORK", string("unichain-sepolia"));
+        string memory json = vm.readFile(string.concat("./deployments/", network, ".json"));
         require(vm.parseJsonUint(json, ".chainId") == block.chainid, "deployments file is for another chain");
         PoincareLens lens = PoincareLens(vm.parseJsonAddress(json, ".poincareLens"));
         require(address(lens.hook()) == vm.parseJsonAddress(json, ".poincareHook"), "lens is not bound to the live hook");
@@ -47,8 +45,8 @@ contract DeployPoincareDCA is Script {
         address weth = vm.parseJsonAddress(json, ".weth");
         address c0 = vm.parseJsonAddress(json, ".currency0");
         require(c0 == usdc || c0 == weth, "deployments file: unknown currency0");
-        uint256 minUsdc = vm.envOr("MIN_SLICE_USDC", MIN_SLICE_USDC);
-        uint256 minWeth = vm.envOr("MIN_SLICE_WETH", MIN_SLICE_WETH);
+        uint256 minUsdc = vm.envOr("MIN_SLICE_USDC", 10 ** IERC20Metadata(usdc).decimals());
+        uint256 minWeth = vm.envOr("MIN_SLICE_WETH", 10 ** IERC20Metadata(weth).decimals() / 2000);
         (uint256 min0, uint256 min1) = c0 == usdc ? (minUsdc, minWeth) : (minWeth, minUsdc);
 
         vm.startBroadcast();
@@ -73,6 +71,6 @@ contract DeployPoincareDCA is Script {
         vm.serializeUint(o, "minSlice0", min0);
         vm.serializeUint(o, "minSlice1", min1);
         string memory out = vm.serializeUint(o, "deployBlock", block.number);
-        vm.writeJson(out, OUT);
+        vm.writeJson(out, string.concat("./deployments/", network, "-dca.json"));
     }
 }

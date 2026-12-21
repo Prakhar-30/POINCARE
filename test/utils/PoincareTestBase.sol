@@ -32,6 +32,7 @@ abstract contract PoincareTestBase is BaseTest {
         c.kappaMin = 0;
         c.kappaMax = 1e17; // 0.1 max directional spread
         c.dMax = 5e16; //     fast ramp for tests
+        c.dMaxDown = 1e17; // falls as fast as it can rise to kappaMax: never binds without flipGuard
         c.feeGamma = 0; //    vol fee off at the baseline
         c.feeCap = 0;
         c.alphaWad = 0; //    pure x*y=k base at the baseline

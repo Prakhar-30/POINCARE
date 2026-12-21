@@ -45,7 +45,7 @@ contract PoincareDCATest is PoincareTestBase {
         IERC20Minimal(Currency.unwrap(c0)).approve(address(hook), type(uint256).max);
         IERC20Minimal(Currency.unwrap(c1)).approve(address(hook), type(uint256).max);
         hook.addLiquidity(
-            BaseCustomAccounting.AddLiquidityParams(10 ether, 10 ether, 0, 0, DEADLINE, MIN_TICK, MAX_TICK, bytes32(0))
+            BaseCustomAccounting.AddLiquidityParams(1000 ether, 1000 ether, 0, 0, DEADLINE, MIN_TICK, MAX_TICK, bytes32(0))
         );
 
         lens = new PoincareLens(hook);

@@ -92,7 +92,7 @@ export const LATER_CHANGES: { title: string; body: string }[] = [
   },
   {
     title: "DCA fills wait out a moved price",
-    body: "A DCA fill waits for a later block if a trade earlier in the same block moved the price against it by more than its slippage, which limits what a sandwich around it can take.",
+    body: "A DCA fill waits for a later block if a trade earlier in the same block moved the price against it, or if the fill would come in more than its slippage below the pool price after the spread and fee. That limits what a sandwich around it can take, including one that drains the pool first.",
   },
   {
     title: "DCA minimums",

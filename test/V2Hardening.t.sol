@@ -131,7 +131,10 @@ contract V2HardeningTest is PoincareTestBase {
     // ================================================================== 1. v1 equivalence
 
     function test_v1Config_controlsAreOff() public {
-        _pool(defaultConfig(), 0x4444);
+        PoincareConfig memory c = defaultConfig();
+        c.dMax = c.kappaMax; // v1 without flipGuard needs a fall rate that cannot bind
+        c.dMaxDown = 0;
+        _pool(c, 0x4444);
         assertEq(hook.dMaxDown(), hook.dMax(), "dMaxDown 0 means the symmetric v1 limit");
         assertEq(hook.feeFloor(), 0, "no floor");
         assertEq(hook.lpLockBlocks(), 0, "no lock");
@@ -216,6 +219,12 @@ contract V2HardeningTest is PoincareTestBase {
         c.flipGuard = false;
         vm.expectRevert(bytes("control cfg"));
         deployPoincare(c, 0x5003, c0, c1);
+
+        // dMaxDown 0 falls back to dMax, which is checked as the fall rate it becomes
+        c.dMaxDown = 0;
+        c.dMax = c.kappaMax - c.kappaMin - 1;
+        vm.expectRevert(bytes("control cfg"));
+        deployPoincare(c, 0x5006, c0, c1);
 
         // a fall rate that cannot bind does not need it
         c.dMaxDown = c.kappaMax - c.kappaMin;

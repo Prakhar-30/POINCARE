@@ -9,11 +9,12 @@ import {Ownable, Ownable2Step} from "@openzeppelin/contracts/access/Ownable2Step
 import {PoolKey} from "@uniswap/v4-core/src/types/PoolKey.sol";
 import {Currency} from "@uniswap/v4-core/src/types/Currency.sol";
 import {IHooks} from "@uniswap/v4-core/src/interfaces/IHooks.sol";
+import {FullMath} from "@uniswap/v4-core/src/libraries/FullMath.sol";
 import {IUniswapV4Router04} from "hookmate/interfaces/router/IUniswapV4Router04.sol";
 
 import {PoincareHook} from "../PoincareHook.sol";
 import {PoincareLens} from "../PoincareLens.sol";
-import {Cusum} from "../libraries/Cusum.sol";
+import {AsymmetricCurve} from "../libraries/AsymmetricCurve.sol";
 
 /// @title PoincareDCA: spread-aware DCA / TWAP orders on a Poincaré pool
 /// @notice A periphery contract. It does not change the hook, the Lens or the pool; it only
@@ -25,16 +26,16 @@ import {Cusum} from "../libraries/Cusum.sol";
 ///
 ///         - `maxSpreadBps`  skip the slot while the directional spread on the order's side is
 ///                           above the cap (the hook's own `previewSpread`).
-///         - `pauseOnTrend`  hold while the detected trend runs WITH the order's side (the side
-///                           the hook charges once its spread ramps), resume when it ends.
+///         - `pauseOnTrend`  hold while the hook charges the order's own side a spread above
+///                           its floor (`kappaMin`), resume when that spread is gone.
 ///         - `catchUp`       a slice after skipped slots grows to spread what is left over the
 ///                           slots left before the deadline, so the order still completes.
-///         - `minPriceWad`   a limit price: out-token per in-token, WAD. `maxSlippageBps`
-///                           bounds the fill against the Lens quote taken in the same tx and,
-///                           since v2, against the price the block opened at (below).
+///         - `minPriceWad`   a limit price: out-token per in-token, WAD.
+///         - `maxSlippageBps` bounds the fill against the price the block opened at (v2) and,
+///                           since v3, against the pool's mid net of the fee and spread (below).
 ///         - `deadline`      hard stop; whatever is unfilled after it goes back to the owner.
 ///
-///         v2 (after the attack simulation; this contract was never in a review's scope):
+///         v2 (after the attack simulation):
 ///         - A slice will not fill after a swap earlier in the SAME block has moved the pool's
 ///           mid against the order by more than `maxSlippageBps` (status `PriceMoved`). v1
 ///           bounded slippage only against a quote taken inside the slice's own transaction,
@@ -47,12 +48,27 @@ import {Cusum} from "../libraries/Cusum.sol";
 ///         - After `editOrder`, the first fill of the new schedule waits `MIN_INTERVAL` after
 ///           the last fill of the old one.
 ///
+///         v3 (post-review audit):
+///         - The same-block check compares the mids at `AsymmetricCurve.MID_SCALE`, the
+///           resolution the hook's detector runs at. At WAD a low-price pair floors its mid to a
+///           few units, so a front-run of several percent read as no move.
+///         - A slice whose quote is worse than the mid, net of the fee and the spread, by more
+///           than `maxSlippageBps` is held (`PriceMoved`). A deposit or withdrawal at the
+///           current ratio does not move the mid, so without this an LP holding most of the pool
+///           could withdraw in front of a slice and fill it on the thin pool. The bound
+///           includes the slice's own price impact, so set it above that impact: an order
+///           with `maxSlippageBps = 0` would never fill.
+///         - `pauseOnTrend` reads the spread on the order's own side, not the trend label: with
+///           per-side spreads the label names only the larger one.
+///         - Ownership cannot be renounced: renouncing while paused would freeze every order's
+///           fills for good.
+///
 ///         Who can do what. Slices are triggered by an allowlisted keeper or by the order's
 ///         owner, and only when every condition above holds; the output goes straight from the
 ///         router to the order's recipient. No one else can move an order's funds: there is no
-///         admin withdrawal, the contract owner can only manage the keeper allowlist, and only
-///         an order's owner can cancel it (expired orders refund to their owner, never to the
-///         caller). Unaudited periphery code; the hook and Lens it reads were reviewed.
+///         admin withdrawal, the contract owner can only manage the keeper allowlist and pause
+///         new orders and fills, and only an order's owner can cancel it (expired orders refund
+///         to their owner, never to the caller).
 ///
 ///         Managing a running order (owner only): `pause` / `resume` hold and release it, and
 ///         `editOrder` re-plans the REMAINING budget over a new schedule and rules. Neither can
@@ -105,7 +121,7 @@ contract PoincareDCA is Ownable2Step, ReentrancyGuard {
         uint16 maxSpreadBps; //  10_000 = no cap
         bool pauseOnTrend;
         bool catchUp;
-        uint16 maxSlippageBps; // vs the in-tx Lens quote; 10_000 = no bound
+        uint16 maxSlippageBps; // vs the block-open mid and the fair fill; 10_000 = no bound
         uint256 minPriceWad; //  min out per 1 in, WAD; 0 = no limit
         address recipient; //    receives every fill; 0 = the owner
     }
@@ -228,6 +244,12 @@ contract PoincareDCA is Ownable2Step, ReentrancyGuard {
     function setPaused(bool paused_) external onlyOwner {
         paused = paused_;
         emit PausedSet(paused_);
+    }
+
+    /// @notice Disabled: with no owner a pause could never be lifted, freezing every order's
+    ///         fills for good (refunds stay open). Hand over with Ownable2Step instead.
+    function renounceOwnership() public pure override {
+        revert NotAuthorized();
     }
 
     // ------------------------------------------------------------------ orders
@@ -481,17 +503,19 @@ contract PoincareDCA is Ownable2Step, ReentrancyGuard {
             }
         }
 
-        (uint256 spreadWad,) = hook.previewSpread(o.zeroForOne);
+        (uint256 spreadWad, uint256 feeWad) = hook.previewSpread(o.zeroForOne);
         pv.spreadBps = (spreadWad * BPS + WAD - 1) / WAD;
         if (pv.spreadBps > o.maxSpreadBps) return _status(pv, Status.SpreadTooHigh);
 
-        if (o.pauseOnTrend && _trendWithSide(o.zeroForOne)) return _status(pv, Status.TrendAgainst);
+        // v3: the order's own side, not the trend label (which names only the larger side)
+        if (o.pauseOnTrend && spreadWad > hook.kappaMin()) return _status(pv, Status.TrendAgainst);
 
-        if (o.maxSlippageBps < BPS && _movedAgainst(o.zeroForOne, o.maxSlippageBps)) {
-            return _status(pv, Status.PriceMoved);
-        }
+        uint256 mid = _mid();
+        bool checkSlip = o.maxSlippageBps < BPS;
+        if (checkSlip && _movedAgainst(o.zeroForOne, o.maxSlippageBps, mid)) return _status(pv, Status.PriceMoved);
 
         pv.quoteOut = lens.quoteExactInput(o.zeroForOne, pv.amountIn);
+        if (checkSlip && _thinFill(o, pv, mid, spreadWad, feeWad)) return _status(pv, Status.PriceMoved);
         uint256 limitOut = o.minPriceWad == 0 ? 0 : _mulDivUp(pv.amountIn, o.minPriceWad, WAD);
         if (pv.quoteOut < limitOut) return _status(pv, Status.BelowLimit);
         uint256 slipOut = pv.quoteOut * (BPS - o.maxSlippageBps) / BPS;
@@ -515,12 +539,12 @@ contract PoincareDCA is Ownable2Step, ReentrancyGuard {
         if (o.scheduleFilled + 1 >= o.slices || amt > remaining) amt = remaining;
     }
 
-    /// @dev True when the detected trend runs with this side: the side the hook charges once its
-    ///      spread ramps. Same mapping as the hook's own `_spreadGiven`: an up-trend is pushed by
-    ///      oneForZero swaps, a down-trend by zeroForOne swaps.
-    function _trendWithSide(bool zeroForOne) internal view returns (bool) {
-        Cusum.Trend t = hook.previewDetector().trend;
-        return (t == Cusum.Trend.Up && !zeroForOne) || (t == Cusum.Trend.Down && zeroForOne);
+    /// @dev The pool's mid now, at `AsymmetricCurve.MID_SCALE`: the same computation, on the
+    ///      same kind of reserves, as the hook's own once-per-block sample.
+    function _mid() internal view returns (uint256) {
+        (uint256 r0, uint256 r1) = hook.reserves();
+        (uint256 a, uint256 b) = hook.baseOffsets();
+        return AsymmetricCurve.marginalPrice(r0, r1, a, b);
     }
 
     /// @dev v2 sandwich guard. True when a swap earlier in THIS block has moved the pool's mid
@@ -528,16 +552,34 @@ contract PoincareDCA is Ownable2Step, ReentrancyGuard {
     ///      token1), up for oneForZero. The reference is the hook's once-per-block sample, taken
     ///      on the reserves the block's first swap saw, so it is the price the block opened at;
     ///      no swap inside the block can move it. With no swap yet this block there is nothing
-    ///      in front of the slice, so nothing to check. Both prices are the same floor division
-    ///      of the same kind of reserves (`AsymmetricCurve.marginalPriceWad`), so they compare
-    ///      exactly. A multi-block move is outside this check; the keeper's own price guard and
-    ///      the order's limit price cover that.
-    function _movedAgainst(bool zeroForOne, uint256 bps) internal view returns (bool) {
+    ///      in front of the slice, so nothing to check. A multi-block move is outside this
+    ///      check; the order's limit price covers that. A zero reference cannot be compared, so
+    ///      it reads as moved.
+    function _movedAgainst(bool zeroForOne, uint256 bps, uint256 nowMid) internal view returns (bool) {
         if (hook.lastSampledBlock() != block.number) return false;
-        uint256 opened = hook.lastSampledPriceWad();
-        if (opened == 0) return false;
-        uint256 nowMid = lens.midPriceWad();
-        return zeroForOne ? nowMid * BPS < opened * (BPS - bps) : nowMid * BPS > opened * (BPS + bps);
+        uint256 opened = hook.lastSampledMid();
+        if (opened == 0) return true;
+        return zeroForOne
+            ? nowMid < FullMath.mulDiv(opened, BPS - bps, BPS)
+            : nowMid > FullMath.mulDiv(opened, BPS + bps, BPS);
+    }
+
+    /// @dev v3 depth guard. True when the quote is worse than the mid, net of the vol fee (on
+    ///      the input) and the spread (on the output), by more than the order's slippage: the
+    ///      slice's own price impact is all that tolerance may absorb. A pool thinned under the
+    ///      slice, at an unchanged mid, fails here.
+    function _thinFill(Order storage o, Preview memory pv, uint256 mid, uint256 spreadWad, uint256 feeWad)
+        internal
+        view
+        returns (bool)
+    {
+        if (mid == 0) return true;
+        uint256 netIn = FullMath.mulDiv(pv.amountIn, WAD - feeWad, WAD);
+        uint256 atMid = o.zeroForOne
+            ? FullMath.mulDiv(netIn, mid, AsymmetricCurve.MID_SCALE)
+            : FullMath.mulDiv(netIn, AsymmetricCurve.MID_SCALE, mid);
+        uint256 fair = FullMath.mulDiv(atMid, WAD - spreadWad, WAD);
+        return pv.quoteOut < FullMath.mulDiv(fair, BPS - o.maxSlippageBps, BPS);
     }
 
     function _close(uint256 id, Order storage o) internal returns (uint256 refunded) {

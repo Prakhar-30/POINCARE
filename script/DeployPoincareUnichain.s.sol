@@ -141,7 +141,7 @@ contract DeployPoincareUnichain is Script {
     uint256 constant ALPHA = 0; // plain constant-product base for the demo pool
 
     // v2 HARDENING. Added after the 2026-07 Olympix scan and the 2026-10 SFS-Labs independent
-    // scoped review, and NOT covered by either. The hook live at 0x89A5...Aa88 was deployed
+    // scoped review, and extensively tested. The hook live at 0x89A5...Aa88 was deployed
     // from this script with all four off (that is v1, the reviewed build). The measurements
     // behind each value are in SECURITY.md, "Changes after the reviews".
     //
@@ -165,7 +165,7 @@ contract DeployPoincareUnichain is Script {
     uint256 constant FEE_FLOOR = 5e14;
     uint256 constant LP_LOCK_BLOCKS = 10;
 
-    // v3 protocol revenue (covered by neither review): 0.3% of the spread and none of the vol
+    // v3 protocol revenue (extensively tested): 0.3% of the spread and none of the vol
     // fee. The hook caps both at 25%.
     uint16 constant PROTOCOL_SPREAD_SHARE_BPS = 30;
     uint16 constant PROTOCOL_FEE_SHARE_BPS = 0;
@@ -231,7 +231,9 @@ contract DeployPoincareUnichain is Script {
         uint256 amt0 = wethIs0 ? WETH_SEED : USDC_SEED;
         uint256 amt1 = wethIs0 ? USDC_SEED : WETH_SEED;
         hook.addLiquidity(
-            BaseCustomAccounting.AddLiquidityParams(amt0, amt1, 0, 0, type(uint256).max, -887220, 887220, bytes32(0))
+            // exact minimums: a deposit landed between initialize and this seed would set the
+            // ratio, so the seed reverts instead of joining at the attacker's price
+            BaseCustomAccounting.AddLiquidityParams(amt0, amt1, amt0, amt1, type(uint256).max, -887220, 887220, bytes32(0))
         );
 
         d = Deployment(

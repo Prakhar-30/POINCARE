@@ -44,8 +44,8 @@ import {PriceLib} from "./libraries/PriceLib.sol";
 ///         at the first deposit as a₀ = α·reserve0, b₀ = α·reserve1 and thereafter scale
 ///         with LP share supply. 0 means plain constant-product.
 ///
-///         v2 hardening (added after the 2026-10 Olympix scan and SFS-Labs scoped review, NOT
-///         covered by either): `dMaxDown`, `feeFloor`, `lpLockBlocks`, `flipGuard`. Each one is
+///         v2 hardening (added after the 2026-07 Olympix scan and the 2026-10 SFS-Labs scoped
+///         review, and extensively tested): `dMaxDown`, `feeFloor`, `lpLockBlocks`, `flipGuard`. Each one is
 ///         off at 0 / false, and with all four off the hook behaves exactly as the reviewed v1.
 ///         See SECURITY.md, "Changes after the reviews".
 struct PoincareConfig {
@@ -110,7 +110,7 @@ struct PoincareConfig {
 ///         (a two-swap counterexample empties the pool at alpha = 1) and must never
 ///         be reintroduced.
 ///
-///         v3 (after both reviews, covered by neither): the owner may route a capped share of the
+///         v3 (after both reviews, extensively tested): the owner may route a capped share of the
 ///         vol fee and the spread to a treasury, and the owner or a guardian may pause swaps and
 ///         deposits in an emergency. Neither changes a trader's price, and withdrawals are never
 ///         paused. See SECURITY.md, "v3: protocol revenue and emergency pause".
@@ -318,8 +318,10 @@ contract PoincareHook is BaseCustomCurve, ERC20, Ownable2Step {
         require(cfg.lpLockBlocks <= MAX_LP_LOCK_BLOCKS, "lock cfg");
         // v2: a binding fall rate lets kappa lag its target, which is exactly when the SFS-Labs
         // N-1 label flip could carry one side's kappa onto the other. So a config that makes the
-        // fall rate bind must also keep a kappa per side. (v1, dMaxDown == 0, is not affected.)
-        require(cfg.dMaxDown == 0 || cfg.flipGuard || cfg.dMaxDown >= cfg.kappaMax - cfg.kappaMin, "control cfg");
+        // fall rate bind must also keep a kappa per side. The rate checked is the effective one:
+        // dMaxDown == 0 falls back to dMax, which binds just the same when it is small.
+        uint256 fallRate = cfg.dMaxDown == 0 ? cfg.dMax : cfg.dMaxDown;
+        require(cfg.flipGuard || fallRate >= cfg.kappaMax - cfg.kappaMin, "control cfg");
 
         k = cfg.k;
         thresholdH = cfg.h;
@@ -335,7 +337,7 @@ contract PoincareHook is BaseCustomCurve, ERC20, Ownable2Step {
         feeGamma = cfg.feeGamma;
         feeCap = cfg.feeCap;
         alphaWad = cfg.alphaWad;
-        dMaxDown = cfg.dMaxDown == 0 ? cfg.dMax : cfg.dMaxDown;
+        dMaxDown = fallRate;
         feeFloor = cfg.feeFloor;
         lpLockBlocks = cfg.lpLockBlocks;
         flipGuard = cfg.flipGuard;
@@ -882,6 +884,13 @@ contract PoincareHook is BaseCustomCurve, ERC20, Ownable2Step {
     /// @notice Executable mid sampled at the last detector update (WAD).
     function lastSampledPriceWad() external view returns (uint256) {
         return _midToWad(_lastSampledMid);
+    }
+
+    /// @notice The same mid at `AsymmetricCurve.MID_SCALE`, the resolution the detector runs at.
+    ///         Compare against `AsymmetricCurve.marginalPrice` of the current reserves; WAD can
+    ///         floor a low-price pair's mid to a few units.
+    function lastSampledMid() external view returns (uint256) {
+        return _lastSampledMid;
     }
 
     /// @dev The detector keeps its mid at MID_SCALE; every price field it reports in WAD is

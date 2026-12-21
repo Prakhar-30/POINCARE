@@ -318,7 +318,7 @@ function nextText(o: DcaOrderWithNext): string {
     case "below-limit":
       return "Held: the pool price is beyond your limit.";
     case "price-moved":
-      return "Held: a trade in this block moved the price against you by more than your slippage. Tries again next block.";
+      return "Held: the price moved against you in this block, or this fill would land more than your slippage below the pool price. Tries again next block.";
     case "paused":
       return `Paused by you. Nothing fills until you resume${o.catchUp ? "; missed ones are made up before the end time" : ""}.`;
     default:

@@ -655,9 +655,54 @@ timelock. The app's path (salt mined in the browser, `createPool`, approvals, a 
 ETH and one against a token) was also run against a fork of Unichain Sepolia: about 4.6M gas to
 open a pool, reserves exactly as deposited.
 
+## Post-review audit (2026-12)
+
+**Scope.** Everything written after the Olympix scan and the SFS-Labs review, and nothing they
+covered: the v2 controls, v3 revenue (the spread share and the platform fee), the guardian and
+the pause, the timelock handover, the lock that blocks reentrant swaps, the DCA, the launch
+factory and its setting, and the deploy and governance scripts (`git diff 7699f626..1bd96a5`
+over `src/` and `script/`). OpenZeppelin's Safe and `TimelockController` are out of scope.
+
+**Method.** A differential review of that diff (every state-changing entry point, its callers
+and its tests, and the token-integration checklist against WETH, native ETH and 6-decimal USDC),
+then two full passes of a twelve-angle review: arithmetic precision, access control, economics,
+execution order, invariants, periphery, first principles, asymmetry, boundaries, numerical gaps,
+trust gaps and flow gaps. The second pass was given the first pass's results and told to search
+new ground. Each finding was checked against the source. Each fixed finding has a test that
+fails on the old code and passes on the new.
+
+| # | Severity | Finding | Status |
+|---|---|---|---|
+| A-1 | Medium | The hook's constructor required the flip guard only for a non-zero `dMaxDown`. With `dMaxDown = 0` the fall rate is `dMax`, which can bind just the same, so a config could ship the SFS-Labs N-1 condition | Fixed: the check reads the effective fall rate. `test_config_bindingFallRateNeedsFlipGuard` |
+| A-2 | Medium | An LP holding most of a pool could withdraw at the current ratio before a DCA slice, which leaves the mid unchanged, and fill the slice on the thin pool | Fixed: a slice is held when its quote is worse than the mid, net of the fee and the spread, by more than its slippage. `test_dominantLpCannotThinThePoolUnderASlice`, `test_ordinarySliceStillFills` |
+| A-3 | Medium | The DCA's same-block guard compared mids floored to WAD. On a low-price pair the mid is a few units, so a front-run of several percent read as no move | Fixed: the guard compares at `MID_SCALE`, the detector's own resolution (`lastSampledMid()`). `test_frontRunOnLowPricePairIsCaught`, `test_tinyMoveOnLowPricePairDoesNotBlock` |
+| A-4 | Low | `pauseOnTrend` read the trend label. With one spread per side the label names only the larger side, so an order could fill while its own side paid a high spread | Fixed: it reads the spread on the order's own side. `test_pauseOnTrendHoldsWheneverItsOwnSideIsCharged`, `test_pauseOnTrendDoesNotHoldAnUnchargedSide` |
+| A-5 | Low | The DCA deploy script set minimum slices for 18-decimal tokens and read only the testnet deployment file | Fixed: minimums come from each token's `decimals()`, the network from `NETWORK` |
+| A-6 | Low | The seed deposit in the deploy script passed zero minimums, so a deposit between pool creation and seeding could set the price | Fixed: the seed passes its own amounts as minimums |
+| A-7 | Low | The DCA owner could renounce ownership, which would freeze the keeper list and the pause | Fixed: `renounceOwnership` reverts. `test_renounceOwnershipIsDisabled` |
+| A-8 | Info | In v1 mode (no flip guard) the trend label stays on its last side after the spread has fallen to zero | Acknowledged: both shipped settings run the flip guard, which recomputes the label every block, and the DCA no longer reads the label |
+| A-9 | Info | The LP lock is per address, so an LP who already holds unlocked shares can deposit from a second address and withdraw the old shares in the same block | Acknowledged: the extra depth during the swap is the LP's own unlocked stake, so this is the JIT case of SFS-Labs N-8, not a way around the lock for new capital |
+
+**One behaviour change.** `maxSlippageBps` now also bounds the slice's own price impact. Set it
+above the expected impact of one slice: an order with `maxSlippageBps = 0` would not fill. The
+app's smallest choice is 0.1%. On a pool of real depth a slice's impact is far below that.
+
+**Acknowledged and documented, not changed.**
+- With catch-up, slots that an outside trade holds back make the later slices larger. The
+  extra trades cost the trader the spread, and no profit path was shown.
+- A keeper chooses when a slice runs, so it can trade in one block and fill in the next, which
+  the same-block guard does not see. Keepers are allowlisted, and the mid bound (A-2) and the
+  limit price still apply.
+- The DCA handover is two-step. The deployer stays owner until the Safe calls
+  `acceptOwnership`, so the Safe accepts right after the setup script runs and then reviews
+  the keeper list.
+- `collectProtocolRevenue` pays both tokens in one call, so a recipient that refuses one
+  refuses both. The recipient is a Safe.
+- The constructor does not bound `feeGamma`. The deploy settings are fixed and tested.
+
 ## Existing coverage
 
-379 passing Foundry tests in the default suite: unit, fuzz, invariant (solvency, no value creation; 4 invariants x 128k randomized calls in each of two flavours, 0 reverts), adversarial manipulation simulations (fake-trend attacks must cost more than the spread advantage returns), both regression suites above, the DCA suite, and the v2 suites: `test/V2Hardening.t.sol` (20), `test/dca/PoincareDCAV2.t.sol` (12), three v2 pins in `DeployedConfig.t.sol`, and a v2 invariant flavour (5 invariants x 128k calls, 0 reverts). The 275 tests that existed before v2 all still pass; three were adjusted for it: one config pin renamed (`test_riseRateNeverBinds`), the DCA constructor's two new minimums (passed as 0), and one DCA edit test that now asserts the post-edit spacing. v3 adds 23: `test/V3RevenueAndPause.t.sol` (9), `test/GovernanceSetup.t.sol` (4), three DCA lock tests, two curve fuzz tests for the spread amount, a revenue-on gas measurement, and a revenue invariant flavour (4 invariants x 128k calls with both shares at the 25% cap and collections mixed in, 0 reverts). The launch setting (`src/periphery/PoincareLaunchConfig.sol`) adds 8: the manipulation suite re-run on it (3), its pin to the backtest variant, and the four launch-replay parts, which pass without running unless `POINCARE_LAUNCH=1`. The launch factory adds 12 (*Launch pools*), and the 2026-12 security review 19 more: the attack campaign, the pre-arm P&L, and a regression test for each fixed finding and lead. Every earlier test still passes; the edits they needed are mechanical: the hook's constructor takes an owner, the priced curve functions return one more value, and the invariant suite now checks claims against a ledger that includes collections. The fork simulations (including quote-versus-execution through the canonical router, `FOUNDRY_PROFILE=fork`) need a Sepolia RPC and run separately.
+388 passing Foundry tests in the default suite: unit, fuzz, invariant (solvency, no value creation; 4 invariants x 128k randomized calls in each of two flavours, 0 reverts), adversarial manipulation simulations (fake-trend attacks must cost more than the spread advantage returns), both regression suites above, the DCA suite, and the v2 suites: `test/V2Hardening.t.sol` (20), `test/dca/PoincareDCAV2.t.sol` (12), three v2 pins in `DeployedConfig.t.sol`, and a v2 invariant flavour (5 invariants x 128k calls, 0 reverts). The 275 tests that existed before v2 all still pass; three were adjusted for it: one config pin renamed (`test_riseRateNeverBinds`), the DCA constructor's two new minimums (passed as 0), and one DCA edit test that now asserts the post-edit spacing. v3 adds 23: `test/V3RevenueAndPause.t.sol` (9), `test/GovernanceSetup.t.sol` (4), three DCA lock tests, two curve fuzz tests for the spread amount, a revenue-on gas measurement, and a revenue invariant flavour (4 invariants x 128k calls with both shares at the 25% cap and collections mixed in, 0 reverts). The launch setting (`src/periphery/PoincareLaunchConfig.sol`) adds 8: the manipulation suite re-run on it (3), its pin to the backtest variant, and the four launch-replay parts, which pass without running unless `POINCARE_LAUNCH=1`. The launch factory adds 12 (*Launch pools*), and the 2026-12 security review 19 more: the attack campaign, the pre-arm P&L, and a regression test for each fixed finding and lead. The post-review audit adds 7 in `test/dca/PoincareDCAV3Audit.t.sol` and a fall-rate case in `test/V2Hardening.t.sol`; the DCA suite's pool is seeded at 1,000 : 1,000 so its slices are a realistic share of the pool. Every earlier test still passes; the edits they needed are mechanical: the hook's constructor takes an owner, the priced curve functions return one more value, and the invariant suite now checks claims against a ledger that includes collections. The fork simulations (including quote-versus-execution through the canonical router, `FOUNDRY_PROFILE=fork`) need a Sepolia RPC and run separately.
 
 ## Deployment
 
