@@ -4,6 +4,7 @@ pragma solidity ^0.8.26;
 import {PoolKey} from "@uniswap/v4-core/src/types/PoolKey.sol";
 import {BaseCustomAccounting} from "@openzeppelin/uniswap-hooks/src/base/BaseCustomAccounting.sol";
 import {PoincareDCA} from "../../src/periphery/PoincareDCA.sol";
+import {PoincareRouter} from "../../src/periphery/PoincareRouter.sol";
 import {AttackBase} from "./AttackBase.sol";
 
 /// @title R6: the router PoincareDCA trades through (lib/hookmate V4Router bytecode) and the
@@ -12,6 +13,11 @@ import {AttackBase} from "./AttackBase.sol";
 ///         runtime dispatches `swap(bytes,uint256)` (0xaf2b4aba) and checks the payer with
 ///         `CALLER == calldataload(0xa4)`: a FIXED calldata offset (164), while `data` itself is
 ///         decoded through the ABI offset word at 0x04. These tests run that local bytecode.
+///
+///         Fix (F-2): the app, SDK and DCA move to `src/periphery/PoincareRouter.sol`, which has
+///         no `swap(bytes,uint256)`, no payer argument and no assembly; the payer is msg.sender.
+///         The REPRO below keeps documenting the hookmate bytecode; `test_R6_fix_*` run the same
+///         attack against PoincareRouter (full coverage in test/periphery/PoincareRouter.t.sol).
 contract R6RouterTest is AttackBase {
     address victim = makeAddr("victim");
 
@@ -117,5 +123,60 @@ contract R6RouterTest is AttackBase {
         (bool ok,) = address(swapRouter).call(cd);
         assertFalse(ok, "DCA escrow pulled");
         assertEq(_t0().balanceOf(address(dca)), 90_000e18);
+    }
+
+    // ------------------------------------------------------------------ F-2 fix: PoincareRouter
+
+    /// @dev The exploit payload of the REPRO, sent to `target`; returns what the victim lost.
+    function _exploit(address target) internal returns (uint256 victimLoss, bool ok) {
+        bytes memory real = _data(10_000e18, victim, attacker);
+        bytes memory cd = abi.encodePacked(
+            bytes4(0xaf2b4aba), uint256(0x40 + 5 * 32), DEADLINE, uint256(0), uint256(0), uint256(0),
+            uint256(uint160(attacker)), uint256(0), uint256(real.length), real
+        );
+        uint256 v0 = _t0().balanceOf(victim);
+        vm.prank(attacker);
+        (ok,) = target.call(cd);
+        victimLoss = v0 - _t0().balanceOf(victim);
+    }
+
+    /// @dev Same victim (unlimited allowance on each router), same attacker, same payload: the
+    ///      hookmate router loses the victim 10,000 token0; PoincareRouter refuses the call.
+    function test_R6_fix_poincareRouterRefusesExploit() public {
+        PoincareRouter pr = new PoincareRouter(poolManager);
+        vm.prank(victim);
+        _t0().approve(address(pr), type(uint256).max);
+
+        uint256 snap = vm.snapshotState();
+        (uint256 lossOld, bool okOld) = _exploit(address(swapRouter));
+        assertTrue(okOld);
+        assertEq(lossOld, 10_000e18, "hookmate router: victim drained (the REPRO)");
+        vm.revertToState(snap);
+
+        (uint256 lossNew, bool okNew) = _exploit(address(pr));
+        assertFalse(okNew, "PoincareRouter accepted the exploit calldata");
+        assertEq(lossNew, 0, "PoincareRouter: victim untouched");
+        assertEq(_t0().allowance(victim, address(pr)), type(uint256).max, "allowance untouched");
+    }
+
+    /// @dev On PoincareRouter the only way to move the victim's allowance is to be the victim:
+    ///      the attacker's own canonical call (naming the victim nowhere it could matter) pays
+    ///      from the attacker, and without an allowance of its own it reverts.
+    function test_R6_fix_poincareRouterPayerIsMsgSender() public {
+        PoincareRouter pr = new PoincareRouter(poolManager);
+        vm.prank(victim);
+        _t0().approve(address(pr), type(uint256).max);
+        uint256 v0 = _t0().balanceOf(victim);
+        vm.prank(attacker);
+        vm.expectRevert(); // attacker has no allowance on pr: transferFrom(attacker) fails
+        pr.swapExactTokensForTokens(10_000e18, 0, true, key, abi.encode(victim), attacker, DEADLINE);
+        assertEq(_t0().balanceOf(victim), v0);
+
+        // the victim's own call works and pays from the victim
+        uint256 b = _t1().balanceOf(victim);
+        vm.prank(victim);
+        pr.swapExactTokensForTokens(1_000e18, 1, true, key, "", victim, DEADLINE);
+        assertEq(v0 - _t0().balanceOf(victim), 1_000e18);
+        assertGt(_t1().balanceOf(victim), b);
     }
 }

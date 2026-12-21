@@ -1,0 +1,477 @@
+diff --git a/src/PoincareHook.sol b/src/PoincareHook.sol
+index 7a44416..38e7a47 100644
+--- a/src/PoincareHook.sol
++++ b/src/PoincareHook.sol
+@@ -52,6 +52,12 @@ import {PriceLib} from "./libraries/PriceLib.sol";
+ ///         v4 (2026-12 battle test, F-1): `runGate`. Chop before a trend filled the total variation
+ ///         the efficiency gate divides by, so a later trend read as noise. `runGate` lets a fresh run
+ ///         of growing evidence through the gate whatever came before it. Off at 0, which is exactly v3.
++///
++///         v5 (2026-12 battle test, F-1 on adaptive pools): `sigmaSlowLambda`. Chop before a trend
++///         lifted σ̂, so the trend's increments, divided by σ̂, read as fewer σ. A second, slower
++///         EWMA of the same clipped |r| caps the divisor at `SLOW_SIGMA_CAP` (2) times its value, so a
++///         short burst of volatility cannot inflate the standardisation faster than the slow window
++///         fills. σ̂ itself (fee, clip, D, `sigmaWad`) is unchanged. Off at 0, which is exactly v4.
+ struct PoincareConfig {
+     // detector
+     int256 k; // CUSUM slack
+@@ -78,6 +84,8 @@ struct PoincareConfig {
+     bool flipGuard; // one kappa per side, so no kappa is ever relabelled (SFS-Labs N-1; v3)
+     // v4 (2026-12 battle test, F-1; appended; off at 0)
+     uint256 runGate; // a side whose evidence grew this many samples in a row passes the D gate; 0 = off
++    // v5 (2026-12 battle test, F-1 on adaptive pools; appended; off at 0)
++    uint256 sigmaSlowLambda; // adaptive only: decay of the slow sigma that caps the divisor; 0 = off
+ }
+ 
+ /// @title PoincareHook - adaptive custom-curve hook
+@@ -187,6 +195,15 @@ contract PoincareHook is BaseCustomCurve, ERC20, Ownable2Step {
+     /// @notice v4 (F-1): samples in a row a side's evidence must grow to pass the D gate; 0 = off.
+     uint256 public immutable runGate;
+     bool public immutable flipGuard;
++    /// @notice v5 (F-1, adaptive): decay of the slow σ̂ that caps the standardisation; 0 = off.
++    uint256 public immutable sigmaSlowLambda;
++
++    /// @notice v5: the standardisation divisor is at most this multiple of the slow σ̂. In
++    ///         stationary i.i.d. noise sampled through a 1% fee pool (lumpy, heavy-tailed returns)
++    ///         the fast σ̂ (λ = 0.9) exceeds 2x a λ = 0.99 slow σ̂ in about 2% of samples and the
++    ///         average divisor moves by -0.5% (`test/regression/SlowSigma.t.sol`); it binds when
++    ///         volatility jumps. 1.5x biased that divisor by -15%; 3x no longer closed F-1.
++    uint256 public constant SLOW_SIGMA_CAP = 2e18;
+ 
+     /// @notice v2 JIT lock: the block from which an address's LP shares can be burned or moved
+     ///         again. Set to `block.number + lpLockBlocks` on every mint to that address; 0 (never
+@@ -244,6 +261,10 @@ contract PoincareHook is BaseCustomCurve, ERC20, Ownable2Step {
+ 
+     /// @notice May pause and unpause alongside the owner.
+     address public guardian;
++    /// @dev v5 (F-1): the slow σ̂, an EW mean of the clipped |r| (WAD), written only when
++    ///      `sigmaSlowLambda` is set. Packed beside `guardian`; a single step's |r| is bounded by the
++    ///      lnWad domain (~94e18), and the mean by the largest step, far below uint96.max.
++    uint96 private _sigmaSlow;
+ 
+     /// @dev The vol fee charged by this swap, carried from `_getUnspecifiedAmount` to
+     ///      `_getSwapFeeAmount` for the `HookSwap` event. Transient: one swap, one value.
+@@ -291,6 +312,7 @@ contract PoincareHook is BaseCustomCurve, ERC20, Ownable2Step {
+         uint256 kappaDown;
+         uint256 runUp; // v4: samples in a row the up / down evidence grew
+         uint256 runDown;
++        uint256 sigmaSlow; // v5: the slow σ̂ (0 while `sigmaSlowLambda` is off)
+     }
+ 
+     /// @param key The pool this hook will serve. `hooks` may be left unset: the hook address
+@@ -332,6 +354,11 @@ contract PoincareHook is BaseCustomCurve, ERC20, Ownable2Step {
+         require(cfg.lpLockBlocks <= MAX_LP_LOCK_BLOCKS, "lock cfg");
+         // v4: the run counters saturate at 255, so a longer run could never be met.
+         require(cfg.runGate <= type(uint8).max, "gate cfg");
++        // v5: the slow σ̂ only caps the adaptive divisor, and must be slower than σ̂ itself.
++        require(
++            cfg.sigmaSlowLambda == 0 || (cfg.adaptive && cfg.sigmaSlowLambda > cfg.lambda && cfg.sigmaSlowLambda < WAD),
++            "ewma cfg"
++        );
+         // v2: a binding fall rate lets kappa lag its target, which is exactly when the SFS-Labs
+         // N-1 label flip could carry one side's kappa onto the other. So a config that makes the
+         // fall rate bind must also keep a kappa per side. The rate checked is the effective one:
+@@ -358,6 +385,7 @@ contract PoincareHook is BaseCustomCurve, ERC20, Ownable2Step {
+         lpLockBlocks = cfg.lpLockBlocks;
+         flipGuard = cfg.flipGuard;
+         runGate = cfg.runGate;
++        sigmaSlowLambda = cfg.sigmaSlowLambda;
+     }
+ 
+     /// @dev Bind only the pool fixed at construction, initialized by the address fixed with it;
+@@ -597,6 +625,7 @@ contract PoincareHook is BaseCustomCurve, ERC20, Ownable2Step {
+         s.trend = _trend;
+         s.runUp = _runUp;
+         s.runDown = _runDown;
++        if (sigmaSlowLambda != 0) s.sigmaSlow = _sigmaSlow;
+ 
+         DirectionalSignal.State memory sig = DirectionalSignal.State(s.ewmaNet, s.ewmaTV);
+         s.d = sig.signal();
+@@ -631,9 +660,23 @@ contract PoincareHook is BaseCustomCurve, ERC20, Ownable2Step {
+             int256 rCap = int256(FullMath.mulDiv(clipWad, sigmaEff, WAD));
+             if (r > rCap) r = rCap;
+             else if (r < -rCap) r = -rCap;
++            // v5 (F-1): divide by at most SLOW_SIGMA_CAP x the slow σ̂ (as of the previous sample,
++            // like σ̂), still floored. The clip above and σ̂ keep using sigmaEff, so σ̂, the fee and
++            // D are exactly v4; only the divisor changes, and only when σ̂ jumped faster than the
++            // slow window can follow. The increment is then re-clipped to clipWad.
++            uint256 sigmaStd = sigmaEff;
++            if (sigmaSlowLambda != 0) {
++                uint256 slowCap = FullMath.mulDiv(s.sigmaSlow, SLOW_SIGMA_CAP, WAD);
++                if (slowCap < sigmaStd) sigmaStd = slowCap < sigmaFloor ? sigmaFloor : slowCap;
++            }
+             inc = r >= 0
+-                ? int256(FullMath.mulDiv(uint256(r), WAD, sigmaEff))
+-                : -int256(FullMath.mulDiv(uint256(-r), WAD, sigmaEff));
++                ? int256(FullMath.mulDiv(uint256(r), WAD, sigmaStd))
++                : -int256(FullMath.mulDiv(uint256(-r), WAD, sigmaStd));
++            if (sigmaStd != sigmaEff) {
++                int256 incCap = int256(clipWad);
++                if (inc > incCap) inc = incCap;
++                else if (inc < -incCap) inc = -incCap;
++            }
+         } else {
+             int256 rCap = int256(clipWad);
+             if (r > rCap) r = rCap;
+@@ -641,6 +684,11 @@ contract PoincareHook is BaseCustomCurve, ERC20, Ownable2Step {
+             inc = r;
+         }
+         s.r = r;
++        if (sigmaSlowLambda != 0) {
++            uint256 absR = uint256(r >= 0 ? r : -r);
++            s.sigmaSlow =
++                FullMath.mulDiv(s.sigmaSlow, sigmaSlowLambda, WAD) + FullMath.mulDiv(absR, WAD - sigmaSlowLambda, WAD);
++        }
+ 
+         sig = sig.update(r, lambda);
+         s.ewmaNet = sig.ewmaNet;
+@@ -719,6 +767,7 @@ contract PoincareHook is BaseCustomCurve, ERC20, Ownable2Step {
+         _trend = s.trend;
+         _runUp = uint8(s.runUp);
+         _runDown = uint8(s.runDown);
++        if (sigmaSlowLambda != 0) _sigmaSlow = uint96(s.sigmaSlow);
+ 
+         emit DetectorSample(
+             block.number, s.priceWad, s.r, s.sPos, s.sNeg, s.d, s.sigma, s.kappa, s.trend, _volFee(s.sigma)
+@@ -964,6 +1013,11 @@ contract PoincareHook is BaseCustomCurve, ERC20, Ownable2Step {
+         return DirectionalSignal.State(_ewmaNet, _ewmaTV).sigmaWad(lambda);
+     }
+ 
++    /// @notice v5 (F-1): the slow σ̂ that caps the adaptive divisor (0 while off).
++    function sigmaSlowWad() external view returns (uint256) {
++        return _sigmaSlow;
++    }
++
+     /// @notice Vol fee implied by the stored σ̂ (WAD fraction).
+     function currentFeeWad() external view returns (uint256) {
+         return _storedFeeWad();
+diff --git a/src/periphery/PoincareLaunchConfig.sol b/src/periphery/PoincareLaunchConfig.sol
+index c4616d3..b3399bb 100644
+--- a/src/periphery/PoincareLaunchConfig.sol
++++ b/src/periphery/PoincareLaunchConfig.sol
+@@ -31,8 +31,12 @@ library PoincareLaunchConfig {
+         c.feeFloor = 1e16;
+         c.lpLockBlocks = 10; // as deployed
+         // v4 (2026-12 battle test, F-1): as deployed, a run of four samples beyond the slack passes
+-        // the efficiency gate. This does NOT close F-1 here: chop also lifts sigma, which shrinks
+-        // the trend's evidence in sigma units (SECURITY.md, "Battle test (2026-12)").
++        // the efficiency gate. On its own this did not close F-1 here: chop also lifts sigma,
++        // which shrinks the trend's evidence in sigma units (SECURITY.md, "Battle test (2026-12)").
+         c.runGate = 4;
++        // v5 (F-1 here): the divisor the trend's evidence is standardised by is capped at 2x a
++        // slow (decay 0.99, ~100-sample) sigma, so pre-trend chop has to last ~100 samples before
++        // it inflates the divisor. Sigma itself, the clip and D are unchanged.
++        c.sigmaSlowLambda = 99e16;
+     }
+ }
+diff --git a/test/launch/LaunchBacktest.t.sol b/test/launch/LaunchBacktest.t.sol
+index 962938b..44070d0 100644
+--- a/test/launch/LaunchBacktest.t.sol
++++ b/test/launch/LaunchBacktest.t.sol
+@@ -35,6 +35,9 @@ contract LaunchBacktestTest is PoincareTestBase {
+     uint256 internal constant PARTS = 4; // one test per core
+     uint256 internal constant N_FLOWS = 3;
+     uint256 internal constant CHOSEN = 12; // launch_summary.py's pick on the calibration half
++    // v5 (F-1, 2026-12): the shipped launch config is the pick plus the slow-sigma cap on the
++    // divisor (`sigmaSlowLambda`), replayed beside it as its own variant.
++    uint256 internal constant LAUNCH = 14;
+ 
+     struct Variant {
+         string name;
+@@ -76,10 +79,16 @@ contract LaunchBacktestTest is PoincareTestBase {
+         _defineVariants();
+     }
+ 
+-    /// @dev The launch configuration is the grid variant the calibration half chose, field for field.
++    /// @dev The launch configuration is the grid variant the calibration half chose, field for field,
++    ///      plus v5's `sigmaSlowLambda` (F-1), which is the only field the shipped config adds.
+     function test_launchConfigIsTheChosenVariant() public view {
+-        assertEq(abi.encode(PoincareLaunchConfig.get()), abi.encode(variants[CHOSEN].cfg));
+         assertEq(variants[CHOSEN].name, "1% + adaptive 10% at 2 sigma");
++        assertEq(variants[LAUNCH].name, "1% + adaptive 10% at 2 sigma + slow sigma");
++        assertEq(abi.encode(PoincareLaunchConfig.get()), abi.encode(variants[LAUNCH].cfg));
++        PoincareConfig memory c = variants[LAUNCH].cfg;
++        assertEq(c.sigmaSlowLambda, 99e16);
++        c.sigmaSlowLambda = 0;
++        assertEq(abi.encode(c), abi.encode(variants[CHOSEN].cfg));
+     }
+ 
+     function test_launch_part0() public launchOnly {
+@@ -116,6 +125,10 @@ contract LaunchBacktestTest is PoincareTestBase {
+         _push("1% + adaptive 20%", _adaptive(_fixed(1e16, 2e17)), 0);
+         _push("1% + adaptive 10% at 2 sigma", _evidence(_adaptive(_fixed(1e16, 1e17)), 2e18), 0);
+         _push("1% + adaptive 10% at 5 sigma", _evidence(_adaptive(_fixed(1e16, 1e17)), 5e18), 0);
++        // v5 (F-1, after the calibration): the pick with the slow-sigma cap, as shipped
++        PoincareConfig memory l = _evidence(_adaptive(_fixed(1e16, 1e17)), 2e18);
++        l.sigmaSlowLambda = 99e16;
++        _push("1% + adaptive 10% at 2 sigma + slow sigma", l, 0);
+     }
+ 
+     function _push(string memory name, PoincareConfig memory cfg, uint16 protocolShareBps) internal {
+diff --git a/test/mc/repro/McReproS4.t.sol b/test/mc/repro/McReproS4.t.sol
+index be366fa..3fd2758 100644
+--- a/test/mc/repro/McReproS4.t.sol
++++ b/test/mc/repro/McReproS4.t.sol
+@@ -15,8 +15,8 @@ import {McS4SigmaTest} from "../McS4Sigma.t.sol";
+ ///         - C2 (launch, adaptive): 26 blocks of +-0.40% chop lift sigma-hat, so the trend's
+ ///           standardised evidence is smaller and kappa lower at block 11 (T = 11% of the reserve).
+ ///         v4 (F-1): the run gate fixes C1, so the C1 tests now assert the chop does NOT pay (they
+-///         failed before the fix). C2 is still open (sigma-hat, not the gate): its tests still
+-///         assert the saving is positive, so they will fail once a fix lands and must be flipped.
++///         failed before the fix). v5 (F-1 on C2): the slow-sigma cap on the divisor fixes C2, whose
++///         replay now asserts the same (it asserted the open 0.477 ETH saving before).
+ contract McReproS4Test is McS4SigmaTest {
+     function _case(uint256 c, uint256 bt, bool up, uint256 v, uint256 amp, uint256 mu, uint256 t, uint256 tBps)
+         internal
+@@ -53,12 +53,28 @@ contract McReproS4Test is McS4SigmaTest {
+         assertGe(r.kA, r.kH, "F-1: the chop no longer lowers the with-trend spread");
+     }
+ 
+-    /// @notice OPEN on the launch config: the run gate does not touch it (the gate was not what
+-    ///         shut; sigma-hat was). Same saving as before the fix, 0.477 ETH.
++    /// @notice F-1 on the launch config (C2), fixed by `sigmaSlowLambda` (v5). The run gate did not
++    ///         touch it (the gate was not what shut; sigma-hat was). Before the fix the chop saved
++    ///         0.477 ETH and lowered the with-trend spread at the trade; now the trend's increments
++    ///         are divided by at most 2x the slow sigma, which 26 blocks of chop barely move, so
++    ///         the chop is pure cost. Same bound as C1: net saving <= 0.
+     function test_REPRO_S4_chopBluntsDetector_C2() public {
+         R memory r = _case(1, 1, true, 26, 40, 31, 11, 1118);
+-        assertGt(r.costH - r.costA, 0, "F-1 still open on the launch config");
+-        assertLt(r.kA, r.kH, "the chop still lowers the with-trend spread there");
++        assertLe(r.costH - r.costA, 0, "F-1: pre-trend chop no longer pays on the launch config");
++        assertGe(r.kA, r.kH, "F-1: the chop no longer lowers the with-trend spread there");
++    }
++
++    /// @notice C2, another shape: 30 blocks of +-0.40% chop, down trend, 2 s blocks (passes on v4 too).
++    function test_F1_maxShortChop_C2() public {
++        R memory r = _case(1, 2, false, 30, 40, 31, 11, 1118);
++        assertLe(r.costH - r.costA, 0, "F-1: a 30-block chop does not pay on C2");
++    }
++
++    /// @notice Residual (documented, not a pass/fail bound): a chop long enough to fill the slow
++    ///         window (~100 samples at decay 0.99) lifts the divisor again. Logged for SECURITY.md.
++    function test_F1_longChopResidual_C2() public {
++        _case(1, 1, true, 100, 40, 31, 11, 1118);
++        _case(1, 1, true, 200, 40, 31, 11, 1118);
+     }
+ 
+     /// @notice The gate fix does not depend on how long or how hard the attacker chops: 30 blocks
+
+diff --git a/test/regression/SlowSigma.t.sol b/test/regression/SlowSigma.t.sol
+new file mode 100644
+index 0000000..9d96682
+--- /dev/null
++++ b/test/regression/SlowSigma.t.sol
+@@ -0,0 +1,212 @@
++// SPDX-License-Identifier: MIT
++pragma solidity ^0.8.26;
++
++import {console2} from "forge-std/console2.sol";
++import {PoolKey} from "@uniswap/v4-core/src/types/PoolKey.sol";
++import {Currency} from "@uniswap/v4-core/src/types/Currency.sol";
++import {FullMath} from "@uniswap/v4-core/src/libraries/FullMath.sol";
++import {IERC20Minimal} from "@uniswap/v4-core/src/interfaces/external/IERC20Minimal.sol";
++import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
++import {BaseCustomAccounting} from "@openzeppelin/uniswap-hooks/src/base/BaseCustomAccounting.sol";
++import {MockERC20} from "solmate/src/test/utils/mocks/MockERC20.sol";
++
++import {PoincareHook, PoincareConfig} from "../../src/PoincareHook.sol";
++import {PoincareLaunchConfig} from "../../src/periphery/PoincareLaunchConfig.sol";
++import {PoincareTestBase} from "../utils/PoincareTestBase.sol";
++
++/// @title v5 slow-sigma cap (F-1 on the launch config): no bias in ordinary noise, warm-up speed
++/// @notice Two launch-config pools, one with `sigmaSlowLambda` (as shipped) and one without (v4),
++///         are traded to the same i.i.d. random-walk price every block, the way the launch backtest
++///         trades them (an arbitrageur to the market price after fee and spread). Before each sample
++///         the divisor the hook will standardise by is read back from its state: max(sigma-hat,
++///         floor), capped by v5 at max(1.5 x slow sigma, floor).
++contract SlowSigmaTest is PoincareTestBase {
++    uint256 internal constant WAD = 1e18;
++    uint256 internal constant SEED = 1_000e18;
++
++    Currency c0;
++    Currency c1;
++    PoincareHook hNew;
++    PoincareHook hOld;
++    PoolKey kNew;
++    PoolKey kOld;
++    uint256 fair;
++
++    function setUp() public {
++        deployArtifactsAndLabel();
++        (c0, c1) = deployCurrencyPair();
++        MockERC20(Currency.unwrap(c0)).mint(address(this), 1e36);
++        MockERC20(Currency.unwrap(c1)).mint(address(this), 1e36);
++        PoincareConfig memory cfg = PoincareLaunchConfig.get();
++        assertEq(cfg.sigmaSlowLambda, 99e16, "launch config ships the slow sigma");
++        (hNew, kNew) = _pool(cfg, 0x5151);
++        cfg.sigmaSlowLambda = 0;
++        (hOld, kOld) = _pool(cfg, 0x5152);
++        fair = WAD;
++    }
++
++    function _pool(PoincareConfig memory cfg, uint16 ns) internal returns (PoincareHook h, PoolKey memory k) {
++        h = deployPoincare(cfg, ns, c0, c1);
++        k = initPoincarePool(h, c0, c1);
++        IERC20Minimal(Currency.unwrap(c0)).approve(address(h), type(uint256).max);
++        IERC20Minimal(Currency.unwrap(c1)).approve(address(h), type(uint256).max);
++        h.addLiquidity(
++            BaseCustomAccounting.AddLiquidityParams(SEED, SEED, 0, 0, type(uint256).max, -887220, 887220, bytes32(0))
++        );
++    }
++
++    // ------------------------------------------------------------------ tests
++
++    /// @notice Stationary i.i.d. noise (2% a block, near-Gaussian), 300 blocks of burn-in then 400
++    ///         measured. The pool only moves when the market leaves the 1% fee band, so its sampled
++    ///         returns are lumpy (heavy-tailed), the hard case for the cap. sigma-hat is untouched by
++    ///         v5, and the divisor averages within 1% of v4's (measured -0.5%, cap binding in 9 of
++    ///         400 samples). A 1.5x cap failed this: -15%, binding in 43.
++    function test_v5_noBiasInIidNoise() public {
++        _noBias(2e16, 1);
++    }
++
++    /// @notice The same at 1% a block (a quieter token, moves near the 1% fee) on another path.
++    function test_v5_noBiasInIidNoise_quiet() public {
++        _noBias(1e16, 2);
++    }
++
++    function _noBias(uint256 vol, uint256 salt) internal {
++        for (uint256 i; i < 300; ++i) _step(vol, salt, i);
++        uint256 sumNew;
++        uint256 sumOld;
++        uint256 sumSigNew;
++        uint256 sumSigOld;
++        uint256 bound;
++        for (uint256 i = 300; i < 700; ++i) {
++            (uint256 dNew, uint256 dOld) = (_divisor(hNew), _divisor(hOld));
++            sumNew += dNew;
++            sumOld += dOld;
++            sumSigNew += hNew.sigmaWad();
++            sumSigOld += hOld.sigmaWad();
++            if (dNew < _sigEff(hNew)) bound++;
++            _step(vol, salt, i);
++        }
++        console2.log("mean divisor new / old (WAD)", sumNew / 400, sumOld / 400);
++        console2.log("mean sigma-hat new / old (WAD)", sumSigNew / 400, sumSigOld / 400);
++        console2.log("samples where the slow cap bound (of 400)", bound);
++        // sigma-hat (fee, clip, D) differs only through the paths' tiny divergence when kappa differs
++        assertApproxEqRel(sumSigNew, sumSigOld, 0.01e18, "sigma-hat unchanged on average");
++        // the divisor: within 1% of v4 on average, and the cap binds in at most 5% of samples
++        assertApproxEqRel(sumNew, sumOld, 0.01e18, "divisor unbiased in i.i.d. noise");
++        assertLe(bound, 20, "the cap binds in at most 5% of samples in stationary noise");
++    }
++
++    /// @notice Warm-up on a brand-new pool: both sigmas start at 0, the slow one ten times slower,
++    ///         so early on the divisor can be the 2 x slow sigma (floored), i.e. the detector reads
++    ///         moves as larger, the same direction v4's cold sigma-hat already errs in (the floor
++    ///         bounds both). Measured (2% i.i.d. noise through a 1% fee pool): the divisor is within
++    ///         10% of v4's from sample 169 on, and averages 95% of v4's over samples 150-300.
++    function test_v5_warmUpOnANewPool() public {
++        uint256 firstOk = type(uint256).max;
++        uint256 ratioSum;
++        uint256 lowAt20;
++        for (uint256 i; i < 300; ++i) {
++            (uint256 dNew, uint256 dOld) = (_divisor(hNew), _divisor(hOld));
++            uint256 ratio = FullMath.mulDiv(dNew, WAD, dOld);
++            if (ratio >= 0.9e18) {
++                if (firstOk == type(uint256).max) firstOk = i;
++            } else if (i < 150) {
++                firstOk = type(uint256).max;
++            }
++            if (i == 20) lowAt20 = ratio;
++            if (i >= 150) ratioSum += ratio;
++            _step(2e16, 3, i);
++        }
++        console2.log("divisor new/old at sample 20 (WAD)", lowAt20);
++        console2.log("first sample from which new >= 0.9 x old (through 150)", firstOk);
++        console2.log("mean ratio over samples 150-300 (WAD)", ratioSum / 150);
++        assertLe(lowAt20, 1e18, "never above v4");
++        assertLe(firstOk, 200, "within 10% of v4 by ~170 samples");
++        assertGe(ratioSum / 150, 0.93e18, "samples 150-300: within 7% of v4 on average");
++    }
++
++    /// @notice Off is v4: no slow-sigma state is written, and the constructor accepts the field only
++    ///         on an adaptive pool and slower than sigma-hat's own decay.
++    function test_v5_offWritesNothingAndConfigIsChecked() public {
++        for (uint256 i; i < 5; ++i) _step(2e16, 4, i);
++        assertEq(hOld.sigmaSlowWad(), 0, "off: no slow sigma");
++        assertGt(hNew.sigmaSlowWad(), 0, "on: slow sigma tracks |r|");
++
++        PoincareConfig memory c = PoincareLaunchConfig.get();
++        c.sigmaSlowLambda = c.lambda; // not slower than sigma-hat
++        _expectBadCfg(c, 0x5153);
++        c.sigmaSlowLambda = WAD; // no decay
++        _expectBadCfg(c, 0x5154);
++        c = PoincareLaunchConfig.get();
++        c.adaptive = false; // only the adaptive divisor exists
++        _expectBadCfg(c, 0x5155);
++        c.sigmaSlowLambda = 0; // the same config with the field off deploys
++        this.deployExternal(c, 0x5156);
++        assertGt(poincareHookAddress(0x5156).code.length, 0);
++    }
++
++    function _expectBadCfg(PoincareConfig memory c, uint16 ns) internal {
++        address at = poincareHookAddress(ns);
++        try this.deployExternal(c, ns) {
++            fail();
++        } catch {}
++        assertEq(at.code.length, 0);
++    }
++
++    function deployExternal(PoincareConfig memory c, uint16 ns) external {
++        deployPoincare(c, ns, c0, c1);
++    }
++
++    // ------------------------------------------------------------------ helpers
++
++    function _sigEff(PoincareHook h) internal view returns (uint256) {
++        uint256 s = h.sigmaWad();
++        uint256 f = h.sigmaFloor();
++        return s < f ? f : s;
++    }
++
++    /// @dev The divisor the next sample is standardised by, from the hook's stored state.
++    function _divisor(PoincareHook h) internal view returns (uint256 d) {
++        d = _sigEff(h);
++        if (h.sigmaSlowLambda() == 0) return d;
++        uint256 cap = FullMath.mulDiv(h.sigmaSlowWad(), h.SLOW_SIGMA_CAP(), WAD);
++        if (cap < d) d = cap < h.sigmaFloor() ? h.sigmaFloor() : cap;
++    }
++
++    /// @dev One block: the market moves by a near-Gaussian return (sum of three uniforms on
++    ///      [-vol, vol], variance vol^2), then each pool is arbitraged to it.
++    function _step(uint256 vol, uint256 salt, uint256 i) internal {
++        vm.roll(block.number + 1);
++        uint256 hh = uint256(keccak256(abi.encode(salt, i, "slow sigma noise")));
++        int256 e;
++        for (uint256 j; j < 3; ++j) {
++            e += int256((hh >> (j * 64)) % (2 * vol + 1)) - int256(vol);
++        }
++        fair = FullMath.mulDiv(fair, uint256(int256(WAD) + e), WAD);
++        _arb(hNew, kNew);
++        _arb(hOld, kOld);
++    }
++
++    function _arb(PoincareHook h, PoolKey memory k) internal {
++        (bool zeroForOne, uint256 amountIn) = _arbSize(h);
++        // a small nudge when the move is inside the fee, so every block still samples
++        if (amountIn == 0) amountIn = 1e6;
++        try swapRouter.swapExactTokensForTokens(amountIn, 0, zeroForOne, k, "", address(this), type(uint256).max) {}
++            catch {}
++    }
++
++    function _arbSize(PoincareHook h) internal view returns (bool zeroForOne, uint256 amountIn) {
++        (uint256 x, uint256 y) = h.reserves();
++        {
++            (uint256 a, uint256 b) = h.baseOffsets();
++            (x, y) = (x + a, y + b);
++        }
++        zeroForOne = FullMath.mulDiv(y, WAD, x) > fair;
++        (uint256 s, uint256 f) = h.previewSpread(zeroForOne);
++        uint256 xy = FullMath.mulDiv(x * y, FullMath.mulDiv(WAD - s, WAD - f, WAD), WAD);
++        uint256 root = Math.sqrt(zeroForOne ? FullMath.mulDiv(xy, WAD, fair) : FullMath.mulDiv(xy, fair, WAD));
++        uint256 base = zeroForOne ? x : y;
++        if (root > base) amountIn = FullMath.mulDiv(root - base, WAD, WAD - f);
++    }
++}

@@ -82,6 +82,10 @@ contract GammaFourYearTest is Test {
         uint256 pDMaxDown; // max kappa FALL per bar; 0 = pDMax
         bool flipGuard; // one kappa per side, as the hook's v3 engine
         uint256 pFeeFloor; // vol-fee floor
+        // v4 run gate (2026-12 battle test, F-1); 0 = off, so every earlier number holds
+        uint256 pRunGate;
+        uint256 runUp;
+        uint256 runDown;
         uint256 steps;
         // detector: only populated when the directional spread is enabled
         bool directional;
@@ -554,10 +558,15 @@ contract GammaFourYearTest is Test {
         uint256 down = p.pDMaxDown == 0 ? p.pDMax : p.pDMaxDown;
         ControlLaw.Config memory law = ControlLaw.Config(h_, sm_, 0, p.pKappaMax, p.pDMax);
         bool live = d >= p.pDFloor;
+        // as in the hook (v4): a run of pRunGate samples beyond the slack passes the gate
+        p.runUp = r > k_ ? p.runUp + 1 : 0;
+        p.runDown = -r > k_ ? p.runDown + 1 : 0;
         if (p.flipGuard) {
             // as in the hook: each side steps its own kappa on its own evidence
-            p.kappaUp = ControlLaw.step(p.kappaUp, live ? cs.sPos : int256(0), law, down);
-            p.kappaDown = ControlLaw.step(p.kappaDown, live ? cs.sNeg : int256(0), law, down);
+            bool liveUp = live || (p.pRunGate != 0 && p.runUp >= p.pRunGate);
+            bool liveDown = live || (p.pRunGate != 0 && p.runDown >= p.pRunGate);
+            p.kappaUp = ControlLaw.step(p.kappaUp, liveUp ? cs.sPos : int256(0), law, down);
+            p.kappaDown = ControlLaw.step(p.kappaDown, liveDown ? cs.sNeg : int256(0), law, down);
             p.kappa = p.kappaUp > p.kappaDown ? p.kappaUp : p.kappaDown;
         } else {
             (Cusum.Trend dir, int256 ev) = cs.sPos >= cs.sNeg ? (Cusum.Trend.Up, cs.sPos) : (Cusum.Trend.Down, cs.sNeg);
@@ -1667,6 +1676,41 @@ contract GammaFourYearTest is Test {
         console2.log("   v2 LP / flow:", lpB, (b.vol * 10_000) / (NU * b.steps));
         if (lpB >= lpA) console2.log("   v2 ahead (bps):", ((lpB - lpA) * 10_000) / lpA);
         else console2.log("   v2 BEHIND (bps):", ((lpA - lpB) * 10_000) / lpA);
+    }
+
+    /// @dev v4 (2026-12 battle test, F-1): the run gate on the deployed v2 pool, four years and
+    ///      each year as a fresh pool. The gate is off in every other test here.
+    function _v4Run(uint256 runGate, uint256 t0, uint256 t1) internal view returns (Pool memory p) {
+        p = _seed(5e17);
+        p.r1 = FullMath.mulDiv(R0, WAD, prices[t0]);
+        p.lastP = FullMath.mulDiv(p.r1, WAD, p.r0);
+        p.feeCapP = 3e15;
+        p.directional = true;
+        p.pDFloor = 250e15;
+        p.pKappaMax = 5e16;
+        p.pDMax = 5e16;
+        p.pDMaxDown = 5e15;
+        p.flipGuard = true;
+        p.pFeeFloor = 5e14;
+        p.pRunGate = runGate;
+        for (uint256 t = t0; t < t1; t++) {
+            _step(p, _fairPool(t), (uint256(keccak256(abi.encode(t, "noise"))) & 1) == 0);
+        }
+    }
+
+    function test_v4_runGate() public view sweepOnly {
+        uint256 per = prices.length / 4;
+        for (uint256 n = 0; n < 5; n++) {
+            (uint256 t0, uint256 t1) = n == 4 ? (0, prices.length) : (n * per, n == 3 ? prices.length : n * per + per);
+            Pool memory a = _v4Run(0, t0, t1);
+            Pool memory b = _v4Run(4, t0, t1);
+            uint256 lpA = _lpValue(a, _fairPool(t1 - 1));
+            uint256 lpB = _lpValue(b, _fairPool(t1 - 1));
+            console2.log(n == 4 ? "four years" : "year", n);
+            console2.log("   v3 LP / flow bps / spread bars:", lpA, (a.vol * 10_000) / (NU * a.steps), a.trendBars);
+            console2.log("   v4 LP / flow bps / spread bars:", lpB, (b.vol * 10_000) / (NU * b.steps), b.trendBars);
+            console2.log("   mean spread a bar (1e-6) v3 / v4:", a.spreadSum / a.steps / 1e12, b.spreadSum / b.steps / 1e12);
+        }
     }
 
     function test_v2_byYear() public view sweepOnly {

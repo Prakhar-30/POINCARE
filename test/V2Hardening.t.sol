@@ -58,6 +58,7 @@ contract V2HardeningTest is PoincareTestBase {
         c.feeFloor = 0;
         c.lpLockBlocks = 0;
         c.flipGuard = false;
+        c.runGate = 0; // v4 (F-1)
     }
 
     function _t0() internal view returns (IERC20Minimal) {
@@ -210,6 +211,14 @@ contract V2HardeningTest is PoincareTestBase {
         c.lpLockBlocks = 7_201;
         vm.expectRevert(bytes("lock cfg"));
         deployPoincare(c, 0x5002, c0, c1);
+    }
+
+    /// @dev v4 (F-1): the run counters saturate at 255, so a longer run gate could never open.
+    function test_config_runGateAboveCounterRejected() public {
+        PoincareConfig memory c = _deployedV2();
+        c.runGate = 256;
+        vm.expectRevert(bytes("gate cfg"));
+        deployPoincare(c, 0x50F1, c0, c1);
     }
 
     /// @dev SFS-Labs N-1: a binding fall rate without the flip guard is exactly the case where

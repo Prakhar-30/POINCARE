@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DcaParamError, buildOrderParams } from "../src/dca.js";
+import { DEFAULT_MAX_SPREAD_BPS, DcaParamError, buildOrderParams } from "../src/dca.js";
 import { FREQUENCIES, PROTECTIONS, recurringOrder, twapOrder, twapSlices } from "../src/plans.js";
 
 const NOW = 1_700_000_000n;
@@ -22,7 +22,13 @@ describe("recurringOrder (Coinbase / Kraken / Binance Auto-Invest style)", () =>
     const pause = buildOrderParams(recurringOrder({ side: "sell", amountPerBuy: "0.1", frequency: "1d", count: 3, protection: "trend-pause" }), NOW);
     expect(pause).toMatchObject({ maxSpreadBps: 0, pauseOnTrend: true, zeroForOne: false });
     const always = buildOrderParams(recurringOrder({ side: "buy", amountPerBuy: 5, frequency: 300, count: 2, protection: "always" }), NOW);
-    expect(always.maxSpreadBps).toBe(10_000);
+    // F-3: "always" still fills through ordinary trends but keeps a 1% cap, which a pushed pool trips
+    expect(always.maxSpreadBps).toBe(DEFAULT_MAX_SPREAD_BPS);
+    const auto = buildOrderParams(
+      recurringOrder({ side: "sell", amountPerBuy: "0.1", frequency: "1h", count: 3, protection: "always", referencePrice: "2000" }),
+      NOW,
+    );
+    expect(auto.minPriceWad).toBe(1_800n * E);
     expect(always.interval).toBe(300);
     expect(Object.keys(PROTECTIONS)).toEqual(["spread-guard", "trend-pause", "always"]);
   });

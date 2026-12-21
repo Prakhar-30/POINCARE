@@ -111,11 +111,14 @@ at its cap (`kappa` at `kappaMax` in `get_regime`) for about 20 blocks.
 | "every 15 minutes, 10 times, 50 USDC each" | `amount: "500"`, `slices: 10`, `intervalSec: 900` |
 | "never pay the trend spread" (default to this) | `maxSpreadBps: 0` |
 | "also wait while a trend runs my way" | `maxSpreadBps: 0`, `pauseOnTrend: true` |
-| "fill every slot whatever the spread" | `maxSpreadBps: 10000` |
+| "fill every slot whatever the spread" | `maxSpreadBps: 10000` (warn the user: see below) |
 | "don't pay more than 2,400" (buy) / "not below 2,200" (sell) | `limitPrice: "2400"` / `"2200"` |
 
 `catchUp` defaults to true (later fills grow so the order still finishes on time); `maxSlippageBps`
-defaults to 50. `intervalSec` must be at least 60.
+defaults to 50. `intervalSec` must be at least 60. `maxSpreadBps` defaults to 100, and with no
+`limitPrice` the order gets a limit 10% from the current price (`limitPrice: "none"` removes it).
+`maxSlippageBps` does not protect against a pool pushed in the block before a fill; only the limit
+and the spread cap do, so never drop both unless the user asks for that and has been told.
 
 ### Check on orders
 

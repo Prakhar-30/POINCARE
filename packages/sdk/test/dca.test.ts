@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
   DCA_STATUS,
+  DEFAULT_MAX_SPREAD_BPS,
   DcaParamError,
+  autoLimitPrice,
+  isUnprotectedAcrossBlocks,
   type DcaOrder,
   buildEditParams,
   buildOrderParams,
@@ -117,11 +120,41 @@ describe("buildOrderParams", () => {
     expect(p.amountIn).toBe(1000n * E);
     expect(p.startTime).toBe(0n);
     expect(p.deadline).toBe(NOW + 10n * BigInt(H)); // one spare slot after the 10th slice opens
-    expect(p.maxSpreadBps).toBe(10_000);
+    // F-3: a spread cap by default; no reference price given, so no auto limit
+    expect(p.maxSpreadBps).toBe(DEFAULT_MAX_SPREAD_BPS);
+    expect(p.maxSpreadBps).toBe(100);
     expect(p.catchUp).toBe(true);
     expect(p.maxSlippageBps).toBe(50);
     expect(p.minPriceWad).toBe(0n);
     expect(p.recipient).toBe("0x0000000000000000000000000000000000000000");
+    expect(isUnprotectedAcrossBlocks(p)).toBe(false);
+  });
+
+  it("F-3: derives a limit from the reference price, 10% worse for the order's side", () => {
+    const buy = buildOrderParams({ side: "buy", amount: "1000", slices: 10, interval: H, referencePrice: "2000" }, NOW);
+    expect(buy.minPriceWad).toBe(limitToMinPriceWad("buy", "2200")); // pays at most 2,200
+    const sell = buildOrderParams({ side: "sell", amount: "1", slices: 4, interval: H, referencePrice: "2000" }, NOW);
+    expect(sell.minPriceWad).toBe(2_000n * 9n / 10n * E); // accepts at least 1,800
+    const tight = buildOrderParams({ side: "sell", amount: "1", slices: 4, interval: H, referencePrice: 2000, limitToleranceBps: 100 }, NOW);
+    expect(tight.minPriceWad).toBe(1_980n * E);
+    expect(autoLimitPrice("buy", "2000.5")).toBe("2200.55");
+    expect(autoLimitPrice("sell", "2000", 0)).toBe("2000");
+    expect(() => autoLimitPrice("sell", "2000", 10_000)).toThrow(DcaParamError);
+    expect(() => autoLimitPrice("sell", "0")).toThrow(DcaParamError);
+  });
+
+  it("F-3: an explicit limit wins over the reference price, and null / 10000 opt out", () => {
+    const own = buildOrderParams({ side: "sell", amount: "1", slices: 4, interval: H, referencePrice: "2000", limitPrice: "1500" }, NOW);
+    expect(own.minPriceWad).toBe(1_500n * E);
+    const off = buildOrderParams(
+      { side: "sell", amount: "1", slices: 4, interval: H, referencePrice: "2000", limitPrice: null, maxSpreadBps: 10_000 },
+      NOW,
+    );
+    expect(off.minPriceWad).toBe(0n);
+    expect(off.maxSpreadBps).toBe(10_000);
+    expect(isUnprotectedAcrossBlocks(off)).toBe(true);
+    expect(isUnprotectedAcrossBlocks({ ...off, maxSpreadBps: 9_999 })).toBe(false);
+    expect(isUnprotectedAcrossBlocks({ ...off, minPriceWad: 1n })).toBe(false);
   });
 
   it("rejects exactly what the contract rejects, with its reason strings", () => {

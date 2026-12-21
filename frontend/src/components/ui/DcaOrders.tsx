@@ -8,8 +8,6 @@ import {
   DcaParamError,
   FREQUENCIES,
   FREQUENCY_LABEL,
-  PROTECTIONS,
-  PROTECTION_TEXT,
   buildEditParams,
   formatAmount,
   progressOf,
@@ -19,6 +17,7 @@ import {
   type Frequency,
   type Protection,
 } from "@/lib/poincare-sdk";
+import { PROTECTIONS, PROTECTION_TEXT } from "@/lib/dcaProtection";
 import { fmtNum, fmtPct } from "@/lib/format";
 import { Icon } from "@/components/ui/Icon";
 import { Chips, paramHint } from "@/components/ui/DcaTicket";

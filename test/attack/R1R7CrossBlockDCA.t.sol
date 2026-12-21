@@ -21,7 +21,7 @@ contract R1R7CrossBlockDCATest is AttackBase {
         uint256 sliceBps; // slice as bps of r0
         uint256 pushBps; //  push as bps of r0
         uint16 slipBps;
-        bool limit; //       minPriceWad = 99% of the open quote's price
+        bool limit; //       minPriceWad = limitKeepBps of the open quote's price (99% unless a test sets it)
         uint16 maxSpreadBps;
         uint256 blockSecs;
     }
@@ -36,6 +36,9 @@ contract R1R7CrossBlockDCATest is AttackBase {
         uint256 spreadBps; // spread the slice paid
         uint256 limitOut; // amountIn * minPriceWad
     }
+
+    /// @dev Share of the open quote's price a `limit` case keeps as its minPriceWad.
+    uint256 internal limitKeepBps = 9_900;
 
     function setUp() public {
         _baseSetUp();
@@ -70,7 +73,7 @@ contract R1R7CrossBlockDCATest is AttackBase {
         uint256 slice = c.r0 * c.sliceBps / 10_000;
         uint256 openMid = _curMid(); // the price the attack block opens at (outside price)
         uint256 openQuote = lens.quoteExactInput(true, slice);
-        uint256 minPrice = c.limit ? openQuote * 1e18 / slice * 99 / 100 : 0;
+        uint256 minPrice = c.limit ? openQuote * 1e18 / slice * limitKeepBps / 10_000 : 0;
         uint256 id = _order(slice, c.slipBps, minPrice, c.maxSpreadBps);
         o.fairOut = slice * openMid / 1e36;
         o.limitOut = slice * minPrice / 1e18;
@@ -165,6 +168,23 @@ contract R1R7CrossBlockDCATest is AttackBase {
         // characterisation: with SDK defaults the cross-block push is NOT bounded by maxSlippageBps
         assertGt(w, 1000, "shortfall exceeds 10% (bounded only by limit/spread cap)");
         assertGt(pi, 0, "attacker profits");
+    }
+    /// @dev F-3 fix: the SDK, API, MCP server and app now default `maxSpreadBps` to 100 and, given
+    ///      the current price, a limit 10% from it. The same sweep under those defaults (limit half:
+    ///      90% of the open quote): the push that arms the detector is held by the cap, and what is
+    ///      left is a push too small to arm it, which costs less than the default 50 bps slippage.
+    function test_R1_sdkDefaults_cap100_limit10pct() public {
+        limitKeepBps = 9_000;
+        (int256 w, int256 pi) = _sweep(3_000_000e18, 1_000e18, 50, 100, 2);
+        assertLt(w, 50, "with the new defaults a cross-block push costs less than the default slippage");
+        (, int256 piOld) = _sweep(3_000_000e18, 1_000e18, 50, 10_000, 2); // old defaults, same limit
+        assertLt(pi * 10, piOld, "attacker's best gain under 1/10 of the old defaults'");
+    }
+    /// @dev Why 100 and not 200: a 2% cap lets through the push that arms a 1.33% spread.
+    function test_R1_spreadCap200_lets_armedPushThrough() public {
+        (int256 w,) = _sweep(3_000_000e18, 1_000e18, 50, 200, 2);
+        assertGt(w, 200, "a 2% cap still passes an armed push");
+        assertLt(w, 300, "but far below the 2,165 bps with no cap");
     }
     function test_R1_deep_slip100() public { _sweep(3_000_000e18, 1_000e18, 100, 10_000, 2); }
     function test_R1_deep_slip500() public { _sweep(3_000_000e18, 1_000e18, 500, 10_000, 2); }

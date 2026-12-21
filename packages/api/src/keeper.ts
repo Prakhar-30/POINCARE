@@ -13,7 +13,7 @@ import {
 import type { Hash, PublicClient, WalletClient } from "viem";
 
 /** Why the keeper itself (not the contract) held a slice this pass. */
-export type KeeperHold = "price-guard" | "dust";
+export type KeeperHold = "price-guard" | "dust" | "would-revert";
 
 export type KeeperRun = {
   keeper: string;
@@ -58,6 +58,11 @@ const WAD = 10n ** 18n;
  *   swarm of near-empty orders cannot make the keeper pay gas every minute.
  * - Largest first. Expired refunds go first, then ready slices from the largest down, so the
  *   per-pass cap always spends itself on the orders that matter.
+ * - Dry run. Every slice is simulated (eth_call) just before it is sent, and one that would
+ *   revert is skipped for this pass (`would-revert`) without spending gas or a slot of the cap.
+ *   `canExecute` can read "ready" for a slice that cannot fill: a token that blacklists the
+ *   order's recipient (USDC-style) reverts every transfer to it (battle test F-4). Such an order
+ *   stays open until its owner cancels it or its deadline refunds it; the keeper keeps scanning.
  */
 export async function runKeeper(opts: {
   publicClient: PublicClient;
@@ -146,9 +151,16 @@ export async function runKeeper(opts: {
       run.deferred++;
       continue;
     }
+    const tx = buildExecuteSliceTx(deployment, f.id);
+    try {
+      await publicClient.call({ account, to: tx.to, data: tx.data });
+    } catch {
+      hold("would-revert"); // F-4: e.g. a recipient the token blacklists; skip it, keep scanning
+      continue;
+    }
     sent++;
     try {
-      const r = await sendTx(walletClient, publicClient, buildExecuteSliceTx(deployment, f.id));
+      const r = await sendTx(walletClient, publicClient, tx);
       run.executed.push({ id: f.id, hash: r.transactionHash, amountIn: f.amountIn, spreadBps: f.spreadBps });
     } catch (e) {
       run.errors.push({ id: f.id, error: errText(e) });

@@ -40,6 +40,11 @@ interface IPoincareLens {
 Both quote functions are `view`, so they cost nothing to call off-chain and can be used inside a
 `staticcall` on-chain.
 
+`midPriceWad()` is the pool's **spot** price from its current reserves, not an oracle: one swap
+moves it, and it is not averaged over time. Do not use it as a reference for another protocol's
+pricing, collateral or limits without your own manipulation guard (the battle test measured an
+integrator that did so paying p95 29 bps of TVL extra to a push-then-trigger attacker).
+
 Execution is ordinary. The pool is a normal v4 pool as far as the router is concerned — swap
 through `IUniswapV4Router04` (or any router that speaks v4) with the pool key above. No special
 `hookData` is required; pass empty bytes.
@@ -139,6 +144,21 @@ matches execution; `reserves()` is what LPs own, and `protocolRevenue()` is the 
 hook's claims, paid out by `collectProtocolRevenue()`. The DCA has its own `paused()`: no new
 orders and no fills while it is set, cancels and refunds as usual. The v1 and v2 hooks have
 none of these views; treat a revert on `paused()` as "not paused".
+
+**DCA orders: set a limit or a spread cap.** A slice's `maxSlippageBps` bounds a move made
+earlier in the slice's own block and the fill against the pool's current mid. It does not bound
+a move made in an earlier block: the slot times are public, so anyone can push the pool at the
+end of the block before a slot and unwind after the slice, with no keeper role. Across blocks
+the only bounds are `minPriceWad` (the limit) and `maxSpreadBps` (the push arms the detector's
+spread on the order's side, and the cap holds the slice). An order with neither
+(`minPriceWad = 0`, `maxSpreadBps = 10000`) lost 2,165 bps of a slice to a push of 10% of the reserve in the
+battle test; with a 1% cap the worst was 41 bps (a 2% cap let a 234 bps loss through). The SDK
+therefore defaults `maxSpreadBps` to 100 and, given the current price, sets a limit 10% from it (`DEFAULT_MAX_SPREAD_BPS`,
+`DEFAULT_LIMIT_TOLERANCE_BPS`, `withReferencePrice`; `limitPrice: null` and
+`maxSpreadBps: 10000` opt out). `isUnprotectedAcrossBlocks(params)` flags an order with neither.
+A keeper should simulate `executeSlice` before sending it: an order whose recipient the token
+blacklists reads `Ready` in `canExecute` but every fill reverts (the SDK API keeper skips it as
+`would-revert`). `openOrders(offset, limit)` accepts any `limit`, `type(uint256).max` included.
 
 ---
 

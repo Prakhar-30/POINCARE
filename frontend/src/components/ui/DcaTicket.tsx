@@ -6,7 +6,6 @@ import {
   DCA_STATUS_TEXT,
   DcaParamError,
   FREQUENCY_LABEL,
-  PROTECTION_TEXT,
   buildOrderParams,
   formatAmount,
   planSlice,
@@ -20,6 +19,7 @@ import {
   type Side,
 } from "@/lib/poincare-sdk";
 import { fmtNum, fmtPct } from "@/lib/format";
+import { AUTO_LIMIT_TOLERANCE, PROTECTIONS, PROTECTION_TEXT } from "@/lib/dcaProtection";
 import { Icon } from "@/components/ui/Icon";
 import { TokenIcon } from "@/components/ui/TokenIcon";
 import { TxSteps } from "@/components/ui/TxSteps";
@@ -59,8 +59,8 @@ const toBpsUp = (frac: number) => Math.ceil(frac * 10_000 - 1e-9);
 const amountOrZero = (v: string) => (DEC.test(v) && Number(v) > 0 ? v.replace(/\.$/, "") : "0");
 const whenFmt = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 const when = (unixSec: number | bigint) => whenFmt.format(new Date(Number(unixSec) * 1000));
-/** Default price guard for plans with no limit of their own: 15% either side of today's price. */
-const AUTO_GUARD = 0.15;
+/** Default price guard for plans with no limit of their own: 10% from today's price (F-3). */
+const AUTO_GUARD = AUTO_LIMIT_TOLERANCE;
 const cleanDecimal = (v: string) => v.replace(/,/g, ".").replace(/[^0-9.]/g, "");
 
 export function DcaTicket({
@@ -87,16 +87,18 @@ export function DcaTicket({
   const sideSpread = side === "buy" ? s.spreadZeroForOne : s.spreadOneForZero;
   const trendWithSide = (s.trend === "up" && side === "buy") || (s.trend === "down" && side === "sell");
 
-  // Every plan carries a limit. Without one, a slice's only bound is a quote taken inside its own
-  // transaction, which a pushed pool passes. If the user sets none, guard at 15% from today's price.
+  // Every plan carries a limit and a spread cap. Slippage only covers a move inside the slice's own
+  // block; a pool pushed in the block before a slot passes it (battle test F-3), and only the limit
+  // and the cap bound that. If the user sets no limit, guard at 10% from today's price.
   const userLimit = limit && Number(limit) > 0 ? limit : undefined;
   const autoLimit = s.price > 0 ? String(Math.round(s.price * (side === "buy" ? 1 + AUTO_GUARD : 1 - AUTO_GUARD))) : undefined;
   const effLimit = userLimit ?? autoLimit;
   const common = { side, protection, limitPrice: effLimit, maxSlippageBps: Math.round(slip * 100), minSlice: dcaMinSliceFor(side) };
+  const preset = { maxSpreadBps: PROTECTIONS[protection].maxSpreadBps };
   const input: DcaOrderInput =
     kind === "recurring"
-      ? { ...recurringOrder({ ...common, amountPerBuy: amountOrZero(perBuy), frequency: freq, count }), catchUp }
-      : { ...twapOrder({ ...common, total: amountOrZero(total), durationSec: windowSec }), catchUp };
+      ? { ...recurringOrder({ ...common, amountPerBuy: amountOrZero(perBuy), frequency: freq, count }), ...preset, catchUp }
+      : { ...twapOrder({ ...common, total: amountOrZero(total), durationSec: windowSec }), ...preset, catchUp };
 
   // Validate exactly as the contract will, and preview the first buy under this block's regime.
   const plan = useMemo(() => {
@@ -255,6 +257,10 @@ export function DcaTicket({
                       </div>
                     </div>
                   </div>
+                  <p style={{ fontSize: 11, color: "var(--text-3)", lineHeight: 1.4 }}>
+                    Slippage guards each {one} against a move inside its own block. A price pushed in an earlier block is
+                    stopped by the {side === "buy" ? "max" : "min"} price and the trend-spread cap, so keep the price limit unless you need a wider one.
+                  </p>
                   <Toggle checked={catchUp} onChange={setCatchUp} label={`Catch up skipped ${one}s`} hint={`Later ${one}s grow so the plan still completes by its end time.`} />
                 </div>
               )}
@@ -335,9 +341,9 @@ function Review({
           <Row label={`First ${one}`}>{firstText}</Row>
           <Row label="Done by">{when(plan.deadline)}</Row>
           <Row label="Protection">{PROTECTION_TEXT[protection].title}{catchUp ? " · catches up" : ""}</Row>
-          <Row label="Limit">{limit && Number(limit) > 0 ? `${side === "buy" ? "Max" : "Min"} ${fmtNum(Number(limit), 2)} USDC/WETH${autoLimit ? " · auto, 15% from now" : ""}` : "None"}</Row>
+          <Row label="Limit">{limit && Number(limit) > 0 ? `${side === "buy" ? "Max" : "Min"} ${fmtNum(Number(limit), 2)} USDC/WETH${autoLimit ? " · auto, 10% from now" : ""}` : "None"}</Row>
           <Row label={`Slippage per ${one}`}>{slip}%</Row>
-          <Row label={`Fee per ${one}`}>{fmtPct(s.fee)} base fee{protection === "always" ? " + any trend spread" : ""}</Row>
+          <Row label={`Fee per ${one}`}>{fmtPct(s.fee)} base fee{protection === "always" ? " + any trend spread up to 1%" : ""}</Row>
           <Row label={paysSpread ? `≈ ${getSym} at today's price and spread` : `≈ ${getSym} at today's price`}>{estOut > 0 ? `${fmtNum(estOut, dp(getSym))} ${getSym}` : "—"}</Row>
         </dl>
 

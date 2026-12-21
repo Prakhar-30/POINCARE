@@ -20,9 +20,10 @@ v3 (*v3: protocol revenue and emergency pause*), both below:
 
 Also in `src/`, and in scope for any new review, added after the core reviews:
 `src/periphery/PoincareDCA.sol` (579 lines), the spread-aware DCA periphery ([`DCA.md`](./DCA.md)).
-It holds user escrow, trades through the canonical v4 router like any user, and has no special
+It holds user escrow, trades through a public swap router like any user (PoincareRouter for new deployments), and has no special
 access to the hook. Also added since: `src/periphery/PoincareLaunchFactory.sol` and
-`src/periphery/PoincareLaunchConfig.sol`, the launch pools (*Launch pools* below).
+`src/periphery/PoincareLaunchConfig.sol`, the launch pools (*Launch pools* below), and
+`src/periphery/PoincareRouter.sol`, the swap router for the app, SDK and DCA (*Swap router* below).
 
 ## Out of scope
 
@@ -692,13 +693,121 @@ app's smallest choice is 0.1%. On a pool of real depth a slice's impact is far b
   extra trades cost the trader the spread, and no profit path was shown.
 - A keeper chooses when a slice runs, so it can trade in one block and fill in the next, which
   the same-block guard does not see. Keepers are allowlisted, and the mid bound (A-2) and the
-  limit price still apply.
+  limit price still apply. The battle test (F-3) showed the same shape needs no keeper role:
+  slot times are public, so anyone can push at the end of the block before a slot. Across blocks
+  `maxSlippageBps` bounds nothing; only the limit price and the spread cap do (a push of 10% of
+  the reserve with neither set: 2,165 bps of the slice lost; 2% cap: 234 bps; 1% cap: 41 bps
+  worst). The SDK, API, MCP server and app now default to a 1% spread cap and a limit 10% from the current price ([`DCA.md`](./DCA.md#cross-block-pushes-and-the-defaults-battle-test-2026-12-21));
+  the contract does not refuse an order with neither, since it has no price to judge a limit by.
+- An order whose recipient the token blacklists reads `Ready` but every fill reverts (F-4). The
+  API keeper simulates each slice first and skips it; it stays open until cancelled or expired.
+- `openOrders(offset, type(uint256).max)` reverted for an offset in [1, n) (F-5, view only);
+  fixed, the page end saturates.
 - The DCA handover is two-step. The deployer stays owner until the Safe calls
   `acceptOwnership`, so the Safe accepts right after the setup script runs and then reviews
   the keeper list.
 - `collectProtocolRevenue` pays both tokens in one call, so a recipient that refuses one
   refuses both. The recipient is a Safe.
 - The constructor does not bound `feeGamma`. The deploy settings are fixed and tested.
+
+## Battle test (2026-12): F-1, chop before a trend
+
+The Monte Carlo campaign (`analysis/simulation/mc/RESULTS.md`) found that the earlier claim here,
+that a run of volatile blocks "blunts the detector for a while", understated it. An attacker who
+expects a trend can chop the price first and settle it back. On the main pool (C1) the chop fills
+the total variation the efficiency gate divides by, so the gate stays shut into the trend: 8 blocks
+of ±3.5% left the buyers' spread at 0 fourteen blocks into a 0.22%/s trend (honest: 3.5%) and
+saved 56,977 USDC (95 bps of TVL) on a 29%-of-reserve buy. On the launch setting (C2) the chop
+lifts σ̂, which shrinks the trend's evidence in σ units: 0.477 ETH. The chop itself is cheap when
+nobody arbitrages it.
+
+v4 adds one constructor immutable, `runGate`, off at 0 (exactly v3). It is 4 in the deploy script
+and in the launch setting. A side whose CUSUM increment beat the slack 4 samples in a row passes
+the gate whatever came before (`PoincareHook._nextRun`, `_live`; two `uint8` counters in slot 3's
+free 16 bits; the constructor refuses a gate above 255). Chop cannot build such a run, and a
+monotone push from a calm pool already passed on D, so this only matters where earlier variation
+would have kept the gate shut.
+
+Measured (S4 inflation variant, 300 runs × seeds 1 and 2, net saving in bps of TVL, p95, 1 s /
+2 s blocks): C1 31.5 / 60.6 → −1.9 / −0.04; share of episodes with a saving 12.5% / 22.1% → 1.4% /
+5.2%. What remains on C1 is a trade inside the first four samples of a trend, before a run can
+form, while the honest pool already passes on D (largest: one 2 s episode, trade 3 blocks in,
+115.8 bps, unchanged). The C1 replays in `test/mc/repro/McReproS4.t.sol` now lose money for the
+attacker.
+
+**F-1 is still open on the launch setting.** The gate was not what shut there, so its numbers are
+unchanged (p95 118.3 / 49.8 bps; the replay still saves 0.477 ETH). Damping σ̂'s rise was tried and
+not shipped: any asymmetric update biases σ̂ low in ordinary noise (in the replay the honest σ̂ at
+the trade fell to about a quarter), which moves every σ-scaled threshold the launch backtest chose,
+so it needs that backtest re-run. Until then, size limits on launch pools and the 1% flat fee are
+what bound it.
+
+A second attempt (2026-12-21) was also not shipped: a slow σ̂ (EW mean of the same clipped |r|,
+decay 0.99) capping only the divisor at 2x its value, leaving σ̂, the fee, the clip and D as they
+are. It turned the C2 replay into a loss for the attacker (−0.029 ETH, spread 10% in both) and cut
+the S4 C2 inflation p95 at 1 s blocks from 118.3 to 37.1 bps of TVL, but at 2 s it barely moved
+(49.8 → 47.4), a 100-block chop still saved 0.470 ETH in the replay (the slow window refills), and
+on a new pool the slow σ̂ starts at 0, so for about the first 170 samples the divisor is lower and
+the launch replay charged uninformed orders more (median +5% to +9% against the chosen variant;
+equal or better LP value at matched cost). In steady i.i.d. noise through a 1% fee pool the
+divisor moved −0.5% (a 1.5x cap: −15%; a 3x cap no longer closed the replay). F-1 stays open here.
+
+Cost: S3 fake-trend farming on the launch setting got one episode of 57 better for the attacker
+(+46.8 → +53.6 bps); its p95 is unchanged and the other changed episodes moved against the
+attacker. The pre-arm spread-collected share is unchanged (75.8%, no episode changed). Honest
+market: the four-year backtest model keeps the gate off, so every published number stands; with it
+on (`test_v4_runGate`, sweep profile) the deployed v2 pool's LP value is +14 bps over four years
+(by year +1, −4, +8, 0), the spread is on in 6,891 bars instead of 6,870 of 7,776, and flow
+retained is 27.4% instead of 27.5%. Four-hour bars make a run of four far more common than
+1-2 s blocks do, so this overstates the on-chain change. The launch replay
+(`test/launch/LaunchBacktest.t.sol`, `POINCARE_LAUNCH=1`) was not re-run with the gate.
+
+Tests: the three C1 replays in `test/mc/repro/McReproS4.t.sol` (`FOUNDRY_PROFILE=mc`) fail with
+the gate off and pass with it on; the C2 replay still asserts the open saving. `V2Hardening`
+adds the constructor bound, and its "every v2 control off" config also turns the gate off. Runtime
+size (deploy profile): 21,962 bytes, +451, 2,614 under EIP-170.
+
+## Swap router (F-2, 2026-12-21)
+
+The battle test (`analysis/simulation/mc/RESULTS.md`, F-2) found that hookmate's `V4Router`
+(lib/hookmate rev 33408fb, init code only) checks the payer of `swap(bytes,uint256)` at a fixed
+calldata offset while decoding the payload through the ABI offset word, so a non-canonical
+encoding spends any wallet's router allowance (`test/attack/R6Router.t.sol`
+`test_REPRO_R6_nonCanonicalOffsetSpendsVictimAllowance`). The app and the SDK approve exact
+amounts but approve and swap in two transactions, so an approval left by a failed or abandoned
+swap is exposed. PoincareDCA resets its allowance to 0 after every fill and is not exposed.
+
+`src/periphery/PoincareRouter.sol` replaces it for new deployments. It implements only the two
+single-pool functions, with `IUniswapV4Router04`'s signatures, so PoincareDCA, the SDK and the
+app call it unchanged. The payer is always `msg.sender` (no payer argument, no `bytes` entry
+point, no assembly); the unlock callback accepts only the PoolManager; deadline, minimum out and
+maximum in are enforced; output goes to the receiver; native ETH input is paid from `msg.value`
+and the excess refunded in the same call; it has no owner, no storage but the reentrancy flag,
+no `receive`, and calls only the PoolManager, the input token and the caller (refund). Runtime
+size 4,046 bytes under the deploy profile.
+
+A swap that would fill only part of the specified amount (a pool that runs out of liquidity
+before the price limit) reverts `PartialFill` rather than charging for less.
+
+Deploying: `script/DeployPoincareRouter.s.sol` deploys it and writes
+`deployments/<NETWORK>-router.json`; `script/DeployPoincareDCA.s.sol` takes its router only from
+`ROUTER` or that file (`PoincareRouterLookup`) and refuses anything that is not PoincareRouter
+bytecode on the hook's PoolManager, hookmate's router included. It no longer deploys or looks up
+a router itself. Nothing has been deployed: the Base `router` in the app and the SDK note is empty.
+
+Tests: `test/periphery/PoincareRouter.t.sol` (28: every path including native ETH in and out
+with refunds, partial fills, the R6 calldata and non-canonical offsets of its own functions, a
+fuzz over arbitrary calldata, a fuzz that it never holds tokens, ETH or ERC-6909 claims, its
+selectors pinned to hookmate's bytecode, PoincareDCA unchanged on it),
+`test/periphery/PoincareDCAOnPoincareRouter.t.sol` (the three DCA suites, 54 tests, re-run on
+it), `test/periphery/DeployRouterScripts.t.sol` (5: the deploy wiring run locally), and
+`test_R6_fix_*` (2) beside the REPRO. The Unichain Sepolia SDK entry and DCA stay on
+`0x9cD2b0a7…8Dba`, hookmate's `AddressConstants` router for chain 1301 (the DCA's router is
+immutable). That makes it likely, not proven, to be the same vulnerable router: the repo holds
+hookmate's init code, not the code deployed at that address, and no chain was read for this
+fix. The testnet DCA itself is not exposed (allowance reset to 0); a wallet's leftover approval
+to that router would be. Check the deployed runtime against `V4RouterDeployer.initcode()` before
+relying on it, and move the testnet to a PoincareRouter on the next redeploy.
 
 ## Existing coverage
 

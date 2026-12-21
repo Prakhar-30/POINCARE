@@ -18,6 +18,7 @@ import {
   MAX_SWAP_SLIPPAGE_BPS,
   trendOnsets,
   wadToBpsUp,
+  withReferencePrice,
 } from "@poincaretrade/sdk";
 import { getAddress, type Address, type TransactionReceipt } from "viem";
 import { z } from "zod";
@@ -49,11 +50,14 @@ const orderShape = {
   intervalSec: z.number().int().min(60).describe("Seconds between fills (>= 60)"),
   startTime: z.number().int().optional().describe("Unix seconds; omit to start immediately"),
   deadline: z.number().int().optional().describe("Unix seconds; default one spare interval after the last planned fill"),
-  maxSpreadBps: z.number().int().min(0).max(10_000).optional().describe("Skip a fill while the trend spread on this side exceeds this (bps). 0 = never pay the spread. Default 10000 (no cap)"),
+  maxSpreadBps: z.number().int().min(0).max(10_000).optional().describe("Skip a fill while the trend spread on this side exceeds this (bps). 0 = never pay the spread. Default 100; 10000 = no cap (then only the limit price bounds a fill against a pool pushed in an earlier block)"),
   pauseOnTrend: z.boolean().optional().describe("Hold fills while a trend runs with this side (the side the pool charges); resume when it ends. Default false"),
   catchUp: z.boolean().optional().describe("Grow later fills to make up skipped ones, so the order completes by the deadline. Default true"),
-  maxSlippageBps: z.number().int().min(0).max(10_000).optional().describe("Max shortfall vs the in-transaction quote (bps). Default 50"),
-  limitPrice: z.string().regex(/^\d+(\.\d+)?$/).optional().describe("USDC per WETH: the most a buy pays / the least a sell accepts"),
+  maxSlippageBps: z.number().int().min(0).max(10_000).optional().describe("Max shortfall (bps) vs a move earlier in the same block and vs the current mid. Default 50. Does not bound a move made in an earlier block: the limit price and the spread cap do"),
+  limitPrice: z
+    .union([z.string().regex(/^\d+(\.\d+)?$/), z.literal("none")])
+    .optional()
+    .describe("USDC per WETH: the most a buy pays / the least a sell accepts. Default: 10% from the current price. \"none\" for no limit"),
   recipient: address.optional().describe("Receives every fill; default the owner"),
 };
 
@@ -71,7 +75,7 @@ function toInput(a: OrderArgs): DcaOrderInput {
     pauseOnTrend: a.pauseOnTrend,
     catchUp: a.catchUp,
     maxSlippageBps: a.maxSlippageBps,
-    limitPrice: a.limitPrice,
+    limitPrice: a.limitPrice === "none" ? null : a.limitPrice,
     recipient: a.recipient as Address | undefined,
   };
 }
@@ -363,9 +367,10 @@ export function createServer(opts: ServerOptions): McpServer {
     async (args) => {
       try {
         const t = now();
-        const p = buildOrderParams(toInput(args as OrderArgs), t);
-        const start = p.startTime === 0n ? BigInt(t) : p.startTime;
         const r = await poincare.regime();
+        // F-3: no limit given -> the auto limit around the current price, as dca_create_order sets it
+        const p = buildOrderParams(withReferencePrice(toInput(args as OrderArgs), r.price), t);
+        const start = p.startTime === 0n ? BigInt(t) : p.startTime;
         const sideSpread = args.side === "buy" ? r.raw.spreadBuy : r.raw.spreadSell;
         const first = await planSliceQuoted(
           {

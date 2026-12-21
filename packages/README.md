@@ -59,6 +59,9 @@ const q = await poincare.quote("buy", "100");
 const txs = await poincare.dca.build.create("0x<owner>", {
   side: "buy", amount: "1000", slices: 6, interval: 3600, maxSpreadBps: 0, catchUp: true,
 }); // [approve exact amount, createOrder], unsigned; or poincare.dca.create(input) with a walletClient
+// Defaults (battle test F-3): maxSpreadBps 100, and with no limitPrice a limit 10% from the current
+// price; limitPrice: null and maxSpreadBps: 10_000 opt out. maxSlippageBps does not cover a pool
+// pushed in the block before a fill. See DCA.md, "Cross-block pushes and the defaults".
 
 await poincare.dca.preview(1n); // { status: "spread-too-high" | "ready" | "paused" | ..., amountIn, quoteOut, ... }
 
@@ -127,7 +130,7 @@ Base: `https://gogjpdgluflntcgsarhn.supabase.co/functions/v1/poincare-api`
 | GET | `/quote?side=buy&amount=100` | Exact-input quote |
 | GET | `/dca/orders?owner=0x...` | An address's orders with next-fill status |
 | GET | `/dca/orders/:id` | One order + the contract's verdict on its next fill |
-| POST | `/dca/plan` | Validate an order, preview its first fill |
+| POST | `/dca/plan` | Validate an order, preview its first fill. `maxSpreadBps` defaults to 100; with no `limitPrice` the limit is 10% from the current price (`limitPrice: null` for none) |
 | POST | `/dca/tx/create` | Unsigned approve + createOrder (`{ owner, side, amount, slices, intervalSec, ... }`) |
 | POST | `/dca/tx/execute` · `/dca/tx/cancel` · `/dca/tx/close-expired` | Unsigned tx (`{ id }`); 409 while a fill would be held, the order is closed, or it has not expired |
 | POST | `/dca/tx/pause` · `/dca/tx/resume` | Unsigned tx (`{ id }`); 409 if already in that state |

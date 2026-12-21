@@ -5,8 +5,10 @@ swaps that push **with** a confirmed trend; a DCA order can wait those moments o
 on the other side of them, and still finish on time.
 
 It ships as one new periphery contract plus tooling. **The hook, the Lens and the pool are not
-changed**: PoincareDCA only reads their public views and trades through the canonical v4 router,
-like any other user.
+changed**: PoincareDCA only reads their public views and trades through a public swap router, like any
+other user. New deployments use PoincareRouter (`src/periphery/PoincareRouter.sol`, deployed first by
+`script/DeployPoincareRouter.s.sol`; `script/DeployPoincareDCA.s.sol` refuses any other router); the DCA calls only its single-pool
+`swapExactTokensForTokens`, the same function as hookmate's `IUniswapV4Router04`.
 
 | Piece | Where | What it does |
 |---|---|---|
@@ -31,11 +33,11 @@ minimum slice 1 USDC / 0.0005 WETH. The SDK ships this address as its default;
 | `amountIn` | Total budget in the input token, escrowed at creation |
 | `slices`, `interval` | Planned fills, one per `interval` seconds (≥ 60) |
 | `startTime`, `deadline` | First slot opens at `startTime` (0 = now); nothing fills after `deadline`. Every planned slot must open strictly before the deadline; the default (`start + slices × interval`) gives the last slice a full interval |
-| `maxSpreadBps` | Skip the slot while the spread on the order's side is above this. `0` = never pay the trend spread; `10000` = no cap |
+| `maxSpreadBps` | Skip the slot while the spread on the order's side is above this. `0` = never pay the trend spread; `10000` = no cap. SDK default 100 (1%), see *Cross-block pushes* |
 | `pauseOnTrend` | Hold while the detected trend runs **with** the order's side (the side the hook charges once its spread ramps); resume when it ends |
 | `catchUp` | After skipped slots, later slices grow to spread what is left over the slots left, so the order still completes by the deadline |
-| `minPriceWad` | Limit: output per 1 input, WAD. The SDK converts a USDC-per-WETH price (max for a buy, min for a sell) |
-| `maxSlippageBps` | Bound vs the Lens quote taken in the same transaction and, in v2, vs the price the block opened at (`10000` turns both off) |
+| `minPriceWad` | Limit: output per 1 input, WAD. The SDK converts a USDC-per-WETH price (max for a buy, min for a sell); given the current price and no limit, it sets one 10% from it |
+| `maxSlippageBps` | Bound vs a move made earlier in the slice's **own** block (v2) and vs the pool's current mid net of fee and spread (v3). Not a bound on a move made in an earlier block (`10000` turns both off) |
 | `recipient` | Receives every fill (default: the owner) |
 
 ### What a slice checks, in order
@@ -108,7 +110,59 @@ a fork. v2 changes the contract (the live one at `0x1E2a…e50a` is still v1):
 | **Edit spacing** | After `editOrder`, the first fill waits 60 s after the last one (`lastFillAt(id)`) | an edit restarted the slot count, so an owner could fill twice in a minute |
 
 A multi-block push is outside the opening-price guard: the order's limit price (the app sets one
-15% from the current price when none is typed) and the keeper's own price guard cover that.
+10% from the current price when none is typed) and its spread cap cover that; the keeper's own
+price guard helps only when the allowlisted keeper sends the slice.
+
+### Cross-block pushes and the defaults (battle test, 2026-12-21)
+
+The battle test (`analysis/simulation/mc/RESULTS.md`, F-3) showed that this needs no keeper role:
+the slot times are public, so an attacker sells at the end of block N, the slice is the first
+swap of N+1 (so the opening-price guard has nothing to compare, and the v3 mid guard measures
+against the pushed mid), and the attacker buys back after it. With the SDK's old defaults (no
+limit, no spread cap) a push of 10% of the reserve took 2,165 bps of a slice and the attacker kept +626 bps of it
+(`test/attack/R1R7CrossBlockDCA.t.sol`). A push that arms the detector raises the spread on the
+order's side, so a spread cap holds the slice: with a 2% cap a push that armed a 1.33% spread
+still got through (234 bps lost, attacker +74 bps of the slice); with a 1% cap it was held, and
+the worst case was a push too small to arm the detector (41 bps, attacker +32 bps), below the
+default 50 bps slippage. With a limit 1% from the open price the attacker's gain is bounded by
+that 1%. In the Monte Carlo family S7 the cross-block shortfall was p95 857 bps with neither
+bound, p95 138–243 bps with a cap of 0.5% or 2%, and p95 166 bps with a limit 1–10% from market.
+
+So the SDK, the API, the MCP server and the app now set both by default:
+
+- `maxSpreadBps` defaults to `DEFAULT_MAX_SPREAD_BPS` = 100. The spread is 0 outside a trend, so
+  the cap holds nothing in a calm market. In S4's honest trends the spread on the trend side was
+  above 1% in 66% of samples and above 2% in 61%, so 1% holds a slice only slightly more often
+  than 2% while it stops the armed push that 2% lets through; held slices wait and catch-up fills
+  make them up. The "Always fill" preset uses it too. Pass `10000` to remove it. The cap is not a
+  hard bound: a push too small to arm the detector, or one after the detector was blunted (F-1),
+  passes it. The limit is the hard bound.
+- With a `referencePrice` (the API, the MCP server and `client.dca.create` read the pool price
+  for you) and no `limitPrice`, the limit is `DEFAULT_LIMIT_TOLERANCE_BPS` = 1,000 (10%) from it:
+  about two standard deviations of a three-day ETH move, so ordinary plans are not stalled by
+  drift. The limit is fixed when the order is made: a long plan in a trending market can reach it
+  and then waits (`below-limit`) until the price returns or the deadline refunds the rest; a short
+  TWAP should set a tighter one (`limitToleranceBps` or its own `limitPrice`). `limitPrice: null`
+  (SDK, API) / `"none"` (MCP) removes it.
+- The app always sends a limit (10% from today's price if the user types none) and a cap: its
+  default "Spread guard" preset uses `maxSpreadBps` 0, and "Always fill" now uses 100.
+- `isUnprotectedAcrossBlocks(params)` flags an order with neither bound.
+
+The contract itself does not refuse such an order. It has no oracle, so it cannot tell a sensible
+limit from a meaningless one, and a cap of 9,999 would pass any check on `10000` while protecting
+nothing (κ is capped at 5% on the main pool, 10% on launch pools); the check would give integrators false assurance and break every
+existing integration that sets "no cap". The defaults live where the price is known.
+
+**Recipient the token blacklists (F-4).** If the input or output token blacklists the order's
+recipient (USDC-style), `canExecute` still reads `Ready`, but every `executeSlice` reverts. Other
+orders are unaffected. The API keeper simulates each slice (`eth_call`) before sending it and
+skips one that would revert (`would-revert`), without spending gas or a slot of its per-pass cap;
+the order stays open until its owner cancels or its deadline refunds it. A keeper that batches
+slices without a per-slice try/catch would revert as a whole.
+
+**Paging (F-5).** `openOrders(offset, limit)` used to revert (Panic 0x11) for
+`limit = type(uint256).max` and an offset in [1, n); the page end now saturates at the list
+length (`test_openOrders_unboundedLimitSaturates`).
 
 **For integrators:** status code 11 is new and appended, so codes 0 to 10 keep their meaning; the
 SDK maps it to `"price-moved"`. The constructor gained two arguments

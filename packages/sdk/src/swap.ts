@@ -107,6 +107,12 @@ export function buildSwapTx(
  * Plan an exact-input swap: quote it through the Lens, set a slippage floor, and return the
  * unsigned transactions (an exact approve only when the allowance is short, then the swap).
  * Nothing is sent and no key is needed.
+ *
+ * The approve and the swap are two transactions, so if the swap is never sent or fails, the
+ * approval stays on `dep.router`. On PoincareRouter that is harmless (only the approver can spend
+ * it: the payer is always msg.sender). On hookmate's V4Router a leftover approval can be spent
+ * by anyone through a non-canonical `swap(bytes,uint256)` call (finding F-2), so on a deployment
+ * still pointing at it, revoke a leftover approval (approve 0).
  */
 export async function planSwap(
   client: PublicClient,

@@ -676,15 +676,20 @@ curl -s "${API_BASE}/lp/remove/build?owner=0xYourWallet&percent=50"`} />
         <H2>How a slice fills</H2>
         <P>
           A keeper submits each slice; the contract re-checks the order's rules in the same transaction, quotes with the Lens
-          and swaps through the canonical v4 router, and the output goes straight to the order's recipient. A keeper can
+          and swaps through PoincareRouter, a minimal v4 router whose payer is always the caller, and the output goes straight to the order's recipient. A keeper can
           only fill a slice the rules allow, and the owner can always fill their own.
         </P>
         <H2>Protections</H2>
         <Table head={["Preset", "maxSpreadBps", "pauseOnTrend", "Behaviour"]} rows={[
           ["Spread guard (default)", "0", "false", "Never pays the spread: a slice that would pay it waits, and later slices catch up"],
           ["Trend pause", "0", "true", "Also waits while a trend runs with the order's side, before any spread is charged"],
-          ["Always fill", "10000", "false", "Fills every slot whatever the spread, like a plain exchange DCA"],
+          ["Always fill", "100", "false", "Fills through an ordinary trend, like a plain exchange DCA; waits while the spread passes 1%, which is also what a pushed pool looks like"],
         ]} />
+        <P>
+          {mono("maxSlippageBps")} covers a move inside the slice's own block, not a pool pushed in the block before a slot.
+          Only the limit price and the spread cap bound that, so the SDK defaults {mono("maxSpreadBps")} to 100 and, given the
+          current price, sets a limit 10% from it ({mono("limitPrice: null")} and {mono("maxSpreadBps: 10000")} opt out).
+        </P>
         <H2>Schedule and catch-up</H2>
         <P>
           Slot <i>n</i> opens at {mono("startTime + n × interval")}. Only slots that open <B>strictly before</B> the deadline
@@ -1019,7 +1024,7 @@ const run = await pass();
           ["Hook", CONTRACTS.hook],
           ["Lens (quotes)", CONTRACTS.lens],
           ["PoincareDCA", CONTRACTS.dca],
-          ["v4 router", CONTRACTS.router],
+          ["Router (PoincareRouter)", CONTRACTS.router],
           ["WETH (currency0)", CONTRACTS.weth],
           ["USDC (currency1)", CONTRACTS.usdc],
         ] as const).map(([k, v]) => [k, <AddressLink key={k} address={v} />])} />

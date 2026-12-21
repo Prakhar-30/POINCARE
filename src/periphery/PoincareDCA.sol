@@ -31,8 +31,12 @@ import {AsymmetricCurve} from "../libraries/AsymmetricCurve.sol";
 ///         - `catchUp`       a slice after skipped slots grows to spread what is left over the
 ///                           slots left before the deadline, so the order still completes.
 ///         - `minPriceWad`   a limit price: out-token per in-token, WAD.
-///         - `maxSlippageBps` bounds the fill against the price the block opened at (v2) and,
-///                           since v3, against the pool's mid net of the fee and spread (below).
+///         - `maxSlippageBps` bounds a move made earlier in the slice's OWN block (v2) and the
+///                           fill against the pool's CURRENT mid net of the fee and spread (v3,
+///                           below). It does not bound a move made in an earlier block: a pool
+///                           pushed at the end of block N and filled first in N+1 passes both
+///                           checks. Across blocks only `minPriceWad` and `maxSpreadBps` bound
+///                           the fill, so set at least one of them (the SDK and the app do).
 ///         - `deadline`      hard stop; whatever is unfilled after it goes back to the owner.
 ///
 ///         v2 (after the attack simulation):
@@ -121,7 +125,7 @@ contract PoincareDCA is Ownable2Step, ReentrancyGuard {
         uint16 maxSpreadBps; //  10_000 = no cap
         bool pauseOnTrend;
         bool catchUp;
-        uint16 maxSlippageBps; // vs the block-open mid and the fair fill; 10_000 = no bound
+        uint16 maxSlippageBps; // vs a same-block move and the current fair fill; 10_000 = no bound
         uint256 minPriceWad; //  min out per 1 in, WAD; 0 = no limit
         address recipient; //    receives every fill; 0 = the owner
     }
@@ -421,11 +425,12 @@ contract PoincareDCA is Ownable2Step, ReentrancyGuard {
         return _open.length;
     }
 
-    /// @notice A page of open order ids, for keepers.
+    /// @notice A page of open order ids, for keepers. A `limit` past the end (type(uint256).max
+    ///         included) returns the rest of the list.
     function openOrders(uint256 offset, uint256 limit) external view returns (uint256[] memory ids) {
         uint256 n = _open.length;
         if (offset >= n) return new uint256[](0);
-        uint256 end = offset + limit > n ? n : offset + limit;
+        uint256 end = limit > n - offset ? n : offset + limit; // no offset + limit overflow
         ids = new uint256[](end - offset);
         for (uint256 i = offset; i < end; i++) ids[i - offset] = _open[i];
     }
