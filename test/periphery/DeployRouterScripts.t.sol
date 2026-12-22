@@ -6,8 +6,7 @@ import {PoincareRouter} from "../../src/periphery/PoincareRouter.sol";
 import {DeployPoincareRouter, PoincareRouterLookup} from "../../script/DeployPoincareRouter.s.sol";
 import {AttackBase} from "../attack/AttackBase.sol";
 
-/// @dev The lookup DeployPoincareDCA inherits (that script itself only compiles under the deploy
-///      profile, so the default suite tests the lookup through this wrapper).
+/// @dev Exposes the internal lookup DeployPoincareDCA inherits.
 contract ExposedRouterLookup is PoincareRouterLookup {
     function lookup(string memory network, IPoolManager pm) external returns (address) {
         return _poincareRouter(network, pm);

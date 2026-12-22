@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.26;
 
+import {Create2} from "@openzeppelin/contracts/utils/Create2.sol";
 import {MockERC20} from "solmate/src/test/utils/mocks/MockERC20.sol";
 import {PoolKey} from "@uniswap/v4-core/src/types/PoolKey.sol";
 import {Currency} from "@uniswap/v4-core/src/types/Currency.sol";
@@ -47,11 +48,13 @@ contract R4R8LaunchTest is PoincareTestBase {
         factory.setQuote(Currency.wrap(address(quoteTok)), true);
     }
 
+    /// @dev Create2, not vm.computeCreate2Address: the cheatcode leaves memory behind on every try,
+    ///      and a test with many launches then hits the gas cap.
     function _salt(address t, Currency q) internal view returns (bytes32 s) {
         bytes32 h = factory.initCodeHash(t, q);
         for (uint256 i;; ++i) {
             s = bytes32(i);
-            if (uint160(vm.computeCreate2Address(s, h, address(factory))) & Hooks.ALL_HOOK_MASK == LFLAGS) return s;
+            if (uint160(Create2.computeAddress(s, h, address(factory))) & Hooks.ALL_HOOK_MASK == LFLAGS) return s;
         }
     }
 

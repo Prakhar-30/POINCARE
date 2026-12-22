@@ -121,6 +121,8 @@ contract R9DirectCallbacksTest is AttackBase {
             k.currency1 = x1;
         }
         vm.assume(!(fee == LPFeeLibrary.DYNAMIC_FEE_FLAG && spacing == 60 && !otherTokens));
+        // v4 skips a hook's callbacks when the hook is the caller; this hook never calls initialize.
+        vm.assume(initer != address(hook));
         vm.prank(initer);
         vm.expectRevert();
         poolManager.initialize(k, Constants.SQRT_PRICE_1_1);
