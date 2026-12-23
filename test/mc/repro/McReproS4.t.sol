@@ -54,7 +54,8 @@ contract McReproS4Test is McS4SigmaTest {
     }
 
     /// @notice OPEN on the launch config: the run gate does not touch it (the gate was not what
-    ///         shut; sigma-hat was). Same saving as before the fix, 0.477 ETH.
+    ///         shut; sigma-hat was). Same saving as before the fix, 0.477 ETH. `McF1Bound.t.sol` pins
+    ///         what it can cost the LPs.
     function test_REPRO_S4_chopBluntsDetector_C2() public {
         R memory r = _case(1, 1, true, 26, 40, 31, 11, 1118);
         assertGt(r.costH - r.costA, 0, "F-1 still open on the launch config");

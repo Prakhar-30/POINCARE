@@ -738,9 +738,8 @@ attacker.
 **F-1 is still open on the launch setting.** The gate was not what shut there, so its numbers are
 unchanged (p95 118.3 / 49.8 bps; the replay still saves 0.477 ETH). Damping σ̂'s rise was tried and
 not shipped: any asymmetric update biases σ̂ low in ordinary noise (in the replay the honest σ̂ at
-the trade fell to about a quarter), which moves every σ-scaled threshold the launch backtest chose,
-so it needs that backtest re-run. Until then, size limits on launch pools and the 1% flat fee are
-what bound it.
+the trade fell to about a quarter), which moves every σ-scaled threshold the launch backtest chose.
+See *F-1 again* below for why no change to the detector closes it, and for what bounds it.
 
 A second attempt (2026-12-21) was also not shipped: a slow σ̂ (EW mean of the same clipped |r|,
 decay 0.99) capping only the divisor at 2x its value, leaving σ̂, the fee, the clip and D as they
@@ -750,7 +749,7 @@ the S4 C2 inflation p95 at 1 s blocks from 118.3 to 37.1 bps of TVL, but at 2 s 
 on a new pool the slow σ̂ starts at 0, so for about the first 170 samples the divisor is lower and
 the launch replay charged uninformed orders more (median +5% to +9% against the chosen variant;
 equal or better LP value at matched cost). In steady i.i.d. noise through a 1% fee pool the
-divisor moved −0.5% (a 1.5x cap: −15%; a 3x cap no longer closed the replay). F-1 stays open here.
+divisor moved −0.5% (a 1.5x cap: −15%; a 3x cap no longer closed the replay).
 
 Cost: S3 fake-trend farming on the launch setting got one episode of 57 better for the attacker
 (+46.8 → +53.6 bps); its p95 is unchanged and the other changed episodes moved against the
@@ -766,6 +765,48 @@ Tests: the three C1 replays in `test/mc/repro/McReproS4.t.sol` (`FOUNDRY_PROFILE
 the gate off and pass with it on; the C2 replay still asserts the open saving. `V2Hardening`
 adds the constructor bound, and its "every v2 control off" config also turns the gate off. Runtime
 size (deploy profile): 21,962 bytes, +451, 2,614 under EIP-170.
+
+### F-1 again (2026-12-23): what cannot be closed, and what bounds it
+
+**Launch setting.** Its detector reads a move in units of the pool's own recent volatility. Chop
+raises that volatility, and from the pool's own prices alone chop looks the same as a pool that
+really is that volatile. Every change tried therefore either leaves the attack or charges ordinary
+traders for ordinary volatility (`analysis/simulation/mc/f1_designs.cpp`, a model that reproduces
+the on-chain replay; trader cost is on the 60 real launches against the shipped setting, the saving
+is the S4 draw's p95 at 1 s / 2 s blocks, in bps of TVL):
+
+| Change | Trader cost at 0.25% / 1% / 4% flow | Attacker's saving, p95 |
+|---|---|---|
+| As shipped | 0 | 111 / 70 |
+| Slow σ̂ caps the divisor (window 2,000, 1.5x) | +3.2% / +2.2% / +1.1% | 107 / 69 |
+| A one-way run of 8 samples opens the full spread | +0.3% / 0 / 0 | 104 / 70 |
+| A one-way run counts from 4 samples | +15% / +16% / +10% | 98 / 70 |
+| Always read the market as calm | +167% / +281% / +445% | 43 / 37 |
+
+The slow σ̂ has a second problem: dust swaps pull it down, and once they stop ordinary traders pay
+more (141 → 376 bps in the model) until it recovers. None of these was shipped.
+
+What bounds F-1 is the spread itself. The most a chop can do is switch the spread off, so the LPs
+end no worse than in the same pool with no spread, which for a launch pool is a plain 1% pool.
+`test/mc/repro/McF1Bound.t.sol` checks that on the contract: chop of 2–120 blocks up to ±4%, trades
+up to 30% of the reserve, trends both ways, 1 s and 2 s blocks, with and without other flow and
+counter-trades (3,000 attacks, none more than 1 bp of TVL below). It also needs a trader who expects
+the trend, and that trader does better without chop: in the replay the chop saves 0.49 ETH, buying
+at the trend's first block saves 1.05 ETH. There is no trade-size limit in the contracts; an earlier
+version of this section said there was.
+
+**Main setting: the run gate can be bypassed.** Chop alone does not pay, as measured above. But one
+small counter-trade every fourth block of the trend restarts the count of four, so after a chop the
+gate stays shut: 24 blocks of ±3.5%, then a 29%-of-reserve buy 16 blocks into a 0.22%/s trend, saves
+82 bps of TVL (final positions equal, counter-trades included). The attacker must land last in those
+blocks. The same bound holds (3,000 attacks with chop up to ±15%), and buying early again costs less.
+`test_F1_open_mainChopPaysWithCounterTrades` asserts the open saving and fails once it is closed.
+
+A fix is ready but not applied, since it changes main-pool pricing
+(`analysis/simulation/mc/F1_main_gate_NOT_APPLIED.patch`): clear a side's count only when that
+side's evidence is back at zero. The same attack then loses 70 bps. Cost: four-year LP value +1 bp,
+flow retained 27.0% instead of 27.4%, spread on in 6,986 bars instead of 6,891; in a model of 1 s
+blocks ordinary traders pay 6 to 8 bps more. The full default suite (505 tests) passes with it.
 
 ## Swap router (F-2, 2026-12-21)
 

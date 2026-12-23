@@ -32,7 +32,8 @@ library PoincareLaunchConfig {
         c.lpLockBlocks = 10; // as deployed
         // v4 (2026-12 battle test, F-1): as deployed, a run of four samples beyond the slack passes
         // the efficiency gate. This does NOT close F-1 here: chop also lifts sigma, which shrinks
-        // the trend's evidence in sigma units (SECURITY.md, "Battle test (2026-12)").
+        // the trend's evidence in sigma units. At worst the spread is off for that trade and the
+        // pool earns what a plain 1% pool would (SECURITY.md, "F-1 again").
         c.runGate = 4;
     }
 }
