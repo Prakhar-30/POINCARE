@@ -167,9 +167,9 @@ contract DeployPoincareUnichain is Script {
 
     // v4 (2026-12 battle test, F-1). Chop before a trend filled the total variation the
     // efficiency gate divides by, so 14 blocks into a 0.22%/s trend the buyers' spread was still
-    // 0 (honest: 3.5%). RUN_GATE 4: once a side's evidence has grown 4 samples in a row (each
-    // return beyond the slack), that side passes the gate whatever came before. In noise a run
-    // that long needs four 0.1% moves the same way in a row, which 1-2 s blocks almost never show.
+    // 0 (honest: 3.5%). RUN_GATE 4: once a side's evidence has grown in 4 samples (each
+    // return beyond the slack) without falling back to zero, that side passes the gate whatever
+    // came before.
     uint256 constant RUN_GATE = 4;
 
     // v3 protocol revenue (extensively tested): 0.3% of the spread and none of the vol

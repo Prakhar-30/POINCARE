@@ -722,9 +722,9 @@ lifts σ̂, which shrinks the trend's evidence in σ units: 0.477 ETH. The chop 
 nobody arbitrages it.
 
 v4 adds one constructor immutable, `runGate`, off at 0 (exactly v3). It is 4 in the deploy script
-and in the launch setting. A side whose CUSUM increment beat the slack 4 samples in a row passes
-the gate whatever came before (`PoincareHook._nextRun`, `_live`; two `uint8` counters in slot 3's
-free 16 bits; the constructor refuses a gate above 255). Chop cannot build such a run, and a
+and in the launch setting. A side whose CUSUM increment beat the slack in 4 samples passes
+the gate whatever came before (first counted strictly in a row; see *F-1 again* for why not now) (`PoincareHook._nextRun`, `_live`; two `uint8` counters in slot 3's
+free 16 bits; the constructor refuses a gate above 255). The gate adds no evidence, and a
 monotone push from a calm pool already passed on D, so this only matters where earlier variation
 would have kept the gate shut.
 
@@ -763,8 +763,8 @@ retained is 27.4% instead of 27.5%. Four-hour bars make a run of four far more c
 
 Tests: the three C1 replays in `test/mc/repro/McReproS4.t.sol` (`FOUNDRY_PROFILE=mc`) fail with
 the gate off and pass with it on; the C2 replay still asserts the open saving. `V2Hardening`
-adds the constructor bound, and its "every v2 control off" config also turns the gate off. Runtime
-size (deploy profile): 21,962 bytes, +451, 2,614 under EIP-170.
+adds the constructor bound, and its "every v2 control off" config also turns the gate off. The
+numbers in this section are for the first version of the gate.
 
 ### F-1 again (2026-12-23): what cannot be closed, and what bounds it
 
@@ -795,18 +795,27 @@ the trend, and that trader does better without chop: in the replay the chop save
 at the trend's first block saves 1.05 ETH. There is no trade-size limit in the contracts; an earlier
 version of this section said there was.
 
-**Main setting: the run gate can be bypassed.** Chop alone does not pay, as measured above. But one
-small counter-trade every fourth block of the trend restarts the count of four, so after a chop the
-gate stays shut: 24 blocks of ±3.5%, then a 29%-of-reserve buy 16 blocks into a 0.22%/s trend, saves
-82 bps of TVL (final positions equal, counter-trades included). The attacker must land last in those
-blocks. The same bound holds (3,000 attacks with chop up to ±15%), and buying early again costs less.
-`test_F1_open_mainChopPaysWithCounterTrades` asserts the open saving and fails once it is closed.
+**Main setting: a bypass, found and fixed.** The first run gate counted samples strictly in a row,
+so one small counter-trade every fourth block of the trend restarted the count, and after a chop the
+gate stayed shut: 24 blocks of ±3.5%, then a 29%-of-reserve buy 16 blocks into a 0.22%/s trend,
+saved 82 bps of TVL (final positions equal, counter-trades included). The count now lasts as long as
+that side's evidence: it is cleared only when the CUSUM is back at zero. The same attack loses
+70 bps, and no counter-trade size or spacing tried (0.05% to 3%, every 2 to 6 blocks) paid. The
+bound above holds here too (3,000 attacks, chop up to ±15%).
 
-A fix is ready but not applied, since it changes main-pool pricing
-(`analysis/simulation/mc/F1_main_gate_NOT_APPLIED.patch`): clear a side's count only when that
-side's evidence is back at zero. The same attack then loses 70 bps. Cost: four-year LP value +1 bp,
-flow retained 27.0% instead of 27.4%, spread on in 6,986 bars instead of 6,891; in a model of 1 s
-blocks ordinary traders pay 6 to 8 bps more. The full default suite (505 tests) passes with it.
+Checked before and after on identical draws (1,000 S3 and 1,000 S4 episodes, all configs): in no
+family did the attacker's p95 or best case improve; on launch pools the mean chop saving at 1 s
+rose from 4.8 to 7.8 bps of TVL. Remaining savings on C1 are trades in the first samples of a trend.
+
+Cost against the first version of the gate: over four years LP value +1 bp (+15 bps against the gate
+off; by year +2, 0, +10, −13), flow retained 27.0% instead of 27.4%, spread on in 6,986 bars instead
+of 6,891. In a model of 1 s blocks ordinary traders on the main setting pay 6 to 8 bps more. The
+launch replay moved by +0.15% to +0.33% in trader cost and +2 to +7 bps in LP value (means over 60
+launches). Runtime size: 22,011 bytes, 2,565 under EIP-170.
+
+Tests: `test_runGate_counterTradesDoNotRestartTheRun` (`V2Hardening`, default suite) and
+`test_F1_mainChopWithCounterTradesDoesNotPay` (`McF1Bound`, mc profile) fail on the first version and
+pass now.
 
 ## Swap router (F-2, 2026-12-21)
 
@@ -852,7 +861,7 @@ should be revoked. Move the testnet to a PoincareRouter on the next redeploy.
 
 ## Existing coverage
 
-388 passing Foundry tests in the default suite: unit, fuzz, invariant (solvency, no value creation; 4 invariants x 128k randomized calls in each of two flavours, 0 reverts), adversarial manipulation simulations (fake-trend attacks must cost more than the spread advantage returns), both regression suites above, the DCA suite, and the v2 suites: `test/V2Hardening.t.sol` (20), `test/dca/PoincareDCAV2.t.sol` (12), three v2 pins in `DeployedConfig.t.sol`, and a v2 invariant flavour (5 invariants x 128k calls, 0 reverts). The 275 tests that existed before v2 all still pass; three were adjusted for it: one config pin renamed (`test_riseRateNeverBinds`), the DCA constructor's two new minimums (passed as 0), and one DCA edit test that now asserts the post-edit spacing. v3 adds 23: `test/V3RevenueAndPause.t.sol` (9), `test/GovernanceSetup.t.sol` (4), three DCA lock tests, two curve fuzz tests for the spread amount, a revenue-on gas measurement, and a revenue invariant flavour (4 invariants x 128k calls with both shares at the 25% cap and collections mixed in, 0 reverts). The launch setting (`src/periphery/PoincareLaunchConfig.sol`) adds 8: the manipulation suite re-run on it (3), its pin to the backtest variant, and the four launch-replay parts, which pass without running unless `POINCARE_LAUNCH=1`. The launch factory adds 12 (*Launch pools*), and the 2026-12 security review 19 more: the attack campaign, the pre-arm P&L, and a regression test for each fixed finding and lead. The post-review audit adds 7 in `test/dca/PoincareDCAV3Audit.t.sol` and a fall-rate case in `test/V2Hardening.t.sol`; the DCA suite's pool is seeded at 1,000 : 1,000 so its slices are a realistic share of the pool. Every earlier test still passes; the edits they needed are mechanical: the hook's constructor takes an owner, the priced curve functions return one more value, and the invariant suite now checks claims against a ledger that includes collections. The fork simulations (including quote-versus-execution through the canonical router, `FOUNDRY_PROFILE=fork`) need a Sepolia RPC and run separately.
+506 passing Foundry tests in the default suite (2026-12-23). The breakdown below was written at 388: unit, fuzz, invariant (solvency, no value creation; 4 invariants x 128k randomized calls in each of two flavours, 0 reverts), adversarial manipulation simulations (fake-trend attacks must cost more than the spread advantage returns), both regression suites above, the DCA suite, and the v2 suites: `test/V2Hardening.t.sol` (20), `test/dca/PoincareDCAV2.t.sol` (12), three v2 pins in `DeployedConfig.t.sol`, and a v2 invariant flavour (5 invariants x 128k calls, 0 reverts). The 275 tests that existed before v2 all still pass; three were adjusted for it: one config pin renamed (`test_riseRateNeverBinds`), the DCA constructor's two new minimums (passed as 0), and one DCA edit test that now asserts the post-edit spacing. v3 adds 23: `test/V3RevenueAndPause.t.sol` (9), `test/GovernanceSetup.t.sol` (4), three DCA lock tests, two curve fuzz tests for the spread amount, a revenue-on gas measurement, and a revenue invariant flavour (4 invariants x 128k calls with both shares at the 25% cap and collections mixed in, 0 reverts). The launch setting (`src/periphery/PoincareLaunchConfig.sol`) adds 8: the manipulation suite re-run on it (3), its pin to the backtest variant, and the four launch-replay parts, which pass without running unless `POINCARE_LAUNCH=1`. The launch factory adds 12 (*Launch pools*), and the 2026-12 security review 19 more: the attack campaign, the pre-arm P&L, and a regression test for each fixed finding and lead. The post-review audit adds 7 in `test/dca/PoincareDCAV3Audit.t.sol` and a fall-rate case in `test/V2Hardening.t.sol`; the DCA suite's pool is seeded at 1,000 : 1,000 so its slices are a realistic share of the pool. Every earlier test still passes; the edits they needed are mechanical: the hook's constructor takes an owner, the priced curve functions return one more value, and the invariant suite now checks claims against a ledger that includes collections. The fork simulations (including quote-versus-execution through the canonical router, `FOUNDRY_PROFILE=fork`) need a Sepolia RPC and run separately.
 
 ## Deployment
 

@@ -77,7 +77,7 @@ struct PoincareConfig {
     uint256 lpLockBlocks; // blocks freshly minted LP shares stay locked; 0 = no lock (v1)
     bool flipGuard; // one kappa per side, so no kappa is ever relabelled (SFS-Labs N-1; v3)
     // v4 (2026-12 battle test, F-1; appended; off at 0)
-    uint256 runGate; // a side whose evidence grew this many samples in a row passes the D gate; 0 = off
+    uint256 runGate; // a side whose live evidence grew in this many samples passes the D gate; 0 = off
 }
 
 /// @title PoincareHook - adaptive custom-curve hook
@@ -184,7 +184,8 @@ contract PoincareHook is BaseCustomCurve, ERC20, Ownable2Step {
     uint256 public immutable dMaxDown;
     uint256 public immutable feeFloor;
     uint256 public immutable lpLockBlocks;
-    /// @notice v4 (F-1): samples in a row a side's evidence must grow to pass the D gate; 0 = off.
+    /// @notice v4 (F-1): samples in which a side's evidence must grow, since it was last zero, to
+    ///         pass the D gate; 0 = off.
     uint256 public immutable runGate;
     bool public immutable flipGuard;
 
@@ -222,7 +223,7 @@ contract PoincareHook is BaseCustomCurve, ERC20, Ownable2Step {
     uint16 public protocolSpreadShareBps;
     uint16 public protocolFeeShareBps;
     bool public paused;
-    // v4 (F-1): samples in a row each side's evidence grew, saturating at 255. The 16 bits that
+    // v4 (F-1): samples each side's evidence grew since it was last zero, up to 255. The 16 bits that
     // were free in slot 3.
     uint8 private _runUp;
     uint8 private _runDown; // slot 3
@@ -289,7 +290,7 @@ contract PoincareHook is BaseCustomCurve, ERC20, Ownable2Step {
         uint256 mid; // the same mid at MID_SCALE resolution, which the detector runs on
         uint256 kappaUp; // the spread each side pays (see `_spreadGiven`)
         uint256 kappaDown;
-        uint256 runUp; // v4: samples in a row the up / down evidence grew
+        uint256 runUp; // v4: samples the up / down evidence grew since it was last zero
         uint256 runDown;
     }
 
@@ -656,13 +657,13 @@ contract PoincareHook is BaseCustomCurve, ERC20, Ownable2Step {
         // Directional-efficiency gate: asymmetry engages only if the move is genuinely
         // directional; otherwise feed zero evidence so kappa ramps back down.
         bool live = s.d >= dFloor;
-        // v4 (F-1): a run of samples that each grew one side's evidence (inc beyond the slack)
-        // passes the gate for that side even when earlier chop still fills the total variation.
-        // Chop cannot build such a run, and a monotone push already passes the gate on D, so no
-        // fake trend gets cheaper; what changes is that stale variation can no longer veto a fresh
-        // trend.
-        s.runUp = _nextRun(s.runUp, inc > k);
-        s.runDown = _nextRun(s.runDown, -inc > k);
+        // v4 (F-1): enough samples that grew one side's evidence (inc beyond the slack) pass the
+        // gate for that side even when earlier chop still fills the total variation. The count
+        // lasts as long as the evidence does, so a small counter-trade cannot restart it. The gate
+        // adds no evidence of its own: the spread still needs the CUSUM beyond h, so all that
+        // changes is that stale variation can no longer veto a fresh trend.
+        s.runUp = cs.sPos == 0 ? 0 : _nextRun(s.runUp, inc > k);
+        s.runDown = cs.sNeg == 0 ? 0 : _nextRun(s.runDown, -inc > k);
 
         if (flipGuard) {
             // v3 (audit, 2026-12): one kappa per side, each fed only by its own side's evidence
@@ -690,13 +691,13 @@ contract PoincareHook is BaseCustomCurve, ERC20, Ownable2Step {
     }
 
     /// @dev v4 (F-1): the run counter after one sample: +1 (saturating at 255) if the side's
-    ///      evidence grew, else 0.
+    ///      evidence grew. The caller clears it once that evidence is gone, so one small
+    ///      counter-trade does not restart the count.
     function _nextRun(uint256 run, bool grew) private pure returns (uint256) {
-        if (!grew) return 0;
-        return run < type(uint8).max ? run + 1 : run;
+        return grew && run < type(uint8).max ? run + 1 : run;
     }
 
-    /// @dev v4 (F-1): a side passes the gate on D, or on a run of `runGate` samples (when set).
+    /// @dev v4 (F-1): a side passes the gate on D, or on `runGate` such samples (when set).
     function _live(bool dOpen, uint256 run) private view returns (bool) {
         return dOpen || (runGate != 0 && run >= runGate);
     }

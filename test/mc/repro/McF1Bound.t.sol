@@ -8,10 +8,10 @@ import {PoincareLaunchConfig} from "../../../src/periphery/PoincareLaunchConfig.
 import {McEcon} from "../McEcon.sol";
 
 /// @title What F-1 can still cost
-/// @notice Chop before a trend can switch the spread off for a trade: on the launch config by itself,
-///         on the main one only together with counter-trades during the trend (SECURITY.md). These
-///         tests pin the worst case: the LPs end no worse than in the same pool with no spread at
-///         all, and a trader who expects the trend does better by buying at its first block.
+/// @notice Chop before a trend can still switch the launch config's spread off for a trade
+///         (SECURITY.md). These tests pin the worst case, on both configs: the LPs end no worse
+///         than in the same pool with no spread at all, and a trader who expects the trend does
+///         better by buying at its first block.
 contract McF1BoundTest is McEcon {
     struct Attack {
         bool up;
@@ -74,9 +74,9 @@ contract McF1BoundTest is McEcon {
         assertGe(lp + tvl / 10_000, lpNoSpread, "F-1 cost the LPs more than the spread itself");
     }
 
-    /// @notice OPEN on the main config: chop alone does not pay (the run gate), but one small
-    ///         counter-trade every fourth block of the trend resets the run and the gate stays shut.
-    function test_F1_open_mainChopPaysWithCounterTrades() public {
+    /// @notice Regression on the main config: chop plus one small counter-trade every fourth block
+    ///         of the trend used to restart the run count and save 82 bps of TVL. Now it loses.
+    function test_F1_mainChopWithCounterTradesDoesNotPay() public {
         _episode(1, 1 << main);
         Attack memory a = Attack(true, false, 24, 354, 22, 16, 16, 2_907, 0);
         (int256 chop,, uint256 tvl) = _run(main, 1, a);
@@ -90,7 +90,7 @@ contract McF1BoundTest is McEcon {
         console2.log("chop + counter-trades save, bps of TVL x100");
         console2.logInt((honest - both) * 1e6 / int256(tvl));
         assertLe(honest, chop, "chop alone must not pay on the main config");
-        assertGt(honest, both, "F-1 closed on the main config: update SECURITY.md");
+        assertLe(honest, both, "chop with counter-trades must not pay on the main config");
         assertGt(both, early, "chop should not beat simply buying early");
     }
 

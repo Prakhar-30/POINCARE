@@ -30,8 +30,8 @@ library PoincareLaunchConfig {
         c.feeCap = 1e16; // flat 1%: floor == cap, no volatility term
         c.feeFloor = 1e16;
         c.lpLockBlocks = 10; // as deployed
-        // v4 (2026-12 battle test, F-1): as deployed, a run of four samples beyond the slack passes
-        // the efficiency gate. This does NOT close F-1 here: chop also lifts sigma, which shrinks
+        // v4 (2026-12 battle test, F-1): as deployed, four samples beyond the slack pass the
+        // efficiency gate. This does NOT close F-1 here: chop also lifts sigma, which shrinks
         // the trend's evidence in sigma units. At worst the spread is off for that trade and the
         // pool earns what a plain 1% pool would (SECURITY.md, "F-1 again").
         c.runGate = 4;

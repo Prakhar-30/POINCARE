@@ -558,9 +558,10 @@ contract GammaFourYearTest is Test {
         uint256 down = p.pDMaxDown == 0 ? p.pDMax : p.pDMaxDown;
         ControlLaw.Config memory law = ControlLaw.Config(h_, sm_, 0, p.pKappaMax, p.pDMax);
         bool live = d >= p.pDFloor;
-        // as in the hook (v4): a run of pRunGate samples beyond the slack passes the gate
-        p.runUp = r > k_ ? p.runUp + 1 : 0;
-        p.runDown = -r > k_ ? p.runDown + 1 : 0;
+        // as in the hook (v4): pRunGate samples beyond the slack pass the gate, counted for as long
+        // as that side has evidence
+        p.runUp = p.sPos == 0 ? 0 : r > k_ ? p.runUp + 1 : p.runUp;
+        p.runDown = p.sNeg == 0 ? 0 : -r > k_ ? p.runDown + 1 : p.runDown;
         if (p.flipGuard) {
             // as in the hook: each side steps its own kappa on its own evidence
             bool liveUp = live || (p.pRunGate != 0 && p.runUp >= p.pRunGate);

@@ -221,6 +221,24 @@ contract V2HardeningTest is PoincareTestBase {
         deployPoincare(c, 0x50F1, c0, c1);
     }
 
+    /// @dev v4 (F-1): after a chop, a small counter-trade every fourth block of the trend must not
+    ///      restart the run count and keep the gate shut.
+    function test_runGate_counterTradesDoNotRestartTheRun() public {
+        _pool(_deployedV2(), 0x50F2);
+        for (uint256 i; i < 24; i++) {
+            _trendBlock(i % 2 == 0, 350);
+        }
+        for (uint256 i = 1; i <= 12; i++) {
+            if (i % 4 == 0) _trendBlock(false, 5);
+            else _trendBlock(true, 30);
+        }
+        _next();
+        _touch();
+        assertLt(hook.directionalEfficiency(), hook.dFloor(), "D alone must still be blocked by the chop");
+        assertEq(uint8(hook.trend()), uint8(Cusum.Trend.Up), "trend up");
+        assertGt(hook.kappa(), 0, "the counter-trades kept the gate shut");
+    }
+
     /// @dev SFS-Labs N-1: a binding fall rate without the flip guard is exactly the case where
     ///      kappa built for one side could be relabelled onto the other. The constructor refuses it.
     function test_config_bindingFallRateNeedsFlipGuard() public {
