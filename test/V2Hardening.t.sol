@@ -221,10 +221,10 @@ contract V2HardeningTest is PoincareTestBase {
         deployPoincare(c, 0x50F1, c0, c1);
     }
 
-    /// @dev v4 (F-1): after a chop, a small counter-trade every fourth block of the trend must not
-    ///      restart the run count and keep the gate shut.
-    function test_runGate_counterTradesDoNotRestartTheRun() public {
-        _pool(_deployedV2(), 0x50F2);
+    /// @dev 24 blocks of +-1.75% chop, then a trend with a small counter-trade every fourth block.
+    ///      The chop keeps D under its floor, so only the run gate can open the spread.
+    function _chopThenTrend(PoincareConfig memory c, uint16 ns) internal {
+        _pool(c, ns);
         for (uint256 i; i < 24; i++) {
             _trendBlock(i % 2 == 0, 350);
         }
@@ -235,8 +235,89 @@ contract V2HardeningTest is PoincareTestBase {
         _next();
         _touch();
         assertLt(hook.directionalEfficiency(), hook.dFloor(), "D alone must still be blocked by the chop");
+    }
+
+    /// @dev v4 (F-1): the counter-trades must not restart the run count and keep the gate shut.
+    function test_runGate_counterTradesDoNotRestartTheRun() public {
+        _chopThenTrend(_deployedV2(), 0x50F2);
         assertEq(uint8(hook.trend()), uint8(Cusum.Trend.Up), "trend up");
         assertGt(hook.kappa(), 0, "the counter-trades kept the gate shut");
+    }
+
+    /// @dev v4: 0 turns the gate off, so the same history leaves the spread shut, as in v3.
+    function test_runGate_offAtZero() public {
+        PoincareConfig memory c = _deployedV2();
+        c.runGate = 0;
+        _chopThenTrend(c, 0x50F3);
+        assertEq(hook.kappa(), 0, "gate off, D under its floor: no spread");
+    }
+
+    /// @dev v4: with one shared kappa (no flip guard) the gate reads the dominant side's count.
+    function test_runGate_oneKappaMode() public {
+        PoincareConfig memory c = _deployedV2();
+        c.flipGuard = false;
+        c.dMaxDown = 0;
+        _chopThenTrend(c, 0x50F4);
+        assertEq(uint8(hook.trend()), uint8(Cusum.Trend.Up), "trend up");
+        assertGt(hook.kappa(), 0, "the up count must open the gate for the up side");
+    }
+
+    /// @dev v4: a long trend saturates the count at 255 instead of wrapping it back to 0.
+    function test_runGate_countSaturates() public {
+        _pool(_deployedV2(), 0x50F5);
+        for (uint256 i; i < 262; i++) {
+            _trendBlock(true, 30);
+        }
+        assertEq(hook.previewDetector().runUp, 255, "saturated");
+    }
+
+    // An independent model of the v4 gate: every block replays the whole return history.
+    int256[] private returnsSeen;
+    uint256 private modelUp;
+    uint256 private modelDown;
+
+    function testFuzz_runGate_matchesModel(uint256 seed) public {
+        PoincareConfig memory c = _deployedV2();
+        _pool(c, 0x50F6);
+        for (uint256 i; i < 40; i++) {
+            seed = uint256(keccak256(abi.encode(seed)));
+            _next();
+            _checkAgainstModel(hook.previewDetector(), c);
+            (uint256 r0, uint256 r1) = hook.reserves();
+            uint256 step = 1 + (seed >> 8) % ((seed >> 32) % 3 == 0 ? 400 : 40);
+            if (seed % 100 < 55) _swapIn(r1 * step / 20_000, false);
+            else _swapIn(r0 * step / 20_000, true);
+        }
+    }
+
+    function _checkAgainstModel(PoincareHook.DetectorSnap memory s, PoincareConfig memory c) internal {
+        if (!s.hasReturn) return;
+        returnsSeen.push(s.r);
+        bool open = s.d >= c.dFloor;
+        modelUp = _modelSide(1, modelUp, s.runUp, s.sPos, open, c);
+        modelDown = _modelSide(-1, modelDown, s.runDown, s.sNeg, open, c);
+        assertEq(s.kappaUp, modelUp, "kappaUp");
+        assertEq(s.kappaDown, modelDown, "kappaDown");
+    }
+
+    function _modelSide(int256 sign, uint256 kappa, uint256 run, int256 evidence, bool open, PoincareConfig memory c)
+        internal
+        view
+        returns (uint256)
+    {
+        uint256 n;
+        int256 e;
+        for (uint256 i; i < returnsSeen.length; i++) {
+            int256 r = sign * returnsSeen[i];
+            e += r - c.k;
+            if (r > c.k) n++;
+            if (e <= 0) (e, n) = (int256(0), 0);
+            if (e > c.sMax) e = c.sMax;
+        }
+        assertEq(run, n, "run count");
+        assertEq(evidence, e, "evidence");
+        ControlLaw.Config memory law = ControlLaw.Config(c.h, c.sMax, c.kappaMin, c.kappaMax, c.dMax);
+        return ControlLaw.step(kappa, open || n >= c.runGate ? e : int256(0), law, c.dMaxDown);
     }
 
     /// @dev SFS-Labs N-1: a binding fall rate without the flip guard is exactly the case where

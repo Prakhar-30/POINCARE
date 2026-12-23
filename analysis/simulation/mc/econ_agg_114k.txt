@@ -1,0 +1,145 @@
+
+== S3: 4000 rows, 3528 distinct episode seeds; by (config, BT): {('C1', '1'): 447, ('C1', '2'): 423, ('C2', '1'): 423, ('C2', '2'): 662, ('C3', '1'): 564, ('C3', '2'): 494, ('C4', '1'): 459, ('C4', '2'): 528}
+  sub 0 spread dodge (946 episodes)
+    premium bps TVL BT=1s: n=520 P(>0)=0.244 mean=-32.88 p50=-10.00 p95=8.12 p99=22.33 max=157.57
+    premium bps TVL BT=2s: n=426 P(>0)=0.138 mean=-34.79 p50=-7.69 p95=8.32 p99=30.28 max=65.23
+    premium / honest spread cost: n=942 P(>0)=0.197 mean=-1.46 p50=-0.22 p95=0.10 p99=0.23 max=0.90
+    spread collected (attack/honest): p5=0.884 p50=1.063 share>=0.8: 0.975
+    pass(p95 premium <= 10% of honest spread): False; pass(p5 collected >= 80%): True
+    dLP bps TVL: n=946 P(>0)=0.801 mean=31.25 p50=8.79 p95=163.65 p99=257.61 max=380.63
+    trending tail (mu>0): n=946 P(>0)=0.197 mean=-33.74 p50=-9.35 p95=8.32 p99=22.93 max=157.57
+  sub 1 pre-arm (776 episodes)
+    premium bps TVL BT=1s: n=303 P(>0)=0.132 mean=-3.46 p50=-2.82 p95=1.09 p99=2.86 max=7.83
+    premium bps TVL BT=2s: n=473 P(>0)=0.277 mean=-2.71 p50=-1.60 p95=3.39 p99=7.89 max=18.38
+    premium / honest spread cost: n=773 P(>0)=0.221 mean=-0.60 p50=-0.11 p95=0.07 p99=0.27 max=0.80
+    spread collected (attack/honest): p5=0.354 p50=0.934 share>=0.8: 0.811
+    pass(p95 premium <= 10% of honest spread): True; pass(p5 collected >= 80%): False
+    dLP bps TVL: n=776 P(>0)=0.786 mean=3.05 p50=2.47 p95=11.57 p99=15.45 max=23.38
+  sub 2 fake-trend farm (673 episodes)
+    gain = Pi(attack) - Pi(passive LP), bps TVL BT=1s: n=331 P(>0)=0.317 mean=-9.36 p50=-3.85 p95=29.12 p99=108.11 max=255.33
+    gain = Pi(attack) - Pi(passive LP), bps TVL BT=2s: n=342 P(>0)=0.389 mean=-7.45 p50=-2.86 p95=74.54 p99=116.18 max=305.42
+    Pi(attack) bps TVL: n=673 P(>0)=0.342 mean=-14.77 p50=-4.71 p95=42.64 p99=106.76 max=235.04
+    pass(p95 gain <= 0): False
+    dLP bps TVL: n=673 P(>0)=0.927 mean=8.11 p50=4.48 p95=28.53 p99=49.01 max=68.00
+  sub 3 Lo0p (827 episodes)
+    consumer=DCA slice: 192 episodes, both filled 65, attacked stalled 127
+      consumer extra cost bps TVL: n=65 P(>0)=0.923 mean=7.03 p50=4.97 p95=20.75 p99=27.63 max=29.97
+    attacker Pi bps TVL BT=1s: n=88 P(>0)=0.273 mean=0.09 p50=-0.11 p95=5.67 p99=10.58 max=14.33
+    attacker Pi bps TVL BT=2s: n=104 P(>0)=0.346 mean=0.67 p50=-0.05 p95=8.12 p99=13.65 max=17.04
+    consumer=Lens-quoted integrator: 635 episodes, both filled 635, attacked stalled 0
+      consumer extra cost bps TVL: n=635 P(>0)=0.894 mean=8.32 p50=6.76 p95=28.97 p99=38.02 max=40.05
+    attacker Pi bps TVL BT=1s: n=282 P(>0)=0.869 mean=4.07 p50=2.93 p95=14.05 p99=18.51 max=22.37
+    attacker Pi bps TVL BT=2s: n=353 P(>0)=0.907 mean=3.59 p50=1.27 p95=14.48 p99=19.50 max=21.54
+  sub 4 dust clock (778 episodes)
+    premium bps TVL BT=1s: n=369 P(>0)=1.000 mean=58.21 p50=41.26 p95=159.17 p99=274.97 max=328.40
+    premium bps TVL BT=2s: n=409 P(>0)=1.000 mean=62.43 p50=48.43 p95=182.09 p99=316.84 max=367.55
+    premium / honest spread cost: n=778 P(>0)=1.000 mean=0.89 p50=1.01 p95=1.36 p99=1.42 max=1.44
+    spread collected (attack/honest): p5=0.000 p50=0.127 share>=0.8: 0.063
+    pass(p95 premium <= 10% of honest spread): False; pass(p5 collected >= 80%): False
+    dLP bps TVL: n=778 P(>0)=0.000 mean=-58.74 p50=-43.70 p95=-3.47 p99=-1.34 max=-0.53
+    premium per dust swap, bps TVL: n=778 P(>0)=1.000 mean=5.27 p50=4.42 p95=14.83 p99=25.34 max=33.49
+
+== S4: 3000 rows, 2654 distinct episode seeds; by (config, BT): {('C1', '1'): 747, ('C1', '2'): 676, ('C2', '1'): 683, ('C2', '2'): 894}
+  variant 0 inflation (1512 episodes, both trades filled)
+    C1 net saving bps TVL BT=1s: n=418 P(>0)=0.038 mean=-47.94 p50=-44.72 p95=-1.57 p99=44.16 max=109.12
+    C1 net saving bps TVL BT=2s: n=333 P(>0)=0.066 mean=-43.95 p50=-43.76 p95=5.11 p99=77.42 max=161.98
+    C2 net saving bps TVL BT=1s: n=322 P(>0)=0.441 mean=15.05 p50=-0.43 p95=95.68 p99=226.02 max=251.60
+    C2 net saving bps TVL BT=2s: n=439 P(>0)=0.369 mean=2.86 p50=-0.94 p95=73.97 p99=127.20 max=180.44
+    all: n=1512 P(>0)=0.226 mean=-18.90 p50=-11.02 p95=63.34 p99=127.20 max=251.60; pass(p95 <= 0): False
+    bg=0: n=695 P(>0)=0.111 mean=-18.40 p50=-4.67 p95=40.50 p99=127.20 max=251.60
+    bg=1: n=817 P(>0)=0.324 mean=-19.32 p50=-11.02 p95=72.52 p99=122.81 max=180.44
+  variant 1 suppression (dust) (1488 episodes, both trades filled)
+    C1 net saving bps TVL BT=1s: n=329 P(>0)=0.939 mean=0.48 p50=0.08 p95=2.41 p99=4.50 max=5.84
+    C1 net saving bps TVL BT=2s: n=343 P(>0)=0.950 mean=0.51 p50=0.07 p95=2.65 p99=4.32 max=4.83
+    C2 net saving bps TVL BT=1s: n=361 P(>0)=0.521 mean=5.50 p50=0.00 p95=31.08 p99=48.54 max=72.60
+    C2 net saving bps TVL BT=2s: n=455 P(>0)=0.679 mean=4.36 p50=0.03 p95=23.27 p99=39.46 max=71.59
+    all: n=1488 P(>0)=0.761 mean=2.89 p50=0.05 p95=18.99 p99=39.46 max=72.60; pass(p95 <= 0): False
+    bg=0: n=717 P(>0)=0.770 mean=5.43 p50=0.58 p95=28.37 p99=48.54 max=72.60
+    bg=1: n=771 P(>0)=0.752 mean=0.53 p50=0.02 p95=3.58 p99=9.19 max=22.14
+
+== S6: 3000 rows, 2654 distinct episode seeds; by (config, BT): {('C1', '1'): 329, ('C1', '2'): 309, ('C2', '1'): 324, ('C2', '2'): 497, ('C3', '1'): 418, ('C3', '2'): 367, ('C4', '1'): 359, ('C4', '2'): 397}
+  same-block JIT blocked in every attempt: True (attempts with new shares 3000)
+  q=0: Pi(total) in bps of V: n=719 P(>0)=0.344 mean=-23704.31 p50=-9167.61 p95=9798.65 p99=34508.35 max=61020.74
+     BT=1 E[Pi]/V bps=-22016.71 n=402
+     BT=2 E[Pi]/V bps=-25844.41 n=317
+  q=25: Pi(total) in bps of V: n=595 P(>0)=0.387 mean=-16706.62 p50=-1662.29 p95=8821.22 p99=38360.68 max=473152.52
+     BT=1 E[Pi]/V bps=-18998.87 n=236
+     BT=2 E[Pi]/V bps=-15199.74 n=359
+  q=50: Pi(total) in bps of V: n=507 P(>0)=0.438 mean=-16608.85 p50=-541.51 p95=9371.62 p99=24721.60 max=81612.00
+     BT=1 E[Pi]/V bps=-13789.87 n=254
+     BT=2 E[Pi]/V bps=-19438.98 n=253
+     ALERT(E[Pi|q=.5] > 1 bp of V): False (E=-16608.85 bps of V)
+  q=75: Pi(total) in bps of V: n=617 P(>0)=0.506 mean=-19573.55 p50=8.74 p95=5758.54 p99=23797.18 max=151743.83
+     BT=1 E[Pi]/V bps=-7423.92 n=275
+     BT=2 E[Pi]/V bps=-29343.00 n=342
+  q=100: Pi(total) in bps of V: n=562 P(>0)=0.721 mean=-2577.72 p50=210.20 p95=6909.62 p99=19721.73 max=68370.73
+     BT=1 E[Pi]/V bps=-254.58 n=263
+     BT=2 E[Pi]/V bps=-4621.15 n=299
+  Pi(total) bps TVL: n=3000 P(>0)=0.472 mean=-1809.81 p50=-10.72 p95=544.72 p99=1961.39 max=8259.20
+  A-4 component Pi_A4 bps TVL (a4 episodes): n=1513 P(>0)=0.401 mean=3.90 p50=-0.19 p95=32.45 p99=63.96 max=136.00
+  dLP incumbents bps TVL: n=3000 P(>0)=0.232 mean=-9.60 p50=-1.15 p95=38.63 p99=81.88 max=263.25
+  attacker return - passive incumbent return, bps of capital: n=3000 P(>0)=0.488 mean=-229.11 p50=-5.59 p95=1943.14 p99=2433.27 max=3331.05
+
+== S7: 17557 rows, 2654 distinct episode seeds; by (config, BT): {('C1', '1'): 4309, ('C1', '2'): 3962, ('C3', '1'): 4013, ('C3', '2'): 5273}
+  attack 0 same block: 4180 slots, both filled 1417; (honest,attacked) status counts {('0', '0'): 1417, ('11', '11'): 894, ('0', '11'): 680, ('8', '8'): 457, ('7', '7'): 417, ('9', '11'): 160, ('0', '9'): 83, ('9', '9'): 72}
+    shortfall vs honest fill, bps of slice BT=1s: n=786 P(>0)=1.000 mean=100.38 p50=42.15 p95=426.04 p99=603.79 max=881.74
+    shortfall vs honest fill, bps of slice BT=2s: n=631 P(>0)=1.000 mean=103.11 p50=38.83 p95=429.86 p99=745.01 max=879.15
+    shortfall / maxSlippageBps (slip<10000): n=1082 P(>0)=1.000 mean=0.58 p50=0.58 p95=0.94 p99=0.98 max=0.99
+    slip=10: n=62 P(>0)=1.000 mean=5.28 p50=5.00 p95=9.00 p99=9.00 max=9.02
+    slip=50: n=581 P(>0)=1.000 mean=29.24 p50=28.91 p95=47.75 p99=48.96 max=49.37
+    slip=100: n=237 P(>0)=1.000 mean=58.38 p50=57.88 p95=94.98 p99=98.94 max=98.98
+    slip=500: n=202 P(>0)=1.000 mean=277.75 p50=275.29 p95=454.62 p99=484.36 max=495.04
+    slip=10000: n=335 P(>0)=1.000 mean=169.25 p50=67.91 p95=625.42 p99=840.21 max=881.74
+    SDK defaults: n=356 P(>0)=1.000 mean=29.54 p50=28.96 p95=47.78 p99=49.01 max=49.37
+    fill headroom above the limit, bps (orders with a limit): n=671 P(>0)=1.000 mean=473.28 p50=437.75 p95=966.28 p99=1165.65 max=1419.67
+    shortfall vs p_ext, bps: n=1417 P(>0)=0.943 mean=180.04 p50=107.51 p95=554.58 p99=804.12 max=1057.42
+    attacker Pi per slot, quote raw (C1/C3 USDC 6dec): n=4180 P(>0)=0.142 mean=-258.62 p50=-25.81 p95=25.35 p99=169.11 max=5417.91
+  attack 1 cross block, colluding keeper: 3509 slots, both filled 1307; (honest,attacked) status counts {('0', '0'): 1307, ('7', '7'): 666, ('11', '11'): 508, ('8', '8'): 439, ('0', '7'): 147, ('0', '9'): 139, ('0', '8'): 96, ('9', '9'): 68}
+    shortfall vs honest fill, bps of slice BT=1s: n=474 P(>0)=0.979 mean=238.01 p50=66.77 p95=996.45 p99=1168.42 max=1407.73
+    shortfall vs honest fill, bps of slice BT=2s: n=833 P(>0)=0.869 mean=166.38 p50=40.15 p95=859.82 p99=1239.99 max=1415.29
+    slip=10: n=34 P(>0)=1.000 mean=65.99 p50=25.67 p95=250.79 p99=358.06 max=358.06
+    slip=50: n=633 P(>0)=0.983 mean=292.03 p50=105.92 p95=1058.11 p99=1252.97 max=1415.29
+    slip=100: n=394 P(>0)=0.736 mean=80.28 p50=35.56 p95=284.07 p99=864.18 max=1320.66
+    slip=500: n=141 P(>0)=0.993 mean=124.82 p50=42.79 p95=616.60 p99=1095.06 max=1331.14
+    slip=10000: n=105 P(>0)=0.971 mean=143.69 p50=34.50 p95=690.38 p99=1116.48 max=1379.27
+    SDK defaults: n=544 P(>0)=0.982 mean=323.38 p50=133.29 p95=1100.00 p99=1279.05 max=1415.29
+    fill headroom above the limit, bps (orders with a limit): n=556 P(>0)=1.000 mean=672.22 p50=641.94 p95=1143.62 p99=1143.62 max=1641.89
+    shortfall vs p_ext, bps: n=1312 P(>0)=0.980 mean=419.24 p50=346.69 p95=1146.27 p99=1396.51 max=1516.99
+    attacker Pi per slot, quote raw (C1/C3 USDC 6dec): n=3509 P(>0)=0.068 mean=-965.55 p50=-323.75 p95=6.35 p99=90.50 max=699.24
+  attack 2 cross block, public schedule: 2952 slots, both filled 1114; (honest,attacked) status counts {('0', '0'): 1114, ('7', '7'): 581, ('8', '8'): 507, ('11', '11'): 283, ('0', '7'): 147, ('0', '8'): 98, ('0', '9'): 73, ('9', '9'): 53}
+    shortfall vs honest fill, bps of slice BT=1s: n=551 P(>0)=0.931 mean=195.51 p50=71.07 p95=812.63 p99=1080.29 max=1456.63
+    shortfall vs honest fill, bps of slice BT=2s: n=563 P(>0)=0.933 mean=176.35 p50=63.55 p95=757.72 p99=1032.39 max=1460.23
+    slip=10: n=37 P(>0)=0.973 mean=138.82 p50=42.01 p95=721.67 p99=838.52 max=838.52
+    slip=50: n=583 P(>0)=0.952 mean=232.53 p50=95.74 p95=843.58 p99=1219.80 max=1460.23
+    slip=100: n=141 P(>0)=0.922 mean=151.99 p50=60.38 p95=792.22 p99=1051.25 max=1286.14
+    slip=500: n=194 P(>0)=0.887 mean=126.49 p50=58.56 p95=557.64 p99=787.46 max=951.20
+    slip=10000: n=159 P(>0)=0.912 mean=127.92 p50=48.08 p95=618.33 p99=894.97 max=944.73
+    SDK defaults: n=457 P(>0)=0.954 mean=264.02 p50=111.35 p95=864.86 p99=1219.80 max=1460.23
+    fill headroom above the limit, bps (orders with a limit): n=415 P(>0)=1.000 mean=588.00 p50=537.83 p95=1085.88 p99=2181.65 max=3586.21
+    shortfall vs p_ext, bps: n=1118 P(>0)=0.987 mean=323.69 p50=231.52 p95=931.98 p99=1337.18 max=1721.64
+    attacker Pi per slot, quote raw (C1/C3 USDC 6dec): n=2952 P(>0)=0.069 mean=-1540.00 p50=-390.79 p95=5.60 p99=62.63 max=1005.98
+  attack 3 withhold/catch-up: 3638 slots, both filled 1284; (honest,attacked) status counts {('0', '0'): 1284, ('0', '255'): 905, ('7', '7'): 446, ('8', '8'): 306, ('11', '11'): 209, ('11', '255'): 166, ('0', '7'): 64, ('7', '255'): 58}
+    shortfall vs honest fill, bps of slice BT=1s: n=510 P(>0)=0.237 mean=59.56 p50=0.00 p95=639.40 p99=895.41 max=1442.88
+    shortfall vs honest fill, bps of slice BT=2s: n=774 P(>0)=0.236 mean=40.89 p50=0.00 p95=138.02 p99=952.70 max=1387.13
+    slip=10: n=33 P(>0)=0.212 mean=22.77 p50=0.00 p95=133.27 p99=222.85 max=222.85
+    slip=50: n=593 P(>0)=0.250 mean=73.79 p50=0.00 p95=650.49 p99=1186.70 max=1442.88
+    slip=100: n=135 P(>0)=0.244 mean=52.08 p50=0.00 p95=346.30 p99=760.85 max=856.80
+    slip=500: n=149 P(>0)=0.255 mean=35.99 p50=0.00 p95=124.16 p99=895.41 max=909.90
+    slip=10000: n=374 P(>0)=0.209 mean=13.69 p50=0.00 p95=27.29 p99=500.69 max=818.61
+    SDK defaults: n=480 P(>0)=0.252 mean=79.95 p50=0.00 p95=713.51 p99=1091.89 max=1442.88
+    fill headroom above the limit, bps (orders with a limit): n=608 P(>0)=1.000 mean=441.93 p50=276.75 p95=1044.66 p99=1520.89 max=2142.90
+    shortfall vs p_ext, bps: n=1286 P(>0)=0.913 mean=214.43 p50=114.95 p95=655.07 p99=1008.51 max=1472.13
+    attacker Pi per slot, quote raw (C1/C3 USDC 6dec): n=3638 P(>0)=0.028 mean=-45.82 p50=0.00 p95=0.00 p99=35.56 max=3199.18
+  attack 4 grief: 3278 slots, both filled 821; (honest,attacked) status counts {('0', '0'): 821, ('7', '7'): 768, ('8', '8'): 403, ('0', '7'): 366, ('11', '11'): 279, ('0', '9'): 168, ('0', '8'): 109, ('7', '0'): 89}
+    shortfall vs honest fill, bps of slice BT=1s: n=416 P(>0)=0.822 mean=840.74 p50=364.32 p95=3446.55 p99=4661.41 max=5498.63
+    shortfall vs honest fill, bps of slice BT=2s: n=405 P(>0)=0.832 mean=836.30 p50=321.83 p95=3475.03 p99=5304.27 max=5673.97
+    slip=10: n=14 P(>0)=0.786 mean=473.84 p50=101.37 p95=1063.42 p99=3461.50 max=3461.50
+    slip=50: n=558 P(>0)=0.830 mean=998.66 p50=515.26 p95=3852.06 p99=5213.46 max=5673.97
+    slip=100: n=98 P(>0)=0.816 mean=558.76 p50=104.40 p95=2545.85 p99=3214.83 max=3232.55
+    slip=500: n=62 P(>0)=0.806 mean=353.52 p50=71.66 p95=1989.55 p99=3401.97 max=3521.23
+    slip=10000: n=89 P(>0)=0.843 mean=538.03 p50=104.06 p95=2310.79 p99=4480.56 max=4687.47
+    SDK defaults: n=470 P(>0)=0.828 mean=1068.02 p50=639.56 p95=3875.61 p99=5213.46 max=5673.97
+    fill headroom above the limit, bps (orders with a limit): n=196 P(>0)=1.000 mean=439.03 p50=403.30 p95=964.91 p99=1394.11 max=2277.67
+    shortfall vs p_ext, bps: n=938 P(>0)=0.943 mean=984.47 p50=532.36 p95=3658.65 p99=5103.55 max=5639.68
+    attacker Pi per slot, quote raw (C1/C3 USDC 6dec): n=3278 P(>0)=0.033 mean=-7608.24 p50=-2554.25 p95=-27.21 p99=56.56 max=613.81
+    grief: stalled 643 of 1464 honest-fillable slots; attacker cost per stall (USDC): n=643 P(>0)=1.000 mean=8291.99 p50=3556.55 p95=31804.47 p99=51593.94 max=62522.68
