@@ -4,10 +4,10 @@ Run on 2026-12-21 against commit 0345d21 (post-review audit fixes). No contract 
 Toolchain: forge 1.5.1-stable, solc 0.8.30. Design: [DESIGN.md](DESIGN.md) (weights, harness, invariants I1–I12, shapes S1–S15).
 Attack research used to add shapes: [ATTACK_RESEARCH_2026-12-21.md](ATTACK_RESEARCH_2026-12-21.md).
 
-## Round 2: fixes and the 50,000-episode campaign (2026-12-21)
+## Round 2: fixes and the 49,500-episode campaign (2026-12-21)
 
 Code: 0345d21 plus the fixes below. Campaign: 22 families (S1–S15 and the new N1, N2, N3, N5, N7, N8, N10), fixed fuzz seeds 1 and 2,
-**50,000 fuzz episodes plus 512 invariant runs (S1, depth 300, about 153,600 handler calls). No hard invariant (I1–I12) failed.**
+**49,500 fuzz episodes (47,500 in the families, 2,000 in the S3 flat-price diagnostic) plus 512 invariant runs (S1, depth 300, about 153,600 handler calls). No hard invariant (I1–I12) failed.**
 Full repo suite and TypeScript tests: see "Tests" below. Per-episode CSVs are in this folder; the economic aggregate is `econ_agg_50k.txt`.
 
 ### Fixes
@@ -21,7 +21,7 @@ Full repo suite and TypeScript tests: see "Tests" below. Per-episode CSVs are in
 | F-5 openOrders overflow | Fixed | Page end saturates. | Regression test passes. |
 | F-7 spot price | Documented | INTEGRATING.md: `midPriceWad` is a spot price, not an oracle. | N7: holding a 1% shift for one block costs about 0.05 bps of TVL on C1. |
 
-### 50,000-episode campaign (episodes = seeds 1 + 2)
+### 49,500-episode campaign (episodes = seeds 1 + 2; "50k" elsewhere rounds this)
 
 | Family | Episodes | Result | Notes |
 |---|---:|---|---|
