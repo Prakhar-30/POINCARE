@@ -58,7 +58,10 @@ export function useSwap() {
       ]);
       setStatus("busy");
 
-      // Approve the exact amount, never infinite.
+      // Approve the exact amount, never infinite. The approve and the swap are two transactions,
+      // so a swap that fails or is abandoned leaves this approval behind. CONTRACTS.router is
+      // PoincareRouter, where only this wallet can spend its own approval (payer = msg.sender);
+      // never point it at hookmate's V4Router, where anyone could (finding F-2).
       if (needApprove) {
         current = "approve";
         stepper.activate("approve");

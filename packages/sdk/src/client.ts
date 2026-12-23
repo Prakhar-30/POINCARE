@@ -1,6 +1,6 @@
 import { createPublicClient, http, type Address, type PublicClient, type TransactionReceipt, type WalletClient } from "viem";
 import { unichainSepolia } from "viem/chains";
-import { type DcaEditInput, type DcaOrderInput, buildEditParams, buildOrderParams } from "./dca.js";
+import { type DcaEditInput, type DcaOrderInput, buildEditParams, buildOrderParams, withReferencePrice } from "./dca.js";
 import * as dca from "./dcaClient.js";
 import { type PoincareDeployment, UNICHAIN_SEPOLIA } from "./deployments.js";
 import { quoteExactInput } from "./quote.js";
@@ -43,6 +43,11 @@ export function createPoincareClient(opts: PoincareClientOptions = {}) {
     if (lastBlock === undefined || r.blockNumber > lastBlock) lastBlock = r.blockNumber;
     return r;
   };
+  // F-3: an order with no limit of its own gets the auto limit around the current price.
+  const withAutoLimit = async (input: DcaOrderInput): Promise<DcaOrderInput> =>
+    input.limitPrice !== undefined || input.referencePrice !== undefined
+      ? input
+      : withReferencePrice(input, (await readRegime(publicClient, deployment)).price);
   const owner = (): Address => {
     const a = needWallet().account?.address;
     if (!a) throw new Error("the wallet client has no account");
@@ -89,11 +94,15 @@ export function createPoincareClient(opts: PoincareClientOptions = {}) {
       ordersOf: (address: Address) => dca.getOrdersOf(publicClient, deployment, address),
       openOrderIds: () => dca.getOpenOrderIds(publicClient, deployment),
       preview: (id: bigint) => dca.previewSlice(publicClient, deployment, id),
+      /** Pure: no auto limit unless `input` carries `referencePrice` (see withReferencePrice). */
       params: (input: DcaOrderInput) => buildOrderParams(input),
 
       /** Unsigned transactions, for any signer. */
       build: {
-        create: (from: Address, input: DcaOrderInput) => dca.planCreateOrder(publicClient, deployment, from, buildOrderParams(input)),
+        /** With no `limitPrice` (and no `referencePrice`), the limit is set DEFAULT_LIMIT_TOLERANCE_BPS
+         *  from the current price; pass `limitPrice: null` for none. */
+        create: async (from: Address, input: DcaOrderInput) =>
+          dca.planCreateOrder(publicClient, deployment, from, buildOrderParams(await withAutoLimit(input))),
         execute: (id: bigint) => dca.buildExecuteSliceTx(deployment, id),
         cancel: (id: bigint) => dca.buildCancelTx(deployment, id),
         closeExpired: (id: bigint) => dca.buildCloseExpiredTx(deployment, id),
@@ -109,7 +118,8 @@ export function createPoincareClient(opts: PoincareClientOptions = {}) {
 
       /** Approve (exact amount, if needed) and create; resolves to the new order id. */
       create: async (input: DcaOrderInput): Promise<bigint> => {
-        const txs = await dca.planCreateOrder(publicClient, deployment, owner(), buildOrderParams(input), { atBlock: lastBlock });
+        const params = buildOrderParams(await withAutoLimit(input));
+        const txs = await dca.planCreateOrder(publicClient, deployment, owner(), params, { atBlock: lastBlock });
         let receipt;
         for (const tx of txs) receipt = await send(tx);
         return dca.orderIdFromReceipt(deployment, receipt!);

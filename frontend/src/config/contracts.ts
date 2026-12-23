@@ -12,7 +12,10 @@ type Deployment = {
   poolManager: string;
   hook: string;
   lens: string;
-  /** hookmate IUniswapV4Router04 the swap UI targets. */
+  /** PoincareRouter (src/periphery/PoincareRouter.sol) the swap UI targets: it has the same
+   *  single-pool `swapExactTokensForTokens` as hookmate's IUniswapV4Router04, and its payer is
+   *  always msg.sender. Not hookmate's V4Router: its `swap(bytes,uint256)` checks the payer at a
+   *  fixed calldata offset, so a leftover approval to it can be spent by anyone (finding F-2). */
   router: string;
   // currency0 < currency1 (v4 sort). On Base WETH (0x42…) sorts below USDC (0x83…).
   usdc: string;
@@ -38,7 +41,7 @@ const DEPLOYMENT: Deployment = {
   poolManager: "0x498581fF718922c3f8e6A244956aF099B2652b2b",
   hook: "",
   lens: "",
-  router: "", // the Base IUniswapV4Router04 address is not in the repo yet; set it at deploy
+  router: "", // deploy PoincareRouter (script/DeployPoincareRouter.s.sol, deployments/base-router.json); not hookmate's Base V4Router
   usdc: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
   weth: "0x4200000000000000000000000000000000000006",
   deployBlock: 0n,
@@ -86,7 +89,7 @@ export const POOL_KEY = {
   hooks: CONTRACTS.hook as `0x${string}`,
 } as const;
 
-/** Single-pool exact-input swap on the v4 router. */
+/** Single-pool exact-input swap on the router (PoincareRouter; same signature as IUniswapV4Router04). */
 export const ROUTER_ABI = [
   {
     type: "function",

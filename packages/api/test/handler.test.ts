@@ -234,8 +234,20 @@ describe("DCA plan and unsigned transactions", () => {
   it("plan predicts the first fill under the live regime", async () => {
     const body = await (await post("/dca/plan", input)).json();
     expect(body.firstFillNow.status).toBe("spread-too-high"); // sellers are charged
-    const buy = await (await post("/dca/plan", { ...input, side: "buy", amount: "1000" })).json();
+    // limitPrice null: the fake quote (0.043 WETH per 1,000 USDC) is far from the regime's price
+    const buy = await (await post("/dca/plan", { ...input, side: "buy", amount: "1000", limitPrice: null })).json();
     expect(buy.firstFillNow.status).toBe("ready");
+  });
+
+  it("F-3: plan sets the auto limit 10% from the current price unless one is given or null", async () => {
+    const auto = await (await post("/dca/plan", input)).json();
+    expect(Number(BigInt(auto.params.minPriceWad) / 10n ** 12n) / 1e6).toBeCloseTo(2307 * 0.9, 3); // sell: at least ~2,076
+    expect(auto.params.maxSpreadBps).toBe(0); // the caller's own cap is kept
+    const own = await (await post("/dca/plan", { ...input, limitPrice: "2000" })).json();
+    expect(own.params.minPriceWad).toBe((2000n * W).toString());
+    const none = await (await post("/dca/plan", { ...input, limitPrice: null })).json();
+    expect(none.params.minPriceWad).toBe("0");
+    expect((await post("/dca/plan", { ...input, limitPrice: 2000 })).status).toBe(400);
   });
 
   it("plan reports the contract's reason for bad params", async () => {

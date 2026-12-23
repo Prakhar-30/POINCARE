@@ -1,4 +1,9 @@
-/** The one function the SDK calls on the Uniswap v4 router: a single-pool exact-input swap. */
+/**
+ * The one function the SDK calls on the swap router: a single-pool exact-input swap. The same
+ * signature on PoincareRouter (src/periphery/PoincareRouter.sol, the router for new deployments)
+ * and on hookmate's IUniswapV4Router04. On PoincareRouter the payer is always the transaction's
+ * sender; it has no `swap(bytes,uint256)` entry point (finding F-2).
+ */
 export const routerAbi = [
   {
     type: "function",

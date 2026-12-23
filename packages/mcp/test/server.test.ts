@@ -282,10 +282,21 @@ describe("dca_plan_order", () => {
     const c = await connect();
     const held = await call(c, "dca_plan_order", { side: "sell", amount: "1", slices: 4, intervalSec: 3600, maxSpreadBps: 0 });
     expect(held.structuredContent!.firstFillNow.status).toBe("spread-too-high");
-    const free = await call(c, "dca_plan_order", { side: "buy", amount: "1000", slices: 4, intervalSec: 3600, maxSpreadBps: 0 });
+    // limitPrice "none": the fake quote returns 1 wei, far below any auto limit
+    const free = await call(c, "dca_plan_order", { side: "buy", amount: "1000", slices: 4, intervalSec: 3600, maxSpreadBps: 0, limitPrice: "none" });
     expect(free.structuredContent!.firstFillNow.status).toBe("ready");
     expect(free.structuredContent!.perSlice).toBe("250 USDC");
     expect(free.structuredContent!.schedule).toHaveLength(4);
+  });
+
+  it("F-3: defaults to a 1% spread cap and a limit 10% from the current price", async () => {
+    const c = await connect();
+    const r = await call(c, "dca_plan_order", { side: "sell", amount: "1", slices: 4, intervalSec: 3600 });
+    const p = r.structuredContent!.params;
+    expect(p.maxSpreadBps).toBe(100);
+    expect(Number(BigInt(String(p.minPriceWad)) / 10n ** 12n) / 1e6).toBeCloseTo(2307 * 0.9, 3);
+    const none = await call(c, "dca_plan_order", { side: "sell", amount: "1", slices: 4, intervalSec: 3600, limitPrice: "none" });
+    expect(String(none.structuredContent!.params.minPriceWad)).toBe("0");
   });
 
   it("returns the contract's own reason for invalid params", async () => {

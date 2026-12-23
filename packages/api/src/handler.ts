@@ -20,6 +20,7 @@ import {
   spentOf,
   trendOnsets,
   wadToBpsUp,
+  withReferencePrice,
 } from "@poincaretrade/sdk";
 import { getAddress, isAddress, type Address } from "viem";
 import { HttpError, json } from "./json.js";
@@ -111,11 +112,12 @@ export function createApiHandler(opts: { poincare: PoincareClient; now?: () => n
       return { order: view(o), nextFill: { ...next, meaning: DCA_STATUS_TEXT[next.status] } };
     }],
     ["POST", /^\/dca\/plan$/, async (_m, _u, body) => {
-      const input = orderInput(body);
       const t = now();
+      const r = await poincare.regime();
+      // F-3: no limit given -> the auto limit around the current price, as /dca/tx/create sets it
+      const input = withReferencePrice(orderInput(body), r.price);
       const p = buildOrderParams(input, t);
       const start = p.startTime === 0n ? BigInt(t) : p.startTime;
-      const r = await poincare.regime();
       const first = await planSliceQuoted(
         {
           id: 0n, owner: "0x0000000000000000000000000000000000000000", recipient: p.recipient, side: input.side,
@@ -311,8 +313,8 @@ function orderInput(body: any): DcaOrderInput {
   const intervalSec = optInt(body.intervalSec, "intervalSec");
   if (slices === undefined) throw new HttpError(400, "slices is required");
   if (intervalSec === undefined) throw new HttpError(400, "intervalSec is required");
-  if (body.limitPrice !== undefined && !(typeof body.limitPrice === "string" && DECIMAL.test(body.limitPrice))) {
-    throw new HttpError(400, "limitPrice must be a decimal string (USDC per WETH)");
+  if (body.limitPrice !== undefined && body.limitPrice !== null && !(typeof body.limitPrice === "string" && DECIMAL.test(body.limitPrice))) {
+    throw new HttpError(400, "limitPrice must be a decimal string (USDC per WETH), or null for no limit");
   }
   return {
     side: sideParam(body.side),

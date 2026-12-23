@@ -500,6 +500,21 @@ contract PoincareDCATest is PoincareTestBase {
         assertTrue(ids[0] != 2 && ids[1] != 2, "cancelled order left the open set");
     }
 
+    /// @dev F-5 (battle test): an unbounded page size with offset in [1, n) overflowed
+    ///      `offset + limit` (Panic 0x11). It now returns the rest of the list.
+    function test_openOrders_unboundedLimitSaturates() public {
+        for (uint256 i = 0; i < 3; i++) _create(_params(true, 1 ether, 1));
+        uint256[] memory all = dca.openOrders(0, type(uint256).max);
+        assertEq(all.length, 3);
+        for (uint256 off = 1; off < 3; off++) {
+            uint256[] memory tail = dca.openOrders(off, type(uint256).max);
+            assertEq(tail.length, 3 - off);
+            for (uint256 j; j < tail.length; j++) assertEq(tail[j], all[off + j]);
+        }
+        assertEq(dca.openOrders(2, type(uint256).max - 1).length, 1);
+        assertEq(dca.openOrders(3, type(uint256).max).length, 0);
+    }
+
     // ------------------------------------------------------------------ pause / resume / edit
 
     function _edit(uint32 slices, uint32 interval, uint64 deadline) internal pure returns (PoincareDCA.EditParams memory e) {

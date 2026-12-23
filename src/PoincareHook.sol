@@ -48,6 +48,10 @@ import {PriceLib} from "./libraries/PriceLib.sol";
 ///         review, and extensively tested): `dMaxDown`, `feeFloor`, `lpLockBlocks`, `flipGuard`. Each one is
 ///         off at 0 / false, and with all four off the hook behaves exactly as the reviewed v1.
 ///         See SECURITY.md, "Changes after the reviews".
+///
+///         v4 (2026-12 battle test, F-1): `runGate`. Chop before a trend filled the total variation
+///         the efficiency gate divides by, so a later trend read as noise. `runGate` lets a fresh run
+///         of growing evidence through the gate whatever came before it. Off at 0, which is exactly v3.
 struct PoincareConfig {
     // detector
     int256 k; // CUSUM slack
@@ -72,6 +76,8 @@ struct PoincareConfig {
     uint256 feeFloor; // vol-fee floor, <= feeCap; 0 = no floor (v1)
     uint256 lpLockBlocks; // blocks freshly minted LP shares stay locked; 0 = no lock (v1)
     bool flipGuard; // one kappa per side, so no kappa is ever relabelled (SFS-Labs N-1; v3)
+    // v4 (2026-12 battle test, F-1; appended; off at 0)
+    uint256 runGate; // a side whose evidence grew this many samples in a row passes the D gate; 0 = off
 }
 
 /// @title PoincareHook - adaptive custom-curve hook
@@ -178,6 +184,8 @@ contract PoincareHook is BaseCustomCurve, ERC20, Ownable2Step {
     uint256 public immutable dMaxDown;
     uint256 public immutable feeFloor;
     uint256 public immutable lpLockBlocks;
+    /// @notice v4 (F-1): samples in a row a side's evidence must grow to pass the D gate; 0 = off.
+    uint256 public immutable runGate;
     bool public immutable flipGuard;
 
     /// @notice v2 JIT lock: the block from which an address's LP shares can be burned or moved
@@ -213,7 +221,11 @@ contract PoincareHook is BaseCustomCurve, ERC20, Ownable2Step {
     // v3 swap-path settings ride in slot 3, which every swap already reads.
     uint16 public protocolSpreadShareBps;
     uint16 public protocolFeeShareBps;
-    bool public paused; // slot 3
+    bool public paused;
+    // v4 (F-1): samples in a row each side's evidence grew, saturating at 255. The 16 bits that
+    // were free in slot 3.
+    uint8 private _runUp;
+    uint8 private _runDown; // slot 3
     uint256 private _lastSampledMid; // slot 4, at AsymmetricCurve.MID_SCALE resolution
 
     // Base-depth anchor, set once at the first deposit and supply-scaled after.
@@ -277,6 +289,8 @@ contract PoincareHook is BaseCustomCurve, ERC20, Ownable2Step {
         uint256 mid; // the same mid at MID_SCALE resolution, which the detector runs on
         uint256 kappaUp; // the spread each side pays (see `_spreadGiven`)
         uint256 kappaDown;
+        uint256 runUp; // v4: samples in a row the up / down evidence grew
+        uint256 runDown;
     }
 
     /// @param key The pool this hook will serve. `hooks` may be left unset: the hook address
@@ -316,6 +330,8 @@ contract PoincareHook is BaseCustomCurve, ERC20, Ownable2Step {
         // v2: a floor above the cap would make the fee ignore its own cap.
         require(cfg.feeFloor <= cfg.feeCap, "fee cfg");
         require(cfg.lpLockBlocks <= MAX_LP_LOCK_BLOCKS, "lock cfg");
+        // v4: the run counters saturate at 255, so a longer run could never be met.
+        require(cfg.runGate <= type(uint8).max, "gate cfg");
         // v2: a binding fall rate lets kappa lag its target, which is exactly when the SFS-Labs
         // N-1 label flip could carry one side's kappa onto the other. So a config that makes the
         // fall rate bind must also keep a kappa per side. The rate checked is the effective one:
@@ -341,6 +357,7 @@ contract PoincareHook is BaseCustomCurve, ERC20, Ownable2Step {
         feeFloor = cfg.feeFloor;
         lpLockBlocks = cfg.lpLockBlocks;
         flipGuard = cfg.flipGuard;
+        runGate = cfg.runGate;
     }
 
     /// @dev Bind only the pool fixed at construction, initialized by the address fixed with it;
@@ -578,6 +595,8 @@ contract PoincareHook is BaseCustomCurve, ERC20, Ownable2Step {
         s.kappaDown = _kappaDown;
         s.kappa = s.kappaUp > s.kappaDown ? s.kappaUp : s.kappaDown;
         s.trend = _trend;
+        s.runUp = _runUp;
+        s.runDown = _runDown;
 
         DirectionalSignal.State memory sig = DirectionalSignal.State(s.ewmaNet, s.ewmaTV);
         s.d = sig.signal();
@@ -637,14 +656,21 @@ contract PoincareHook is BaseCustomCurve, ERC20, Ownable2Step {
         // Directional-efficiency gate: asymmetry engages only if the move is genuinely
         // directional; otherwise feed zero evidence so kappa ramps back down.
         bool live = s.d >= dFloor;
+        // v4 (F-1): a run of samples that each grew one side's evidence (inc beyond the slack)
+        // passes the gate for that side even when earlier chop still fills the total variation.
+        // Chop cannot build such a run, and a monotone push already passes the gate on D, so no
+        // fake trend gets cheaper; what changes is that stale variation can no longer veto a fresh
+        // trend.
+        s.runUp = _nextRun(s.runUp, inc > k);
+        s.runDown = _nextRun(s.runDown, -inc > k);
 
         if (flipGuard) {
             // v3 (audit, 2026-12): one kappa per side, each fed only by its own side's evidence
             // and each falling at the slow rate. Nothing is relabelled, so a counter-move cannot
             // carry one side's kappa onto the other (SFS-Labs N-1), and a pre-armed opposite
             // label cannot hold back the spread of the side the price is taking.
-            s.kappaUp = ControlLaw.step(s.kappaUp, live ? cs.sPos : int256(0), law, dMaxDown);
-            s.kappaDown = ControlLaw.step(s.kappaDown, live ? cs.sNeg : int256(0), law, dMaxDown);
+            s.kappaUp = ControlLaw.step(s.kappaUp, _live(live, s.runUp) ? cs.sPos : int256(0), law, dMaxDown);
+            s.kappaDown = ControlLaw.step(s.kappaDown, _live(live, s.runDown) ? cs.sNeg : int256(0), law, dMaxDown);
             // the label names the side paying more, and None once they are level again
             s.trend = s.kappaUp > s.kappaDown
                 ? Cusum.Trend.Up
@@ -653,7 +679,7 @@ contract PoincareHook is BaseCustomCurve, ERC20, Ownable2Step {
             // v1: one kappa, labelled by the dominant evidence, which re-labels it at once.
             (Cusum.Trend dir, int256 evidence) =
                 cs.sPos >= cs.sNeg ? (Cusum.Trend.Up, cs.sPos) : (Cusum.Trend.Down, cs.sNeg);
-            int256 gatedEvidence = live ? evidence : int256(0);
+            int256 gatedEvidence = _live(live, dir == Cusum.Trend.Up ? s.runUp : s.runDown) ? evidence : int256(0);
             s.kappa = ControlLaw.step(s.kappa, gatedEvidence, law, dMaxDown);
             if (gatedEvidence > 0) s.trend = dir;
             (s.kappaUp, s.kappaDown) = s.trend == Cusum.Trend.Up
@@ -661,6 +687,18 @@ contract PoincareHook is BaseCustomCurve, ERC20, Ownable2Step {
                 : s.trend == Cusum.Trend.Down ? (uint256(0), s.kappa) : (uint256(0), uint256(0));
         }
         s.kappa = s.kappaUp > s.kappaDown ? s.kappaUp : s.kappaDown;
+    }
+
+    /// @dev v4 (F-1): the run counter after one sample: +1 (saturating at 255) if the side's
+    ///      evidence grew, else 0.
+    function _nextRun(uint256 run, bool grew) private pure returns (uint256) {
+        if (!grew) return 0;
+        return run < type(uint8).max ? run + 1 : run;
+    }
+
+    /// @dev v4 (F-1): a side passes the gate on D, or on a run of `runGate` samples (when set).
+    function _live(bool dOpen, uint256 run) private view returns (bool) {
+        return dOpen || (runGate != 0 && run >= runGate);
     }
 
     /// @dev Project, persist if a new block was sampled, and emit the detector trace.
@@ -679,6 +717,8 @@ contract PoincareHook is BaseCustomCurve, ERC20, Ownable2Step {
         _kappaUp = uint64(s.kappaUp);
         _kappaDown = uint64(s.kappaDown);
         _trend = s.trend;
+        _runUp = uint8(s.runUp);
+        _runDown = uint8(s.runDown);
 
         emit DetectorSample(
             block.number, s.priceWad, s.r, s.sPos, s.sNeg, s.d, s.sigma, s.kappa, s.trend, _volFee(s.sigma)

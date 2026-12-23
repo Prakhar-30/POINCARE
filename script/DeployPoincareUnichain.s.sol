@@ -165,6 +165,13 @@ contract DeployPoincareUnichain is Script {
     uint256 constant FEE_FLOOR = 5e14;
     uint256 constant LP_LOCK_BLOCKS = 10;
 
+    // v4 (2026-12 battle test, F-1). Chop before a trend filled the total variation the
+    // efficiency gate divides by, so 14 blocks into a 0.22%/s trend the buyers' spread was still
+    // 0 (honest: 3.5%). RUN_GATE 4: once a side's evidence has grown 4 samples in a row (each
+    // return beyond the slack), that side passes the gate whatever came before. In noise a run
+    // that long needs four 0.1% moves the same way in a row, which 1-2 s blocks almost never show.
+    uint256 constant RUN_GATE = 4;
+
     // v3 protocol revenue (extensively tested): 0.3% of the spread and none of the vol
     // fee. The hook caps both at 25%.
     uint16 constant PROTOCOL_SPREAD_SHARE_BPS = 30;
@@ -289,6 +296,7 @@ contract DeployPoincareUnichain is Script {
         cfg.alphaWad = ALPHA;
         cfg.dMaxDown = D_MAX_DOWN;
         cfg.feeFloor = FEE_FLOOR;
+        cfg.runGate = RUN_GATE;
         cfg.lpLockBlocks = LP_LOCK_BLOCKS;
         cfg.flipGuard = FLIP_GUARD;
     }

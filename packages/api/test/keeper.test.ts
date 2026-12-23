@@ -17,12 +17,15 @@ type FakeOpts = {
   midPast?: bigint;
   pastThrows?: boolean;
   orders?: Record<string, FakeOrder>;
+  /** executeSlice reverts for these ids (e.g. a recipient the token blacklists) */
+  revertIds?: bigint[];
 };
 const MID = 434_000_000_000_000n; // ~1/2304 WETH per USDC
 const BIG: FakeOrder = { zeroForOne: true, scheduleBudget: 1000n * W, slices: 10 }; // 100 USDC slices
 
 function fakeChain(statusById: Record<string, number>, opts: FakeOpts = {}) {
   const sent: { fn: string; id: bigint; gas: bigint }[] = [];
+  const simulated: string[] = [];
   const ids = Object.keys(statusById).map(BigInt);
   const publicClient = {
     getBlockNumber: async () => 1_000_000n,
@@ -50,6 +53,12 @@ function fakeChain(statusById: Record<string, number>, opts: FakeOpts = {}) {
       }
     },
     waitForTransactionReceipt: async ({ hash }: { hash: Hex }) => ({ status: "success", transactionHash: hash }),
+    call: async ({ data }: { data: Hex }) => {
+      const d = decodeFunctionData({ abi: dcaAbi, data });
+      simulated.push(d.functionName);
+      if (opts.revertIds?.includes((d.args as [bigint])[0])) throw new Error("execution reverted: blacklisted");
+      return { data: "0x" };
+    },
   } as unknown as PublicClient;
   const walletClient = {
     account: { address: KEEPER },
@@ -60,7 +69,7 @@ function fakeChain(statusById: Record<string, number>, opts: FakeOpts = {}) {
       return `0x${sent.length.toString(16).padStart(64, "0")}` as Hex;
     },
   } as unknown as WalletClient;
-  return { publicClient, walletClient, sent };
+  return { publicClient, walletClient, sent, simulated };
 }
 
 describe("runKeeper", () => {
@@ -124,6 +133,18 @@ describe("runKeeper", () => {
     expect(c.sent.map((s) => s.fn)).toEqual(["closeExpired"]);
     expect(run.errors).toHaveLength(1);
     expect(run.errors[0].error).toMatch(/price guard unavailable/);
+  });
+
+  it("F-4: a ready slice that would revert is skipped without gas, and the pass keeps going", async () => {
+    // order 2 reads ready in canExecute but its recipient is blacklisted by the token
+    const c = fakeChain({ "1": 0, "2": 0, "3": 0, "4": 4 }, { revertIds: [2n] });
+    const run = await runKeeper({ ...c, deployment: dep, maxTx: 3 });
+    expect(c.sent.map((s) => [s.fn, s.id])).toEqual([["closeExpired", 4n], ["executeSlice", 1n], ["executeSlice", 3n]]);
+    expect(run.held["would-revert"]).toBe(1);
+    expect(run.executed.map((e) => e.id)).toEqual([1n, 3n]);
+    expect(run.errors).toEqual([]);
+    expect(run.deferred).toBe(0); // the skipped slice did not use a slot of the cap
+    expect(c.simulated).toEqual(["executeSlice", "executeSlice", "executeSlice"]); // refunds are not simulated
   });
 
   it("skips dust orders and sends the largest slices first", async () => {

@@ -1,5 +1,5 @@
 import type { Address } from "viem";
-import type { DcaOrderInput } from "./dca.js";
+import { DEFAULT_MAX_SPREAD_BPS, type DcaOrderInput } from "./dca.js";
 import type { Side } from "./regime.js";
 import { toAmount } from "./units.js";
 
@@ -39,8 +39,13 @@ export const PROTECTIONS = {
   "spread-guard": { maxSpreadBps: 0, pauseOnTrend: false, catchUp: true },
   /** Also hold while a trend runs with this side, before the spread has even ramped. */
   "trend-pause": { maxSpreadBps: 0, pauseOnTrend: true, catchUp: true },
-  /** Buy every period whatever the spread, like a plain recurring buy. */
-  "always": { maxSpreadBps: 10_000, pauseOnTrend: false, catchUp: true },
+  /**
+   * Buy every period through an ordinary trend, like a plain recurring buy, but hold while this
+   * side's spread is above DEFAULT_MAX_SPREAD_BPS (1%). With no cap a pool pushed in the block
+   * before a slot fills the slice at the pushed price (battle test F-3); the push arms the spread
+   * and the cap holds the slice. To pay any spread, set `maxSpreadBps: 10_000` on the order.
+   */
+  "always": { maxSpreadBps: DEFAULT_MAX_SPREAD_BPS, pauseOnTrend: false, catchUp: true },
 } as const;
 export type Protection = keyof typeof PROTECTIONS;
 
@@ -55,15 +60,20 @@ export const PROTECTION_TEXT: Record<Protection, { title: string; detail: string
   },
   always: {
     title: "Always fill",
-    detail: "Fills every period whatever the spread, like a plain recurring order on an exchange.",
+    detail:
+      "Fills every period through an ordinary trend, like a plain recurring order on an exchange. Waits only while the trend spread on your side is above 1%, which is also what a pushed pool looks like; later fills catch up.",
   },
 };
 
 type Common = {
   side: Side;
   protection?: Protection;
-  /** USDC per WETH: the most a buy pays / the least a sell accepts. */
-  limitPrice?: string | number;
+  /** USDC per WETH: the most a buy pays / the least a sell accepts. Omit for the auto limit
+   *  from `referencePrice`; `null` for none. */
+  limitPrice?: string | number | null;
+  /** The current price (USDC per WETH), for the auto limit (DEFAULT_LIMIT_TOLERANCE_BPS away). */
+  referencePrice?: string | number;
+  limitToleranceBps?: number;
   maxSlippageBps?: number;
   /** Unix seconds; omit to start now. */
   startTime?: number | bigint;
@@ -84,6 +94,8 @@ export function recurringOrder(r: Common & { amountPerBuy: string | number | big
     startTime: r.startTime,
     ...PROTECTIONS[r.protection ?? "spread-guard"],
     limitPrice: r.limitPrice,
+    referencePrice: r.referencePrice,
+    limitToleranceBps: r.limitToleranceBps,
     maxSlippageBps: r.maxSlippageBps,
     recipient: r.recipient,
     minSlice: r.minSlice,
@@ -106,6 +118,8 @@ export function twapOrder(t: Common & { total: string | number | bigint; duratio
     duration: t.durationSec,
     ...PROTECTIONS[t.protection ?? "spread-guard"],
     limitPrice: t.limitPrice,
+    referencePrice: t.referencePrice,
+    limitToleranceBps: t.limitToleranceBps,
     maxSlippageBps: t.maxSlippageBps,
     recipient: t.recipient,
     minSlice: t.minSlice,
