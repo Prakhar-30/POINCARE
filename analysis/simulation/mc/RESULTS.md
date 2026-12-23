@@ -7,7 +7,7 @@ Attack research used to add shapes: [ATTACK_RESEARCH_2026-12-21.md](ATTACK_RESEA
 ## Round 3: the full campaign on the final code (2026-12-23)
 
 Code: 60cb0c8 (run gate that lasts as long as the evidence). Forge 1.11.0, solc 0.8.30, fuzz seeds 1 to 4, twice the
-round-2 budget: **114,000 fuzz episodes in all 22 families (110,000 plus 4,000 S3 flat-price checks) and 1,024 S1
+round-2 budget (four times for S5): **114,000 fuzz episodes in all 22 families (110,000 plus 4,000 S3 flat-price checks) and 1,024 S1
 invariant runs (depth 300, 307,200 handler calls). No hard invariant (I1–I12) failed.** Every family gave the same verdict
 as in round 2 but one economic target: the S3 dodge premium at p95 is 10.3% of the honest spread (target 10%, round 2: 9.7%).
 The code before the fix gives the same 10.3% on these draws, so this is the larger sample, not the change. Economic aggregate: `econ_agg_114k.txt`; the per-episode CSVs here are still round 2's. The same S3 and S4
