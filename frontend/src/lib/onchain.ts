@@ -1,5 +1,6 @@
 import { encodeAbiParameters, keccak256, parseAbiItem, zeroHash, type PublicClient } from "viem";
-import { CONTRACTS, IS_LIVE, TREND, type TrendLabel } from "@/config/contracts";
+import { CONTRACTS, IS_LIVE, type TrendLabel } from "@/config/contracts";
+import { fromPair, marketPrice, marketTrend, sideToZeroForOne, usdcIsToken0 } from "@/lib/poincare-sdk";
 import { fromWei, fromWad } from "@/lib/units";
 import type { SwapRow } from "@/lib/db";
 
@@ -7,8 +8,8 @@ import type { SwapRow } from "@/lib/db";
  * On-chain swap history for this pool, read from the hook's `HookSwap` event. The
  * native PoolManager `Swap` event is empty for a custom-curve hook (it bypasses
  * native accounting); the hook emits HookSwap(poolId, sender, amount0, amount1,
- * fee0, fee1) on every swap, with amount0 = currency0 (USDC), amount1 = currency1
- * (WETH), positive = input, negative = output.
+ * fee0, fee1) on every swap, with amounts in currency0 / currency1 order, positive =
+ * input, negative = output.
  *
  * The public RPC caps eth_getLogs at 10k blocks per call, so deep history is read
  * by paging in <=10k-block windows (see useOnchainTape).
@@ -56,17 +57,16 @@ export async function fetchHookSwaps(
   });
 
   const rows = logs.map((l): SwapRow => {
-    const a0 = l.args.amount0 as bigint; // currency0 = USDC
-    const a1 = l.args.amount1 as bigint; // currency1 = WETH
-    const buy = a0 > 0n; // USDC in -> buying WETH
-    const usdc = fromWei(buy ? a0 : -a0, "USDC");
-    const weth = fromWei(buy ? -a1 : a1, "WETH");
+    const legs = fromPair(CONTRACTS, [l.args.amount0 as bigint, l.args.amount1 as bigint]);
+    const buy = legs.usdc > 0n; // USDC in -> buying WETH
+    const usdc = fromWei(buy ? legs.usdc : -legs.usdc, "USDC");
+    const weth = fromWei(buy ? -legs.weth : legs.weth, "WETH");
     return {
       tx_hash: l.transactionHash,
       block_number: Number(l.blockNumber),
       ts: tsOf(l.blockNumber ?? 0n),
       trader: ((l.args.sender as string) ?? "").toLowerCase(),
-      zero_for_one: buy,
+      zero_for_one: sideToZeroForOne(CONTRACTS, buy ? "buy" : "sell"),
       side: buy ? "buy_weth" : "sell_weth",
       amount_in: buy ? usdc : weth,
       amount_out: buy ? weth : usdc,
@@ -92,19 +92,25 @@ export const DETECTOR_SAMPLE_EVENT = parseAbiItem(
 /** One decoded detector sample: the full detector state at one block. */
 export type DetectorPoint = {
   block_number: number;
-  /** UI price, USDC per WETH (the on-chain priceWad is WETH/USDC, inverted here). */
+  /** UI price, USDC per WETH. */
   price: number;
   /** Clipped log-return the detector consumed (hook orientation). */
   r: number;
+  /** Raw CUSUM evidence in hook orientation, as stored; see `evidenceOf` for the chart's. */
   s_pos: number;
   s_neg: number;
   d: number;
   sigma: number;
   kappa: number;
-  /** UI trend label (hook orientation inverted to match the chart; see TREND). */
+  /** UI trend label, in chart orientation. */
   trend: TrendLabel;
   fee: number;
 };
+
+/** Evidence for a falling and a rising chart: the hook's own price rises (s_pos) when the chart
+ *  falls if USDC is currency0, and with it otherwise. */
+export const evidenceOf = (p: Pick<DetectorPoint, "s_pos" | "s_neg">): { down: number; up: number } =>
+  usdcIsToken0(CONTRACTS) ? { down: p.s_pos, up: p.s_neg } : { down: p.s_neg, up: p.s_pos };
 
 /** Fetch + decode DetectorSample logs in [fromBlock, toBlock], ascending by block. */
 export async function fetchDetectorSamples(
@@ -119,19 +125,16 @@ export async function fetchDetectorSamples(
     toBlock,
   });
 
-  return logs.map((l) => {
-    const priceWad = fromWad(l.args.priceWad as bigint); // WETH per USDC (hook orientation)
-    return {
-      block_number: Number(l.args.blockNumber as bigint),
-      price: priceWad > 0 ? 1 / priceWad : 0,
-      r: fromWad(l.args.r as bigint),
-      s_pos: fromWad(l.args.sPos as bigint),
-      s_neg: fromWad(l.args.sNeg as bigint),
-      d: fromWad(l.args.dWad as bigint),
-      sigma: fromWad(l.args.sigmaWad as bigint),
-      kappa: fromWad(l.args.kappaWad as bigint),
-      trend: TREND[Number(l.args.trend)] ?? "none",
-      fee: fromWad(l.args.feeWad as bigint),
-    };
-  });
+  return logs.map((l) => ({
+    block_number: Number(l.args.blockNumber as bigint),
+    price: marketPrice(CONTRACTS, l.args.priceWad as bigint),
+    r: fromWad(l.args.r as bigint),
+    s_pos: fromWad(l.args.sPos as bigint),
+    s_neg: fromWad(l.args.sNeg as bigint),
+    d: fromWad(l.args.dWad as bigint),
+    sigma: fromWad(l.args.sigmaWad as bigint),
+    kappa: fromWad(l.args.kappaWad as bigint),
+    trend: marketTrend(CONTRACTS, Number(l.args.trend)),
+    fee: fromWad(l.args.feeWad as bigint),
+  }));
 }

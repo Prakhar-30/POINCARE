@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { classify, diffRegime, marketTrend, toRegime, trendOnsets, withTrendSide, type DetectorSample } from "../src/regime.js";
+import { UNICHAIN_SEPOLIA } from "../src/deployments.js";
+import { marketTrend, withTrendSide } from "../src/pool.js";
+import { classify, diffRegime, toRegime, trendOnsets, type DetectorSample } from "../src/regime.js";
 
 const W = 10n ** 18n;
 
 /** A regime from raw hook values: hookTrend 0 None, 1 Up (market down), 2 Down (market up). */
 function regime(over: { block?: bigint; hookTrend?: number; sPos?: bigint; sNeg?: bigint; kappa?: bigint; buy?: bigint; sell?: bigint; d?: bigint } = {}) {
   return toRegime(
+    UNICHAIN_SEPOLIA,
     over.block ?? 100n,
     { sPos: over.sPos ?? 0n, sNeg: over.sNeg ?? 0n, d: over.d ?? (9n * W) / 10n, sigma: W / 100n, kappa: over.kappa ?? 0n, trend: over.hookTrend ?? 0 },
     [over.buy ?? 0n, (3n * W) / 1000n],
@@ -19,16 +22,16 @@ function regime(over: { block?: bigint; hookTrend?: number; sPos?: bigint; sNeg?
 
 describe("orientation", () => {
   it("hook trend -> market trend is inverted", () => {
-    expect(marketTrend(0)).toBe("none");
-    expect(marketTrend(1)).toBe("down");
-    expect(marketTrend(2)).toBe("up");
+    expect(marketTrend(UNICHAIN_SEPOLIA, 0)).toBe("none");
+    expect(marketTrend(UNICHAIN_SEPOLIA, 1)).toBe("down");
+    expect(marketTrend(UNICHAIN_SEPOLIA, 2)).toBe("up");
   });
 
   it("with-trend side matches PoincareHook._spreadGiven", () => {
     // hook Up is pushed by oneForZero (selling WETH); hook Down by zeroForOne (buying WETH)
-    expect(withTrendSide(1)).toBe("sell");
-    expect(withTrendSide(2)).toBe("buy");
-    expect(withTrendSide(0)).toBeNull();
+    expect(withTrendSide(UNICHAIN_SEPOLIA, 1)).toBe("sell");
+    expect(withTrendSide(UNICHAIN_SEPOLIA, 2)).toBe("buy");
+    expect(withTrendSide(UNICHAIN_SEPOLIA, 0)).toBeNull();
   });
 
   it("price is USDC per WETH and evidence is market-oriented", () => {

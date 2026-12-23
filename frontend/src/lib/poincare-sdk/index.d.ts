@@ -1586,7 +1586,12 @@ declare const erc20Abi: readonly [{
     }];
 }];
 
-/** The one function the SDK calls on the Uniswap v4 router: a single-pool exact-input swap. */
+/**
+ * The one function the SDK calls on the swap router: a single-pool exact-input swap. The same
+ * signature on PoincareRouter (src/periphery/PoincareRouter.sol, the router for new deployments)
+ * and on hookmate's IUniswapV4Router04. On PoincareRouter the payer is always the transaction's
+ * sender; it has no `swap(bytes,uint256)` entry point (finding F-2).
+ */
 declare const routerAbi: readonly [{
     readonly type: "function";
     readonly name: "swapExactTokensForTokens";
@@ -1749,12 +1754,22 @@ type PoincareDeployment = {
     poolManager: Address;
     hook: Address;
     lens: Address;
-    /** Canonical Uniswap v4 router the app and the DCA contract trade through. */
+    /**
+     * The swap router the app, the SDK's `planSwap` and the DCA contract trade through. Called only
+     * through `swapExactTokensForTokens` (single pool), which PoincareRouter
+     * (src/periphery/PoincareRouter.sol) and hookmate's IUniswapV4Router04 share. New deployments
+     * use PoincareRouter: hookmate's V4Router checks the payer of `swap(bytes,uint256)` at a fixed
+     * calldata offset, so a non-canonical encoding spends any wallet's router allowance (finding
+     * F-2, test/attack/R6Router.t.sol).
+     */
     router: Address;
-    /** currency0 */
+    /** Which of the two is currency0 follows from the addresses (see pool.ts). */
     usdc: Address;
-    /** currency1 */
     weth: Address;
+    decimals: {
+        usdc: number;
+        weth: number;
+    };
     /** The PoincareDCA periphery; undefined on a chain where it is not deployed. */
     dca?: Address;
     deployBlock: bigint;
@@ -1768,8 +1783,11 @@ type PoincareDeployment = {
         weth: bigint;
     };
 };
-/** Both pool tokens are 18-decimal on the testnet deployment. */
-declare const TOKEN_DECIMALS = 18;
+/**
+ * Base (chain 8453) is not listed yet. When it is, `router` is a PoincareRouter deployed with
+ * script/DeployPoincareRouter.s.sol (deployments/base-router.json), never the hookmate table's
+ * Base V4Router: router: "deploy PoincareRouter" (address not set yet).
+ */
 /** The live testnet pool (deployments/unichain-sepolia.json). */
 declare const UNICHAIN_SEPOLIA: PoincareDeployment;
 /** A deployment with the DCA periphery address filled in (e.g. from unichain-sepolia-dca.json). */
@@ -1781,32 +1799,67 @@ declare function requireDca(dep: PoincareDeployment): Address;
 
 declare const WAD: bigint;
 declare const BPS = 10000n;
+/** LP shares are the hook's own ERC-20, always 18 decimals whatever the pool's tokens use. */
+declare const SHARE_DECIMALS = 18;
 /** A WAD fixed-point value as a JS number (display / ratios only, not for amounts on chain). */
 declare const fromWad: (x: bigint) => number;
 /** Spread or fee as basis points, rounded UP: the same rounding PoincareDCA applies on chain. */
 declare const wadToBpsUp: (x: bigint) => number;
 /** A decimal string or number (e.g. "2300.5", 0.25) as an exact WAD bigint, without float drift. */
 declare function decimalToWad(v: string | number): bigint;
+/** The inverse of decimalToWad, exact. */
+declare const wadToDecimal: (w: bigint) => string;
 /** Token amount in base units. A bigint is taken as already in base units. */
-declare function toAmount(v: string | number | bigint, decimals?: number): bigint;
-declare const formatAmount: (v: bigint, decimals?: number) => string;
+declare function toAmount(v: string | number | bigint, decimals: number): bigint;
+declare const formatAmount: (v: bigint, decimals: number) => string;
 
+/**
+ * Token order and decimals. Uniswap v4 sorts a pool's tokens by address, so USDC is currency0 on
+ * Unichain Sepolia but currency1 on Base, where it also has 6 decimals. The hook's own price
+ * (token1 per token0) and its Up / Down trend flip with that order. Everything else in the SDK
+ * speaks USDC and WETH, buy and sell, and USDC per WETH (what the charts show); this file is the
+ * one place that converts.
+ */
+type PoolTokens = Pick<PoincareDeployment, "usdc" | "weth" | "decimals">;
+type Leg = "usdc" | "weth";
+declare const LEG_SYMBOL: Record<Leg, string>;
+type Legs<T = bigint> = Record<Leg, T>;
+/** buy = pay USDC for WETH; sell = pay WETH for USDC. */
+type Side = "buy" | "sell";
 /** Cusum.Trend as the hook stores it: 0 None, 1 Up, 2 Down (hook orientation). */
 type HookTrend = 0 | 1 | 2;
 /** Trend of the USDC-per-WETH market price. */
 type MarketTrend = "none" | "up" | "down";
-/** buy = pay USDC for WETH (zeroForOne); sell = pay WETH for USDC. */
-type Side = "buy" | "sell";
-declare const sideToZeroForOne: (side: Side) => boolean;
-declare const zeroForOneToSide: (zeroForOne: boolean) => Side;
-declare function marketTrend(t: HookTrend | number): MarketTrend;
+declare const usdcIsToken0: (pool: PoolTokens) => boolean;
+/** An on-chain (token0, token1) pair as named legs. */
+declare const fromPair: <T>(pool: PoolTokens, [a0, a1]: readonly [T, T]) => Legs<T>;
+/** Named legs in the pool's (token0, token1) order. */
+declare const toPair: <T>(pool: PoolTokens, { usdc, weth }: Legs<T>) => [T, T];
+declare const inputLeg: (side: Side) => Leg;
+declare const outputLeg: (side: Side) => Leg;
+declare const sideToZeroForOne: (pool: PoolTokens, side: Side) => boolean;
+declare const zeroForOneToSide: (pool: PoolTokens, zeroForOne: boolean) => Side;
+/** Token units ("1000") to base units; a bigint is taken as already in base units. */
+declare const parseLeg: (pool: PoolTokens, leg: Leg, v: string | number | bigint) => bigint;
+declare const formatLeg: (pool: PoolTokens, leg: Leg, v: bigint) => string;
+/** "1000 USDC" */
+declare const describeLeg: (pool: PoolTokens, leg: Leg, v: bigint) => string;
+/** One whole token of each leg, in base units. */
+declare const unitsOf: (pool: PoolTokens) => Legs;
+/** USDC per WETH implied by two amounts in base units; 0 when there is no WETH. */
+declare function usdcPerWeth(pool: PoolTokens, { usdc, weth }: Legs): number;
+/** The hook's price (token1 per token0, raw units, WAD) as USDC per WETH. */
+declare const marketPrice: (pool: PoolTokens, priceWad: bigint) => number;
+/** A WETH amount valued in USDC base units at the hook's price (token1 per token0, WAD). */
+declare function wethInUsdc(pool: PoolTokens, weth: bigint, priceWad: bigint): bigint;
+/** The hook's trend as the USDC-per-WETH chart shows it: inverted when USDC is token0. */
+declare function marketTrend(pool: PoolTokens, t: HookTrend | number): MarketTrend;
 /**
- * The side a trend makes "with-trend": the side the hook charges its spread on once kappa
- * ramps. Mirrors PoincareHook._spreadGiven: hook Up is pushed by oneForZero (sells of WETH),
- * hook Down by zeroForOne (buys of WETH). In market terms: buyers push an up-trend, sellers a
- * down-trend.
+ * The side a trend makes "with-trend": the side the hook charges its spread on once kappa ramps.
+ * Buyers push an up-trend, sellers a down-trend (PoincareHook._spreadGiven).
  */
-declare function withTrendSide(t: HookTrend | number): Side | null;
+declare function withTrendSide(pool: PoolTokens, t: HookTrend | number): Side | null;
+
 /**
  * calm: no confirmed trend and little evidence; building: evidence past 60% of the threshold
  * but nothing charged yet; engaged: a trend is confirmed and the with-trend side pays a spread.
@@ -1872,7 +1925,7 @@ type Snap = {
     trend: number;
 };
 /** Pure assembly of a Regime from raw reads (exported for tests and custom transports). */
-declare function toRegime(blockNumber: bigint, snap: Snap, buy: readonly [bigint, bigint], sell: readonly [bigint, bigint], thresholdH: bigint, dFloor: bigint, kappaMax: bigint, midPriceWad: bigint): Regime;
+declare function toRegime(pool: PoolTokens, blockNumber: bigint, snap: Snap, buy: readonly [bigint, bigint], sell: readonly [bigint, bigint], thresholdH: bigint, dFloor: bigint, kappaMax: bigint, midPriceWad: bigint): Regime;
 type RegimeEvent = {
     type: "trend-started";
     trend: "up" | "down";
@@ -1984,6 +2037,38 @@ declare const MIN_INTERVAL = 60;
 declare const MAX_SLICES = 10000;
 /** PoincareDCA v2 caps minPriceWad at 2^128 - 1 (larger values could overflow the limit check). */
 declare const MAX_MIN_PRICE_WAD: bigint;
+/**
+ * Default cap on the trend spread a slice may pay (bps), used when an order sets none.
+ *
+ * `maxSlippageBps` only bounds a move made earlier in the slice's OWN block and the fill against
+ * the pool's CURRENT mid. A pool pushed at the end of one block and filled first in the next (the
+ * slot times are public, so no keeper role is needed) passes both. Across blocks the only bounds
+ * are the limit price and this cap: a push big enough to arm the pool's trend detector makes it
+ * charge the order's side a spread, and the cap then holds the slice. Why 1% (battle test,
+ * analysis/simulation/mc, F-3): in R1 (test/attack/R1R7CrossBlockDCA.t.sol) a push of 10% of the
+ * reserve cost a slice 2,165 bps with no cap and no limit; a 2% cap still let a push that armed a
+ * 1.33% spread through (234 bps lost, attacker +74 bps of the slice); a 1% cap held it, leaving
+ * only pushes too small to arm the detector (41 bps worst, attacker +32 bps), below the default
+ * 50 bps slippage. In S7 the cross-block shortfall was p95 857 bps uncapped vs 138-243 bps with a
+ * cap of 0.5% or 2%. The cost: the spread is 0 outside a trend, so the cap holds nothing in a calm
+ * market; in S4's honest trends the spread was above 1% in 66% of samples and above 2% in 61%, so
+ * 1% holds a slice only slightly more often than 2%, and catch-up fills make held slices up. The
+ * cap is not a hard bound (a push that does not arm the detector passes it, see F-1); the limit
+ * price is. Pass 10_000 to switch it off.
+ */
+declare const DEFAULT_MAX_SPREAD_BPS = 100;
+/**
+ * Default distance (bps) of the auto limit price from the current price, when an order gives a
+ * `referencePrice` but no `limitPrice`: a buy pays at most price × 1.10, a sell accepts at least
+ * price × 0.90. The limit is the one hard bound across blocks, and the only one left when the
+ * detector does not arm (S7: with a limit 1-10% from market, cross-block shortfall p95 166 bps vs
+ * 857 bps without). It is fixed at creation, so it must survive the plan's own drift: 10% is about
+ * two standard deviations of a three-day ETH move (daily volatility ~3%), so an ordinary plan is
+ * not stalled. A long plan in a trending market can reach it, and then waits (`below-limit`) until
+ * the price comes back or the deadline refunds the rest; a short TWAP should pass a tighter
+ * `limitToleranceBps` or its own `limitPrice`.
+ */
+declare const DEFAULT_LIMIT_TOLERANCE_BPS = 1000;
 /** Human-friendly order description. Amounts are in the INPUT token (USDC to buy, WETH to sell). */
 type DcaOrderInput = {
     side: Side;
@@ -1998,16 +2083,28 @@ type DcaOrderInput = {
     deadline?: number | bigint;
     /** Alternative to `deadline`: seconds from the start (a TWAP's window). Ignored if `deadline` is set. */
     duration?: number;
-    /** Hold a slot while the spread on this side is above this many bps. Default: no cap. */
+    /** Hold a slot while the spread on this side is above this many bps. Default
+     *  `DEFAULT_MAX_SPREAD_BPS` (100); 10_000 switches the cap off. */
     maxSpreadBps?: number;
     /** Hold while a trend runs with this side. Default false. */
     pauseOnTrend?: boolean;
     /** Grow later slices to make up skipped slots. Default true. */
     catchUp?: boolean;
-    /** Max shortfall vs the in-transaction Lens quote. Default 50 bps. */
+    /**
+     * Max shortfall (bps) vs a move made earlier in the slice's own block and vs the pool's current
+     * mid net of fee and spread. Default 50. It does NOT bound a move made in an earlier block: use
+     * `limitPrice` / `maxSpreadBps` for that.
+     */
     maxSlippageBps?: number;
-    /** USDC per WETH: the most a buy pays, or the least a sell accepts. Omit for no limit. */
-    limitPrice?: string | number;
+    /**
+     * USDC per WETH: the most a buy pays, or the least a sell accepts. Omit to derive one from
+     * `referencePrice` (see `DEFAULT_LIMIT_TOLERANCE_BPS`); `null` for no limit at all.
+     */
+    limitPrice?: string | number | null;
+    /** The current pool price (USDC per WETH, e.g. `regime().price`), used for the auto limit. */
+    referencePrice?: string | number;
+    /** Distance of the auto limit from `referencePrice`, bps. Default `DEFAULT_LIMIT_TOLERANCE_BPS`. */
+    limitToleranceBps?: number;
     /** Receives every fill. Defaults to the order owner. */
     recipient?: Address;
     /**
@@ -2037,14 +2134,35 @@ declare class DcaParamError extends Error {
     constructor(reason: string, detail?: string);
 }
 /**
- * Limit price (USDC per WETH) -> PoincareDCA.minPriceWad (output per 1 input, WAD).
+ * Limit price (USDC per WETH) -> PoincareDCA.minPriceWad (output per input in base units, WAD).
  * A buy pays USDC and receives WETH, so its floor is WETH per USDC = 1 / price.
  */
-declare function limitToMinPriceWad(side: Side, limitPrice: string | number): bigint;
+declare function limitToMinPriceWad(pool: PoolTokens, side: Side, limitPrice: string | number): bigint;
+/**
+ * The default limit for an order placed at `referencePrice` (USDC per WETH): `toleranceBps` worse
+ * than it for the order's side (above it for a buy, below it for a sell). Returns a decimal string.
+ */
+declare function autoLimitPrice(side: Side, referencePrice: string | number, toleranceBps?: number): string;
+/**
+ * True when an order has neither a limit price nor a spread cap. Such an order is bounded only
+ * by `maxSlippageBps`, which does not cover a move made in an earlier block, so a public-schedule
+ * cross-block sandwich can take a large share of each slice. Apps should warn before sending one.
+ */
+declare function isUnprotectedAcrossBlocks(p: {
+    minPriceWad: bigint;
+    maxSpreadBps: number;
+}): boolean;
 /** The inverse of limitToMinPriceWad, for display. */
-declare function minPriceWadToLimit(side: Side, minPriceWad: bigint): number | null;
+declare function minPriceWadToLimit(pool: PoolTokens, side: Side, minPriceWad: bigint): number | null;
 /** Build PoincareDCA.OrderParams from a human description, validated like the contract. */
-declare function buildOrderParams(input: DcaOrderInput, nowSec?: number | bigint): DcaOrderParams;
+declare function buildOrderParams(pool: PoolTokens, input: DcaOrderInput, nowSec?: number | bigint): DcaOrderParams;
+/**
+ * `input` with `referencePrice` set to the current price when it has neither a limit nor a
+ * reference of its own, so `buildOrderParams` gives it the auto limit. A price of 0 (no pool
+ * price) leaves it unchanged. The price is the pool's spot mid (`regime().price`): read it when
+ * the user plans the order, so the limit is shown to them before they sign.
+ */
+declare function withReferencePrice(input: DcaOrderInput, price: number): DcaOrderInput;
 /**
  * PoincareDCA._validate, with the same reason strings. `dca` rejects the contract as recipient;
  * `minSlice` is the contract's minimum planned slice for the order's input token (v2).
@@ -2083,7 +2201,7 @@ type DcaOrder = {
     refunded: bigint;
     minPriceWad: bigint;
 };
-declare function toDcaOrder(id: bigint, o: Omit<DcaOrder, "id" | "side">): DcaOrder;
+declare function toDcaOrder(pool: PoolTokens, id: bigint, o: Omit<DcaOrder, "id" | "side">): DcaOrder;
 /** Slot geometry: which slot `now` is in, the last slot before the deadline, the next opening. */
 declare function slotInfo(o: Pick<DcaOrder, "startTime" | "interval" | "deadline">, now: bigint): {
     slot: bigint;
@@ -2125,7 +2243,7 @@ type DcaEditInput = {
  * Edit params validated exactly like PoincareDCA.editOrder: the remaining budget is re-planned
  * from the new start. The deadline defaults to one spare slot after the last new slice.
  */
-declare function buildEditParams(o: DcaOrder, input: DcaEditInput, nowSec?: number | bigint): DcaEditParams;
+declare function buildEditParams(pool: PoolTokens, o: DcaOrder, input: DcaEditInput, nowSec?: number | bigint): DcaEditParams;
 type SlicePlan = {
     status: DcaStatus;
     amountIn: bigint;
@@ -2292,7 +2410,7 @@ type SwapPlan = {
 };
 /** The pool key, read from the hook itself so fee and tick spacing never drift from the deployment. */
 declare function readPoolKey(client: PublicClient, dep: PoincareDeployment): Promise<PoolKey>;
-declare function swapTokens(dep: PoincareDeployment, side: Side): {
+declare function swapTokens(dep: PoolTokens, side: Side): {
     tokenIn: Address;
     tokenOut: Address;
 };
@@ -2311,6 +2429,12 @@ declare function buildSwapTx(dep: PoincareDeployment, key: PoolKey, p: {
  * Plan an exact-input swap: quote it through the Lens, set a slippage floor, and return the
  * unsigned transactions (an exact approve only when the allowance is short, then the swap).
  * Nothing is sent and no key is needed.
+ *
+ * The approve and the swap are two transactions, so if the swap is never sent or fails, the
+ * approval stays on `dep.router`. On PoincareRouter that is harmless (only the approver can spend
+ * it: the payer is always msg.sender). On hookmate's V4Router a leftover approval can be spent
+ * by anyone through a non-canonical `swap(bytes,uint256)` call (finding F-2), so on a deployment
+ * still pointing at it, revoke a leftover approval (approve 0).
  */
 declare function planSwap(client: PublicClient, dep: PoincareDeployment, from: Address, side: Side, amountIn: bigint, opts?: SwapOptions): Promise<SwapPlan>;
 
@@ -2373,18 +2497,18 @@ type RemoveLiquidityPlan = {
     transactions: TxRequest[];
 };
 /**
- * What the hook takes for a deposit of (usdcDesired, wethDesired), mirroring PoincareHook._getAmountIn:
- * the WETH leg is derived from the USDC leg (floor); if that needs more WETH than offered, the USDC
- * leg is derived from the WETH leg instead. An empty pool takes the desired pair as is.
+ * What the hook takes for a deposit of the desired pair, mirroring PoincareHook._getAmountIn: the
+ * token1 leg is derived from the token0 leg (floor); if that needs more token1 than offered, the
+ * token0 leg is derived from the token1 leg instead. An empty pool takes the desired pair as is.
  */
-declare function depositTaken(r0: bigint, r1: bigint, usdcDesired: bigint, wethDesired: bigint): {
-    usdc: bigint;
-    weth: bigint;
+declare function depositTaken(r0: bigint, r1: bigint, desired0: bigint, desired1: bigint): {
+    amount0: bigint;
+    amount1: bigint;
 };
 /** What burning `shares` redeems for, mirroring PoincareHook._getAmountOut (both legs floor). */
 declare function withdrawalOut(shares: bigint, r0: bigint, r1: bigint, supply: bigint): {
-    usdc: bigint;
-    weth: bigint;
+    amount0: bigint;
+    amount1: bigint;
 };
 /** An address's LP position, read from the hook's share token and reserves. */
 declare function readPosition(client: PublicClient, dep: PoincareDeployment, owner: Address): Promise<Position>;
@@ -2524,9 +2648,14 @@ declare const PROTECTIONS: {
         readonly pauseOnTrend: true;
         readonly catchUp: true;
     };
-    /** Buy every period whatever the spread, like a plain recurring buy. */
+    /**
+     * Buy every period through an ordinary trend, like a plain recurring buy, but hold while this
+     * side's spread is above DEFAULT_MAX_SPREAD_BPS (1%). With no cap a pool pushed in the block
+     * before a slot fills the slice at the pushed price (battle test F-3); the push arms the spread
+     * and the cap holds the slice. To pay any spread, set `maxSpreadBps: 10_000` on the order.
+     */
     readonly always: {
-        readonly maxSpreadBps: 10000;
+        readonly maxSpreadBps: 100;
         readonly pauseOnTrend: false;
         readonly catchUp: true;
     };
@@ -2539,8 +2668,12 @@ declare const PROTECTION_TEXT: Record<Protection, {
 type Common = {
     side: Side;
     protection?: Protection;
-    /** USDC per WETH: the most a buy pays / the least a sell accepts. */
-    limitPrice?: string | number;
+    /** USDC per WETH: the most a buy pays / the least a sell accepts. Omit for the auto limit
+     *  from `referencePrice`; `null` for none. */
+    limitPrice?: string | number | null;
+    /** The current price (USDC per WETH), for the auto limit (DEFAULT_LIMIT_TOLERANCE_BPS away). */
+    referencePrice?: string | number;
+    limitToleranceBps?: number;
     maxSlippageBps?: number;
     /** Unix seconds; omit to start now. */
     startTime?: number | bigint;
@@ -2589,6 +2722,8 @@ type PoincareClientOptions = {
     /** Needed only for the write helpers (create / cancel / execute / refund). */
     walletClient?: WalletClient;
 };
+/** The viem chain of a deployment. */
+declare function chainOf(dep: PoincareDeployment): Chain;
 /**
  * One object with everything: regime reads and watching, quotes, and DCA orders. Reads need no
  * wallet. Writes go through `walletClient` when one is given; every write also exists as an
@@ -2605,7 +2740,7 @@ declare function createPoincareClient(opts?: PoincareClientOptions): {
         ccipRead?: false | {
             request?: (parameters: viem.CcipRequestParameters) => Promise<CcipRequestReturnType>;
         } | undefined;
-        chain: viem.Chain | undefined;
+        chain: Chain | undefined;
         dataSuffix?: viem.DataSuffix | undefined;
         experimental_blockTag?: viem.BlockTag | undefined;
         key: string;
@@ -2615,8 +2750,8 @@ declare function createPoincareClient(opts?: PoincareClientOptions): {
         transport: viem.TransportConfig<string, viem.EIP1193RequestFn> & Record<string, any>;
         type: string;
         uid: string;
-        call: (parameters: viem.CallParameters<viem.Chain | undefined>) => Promise<viem.CallReturnType>;
-        createAccessList: (parameters: viem.CreateAccessListParameters<viem.Chain | undefined>) => Promise<{
+        call: (parameters: viem.CallParameters<Chain | undefined>) => Promise<viem.CallReturnType>;
+        createAccessList: (parameters: viem.CreateAccessListParameters<Chain | undefined>) => Promise<{
             accessList: viem.AccessList;
             gasUsed: bigint;
         }>;
@@ -2624,9 +2759,9 @@ declare function createPoincareClient(opts?: PoincareClientOptions): {
         createContractEventFilter: <const abi extends viem.Abi | readonly unknown[], eventName extends viem.ContractEventName<abi> | undefined, args extends viem.MaybeExtractEventArgsFromAbi<abi, eventName> | undefined, strict extends boolean | undefined = undefined, fromBlock extends viem.BlockNumber | viem.BlockTag | undefined = undefined, toBlock extends viem.BlockNumber | viem.BlockTag | undefined = undefined>(args: viem.CreateContractEventFilterParameters<abi, eventName, args, strict, fromBlock, toBlock>) => Promise<viem.CreateContractEventFilterReturnType<abi, eventName, args, strict, fromBlock, toBlock>>;
         createEventFilter: <const abiEvent extends viem.AbiEvent | undefined = undefined, const abiEvents extends readonly viem.AbiEvent[] | readonly unknown[] | undefined = abiEvent extends viem.AbiEvent ? [abiEvent] : undefined, strict extends boolean | undefined = undefined, fromBlock extends viem.BlockNumber | viem.BlockTag | undefined = undefined, toBlock extends viem.BlockNumber | viem.BlockTag | undefined = undefined, _EventName extends string | undefined = viem.MaybeAbiEventName<abiEvent>, _Args extends viem.MaybeExtractEventArgsFromAbi<abiEvents, _EventName> | undefined = undefined>(args?: viem.CreateEventFilterParameters<abiEvent, abiEvents, strict, fromBlock, toBlock, _EventName, _Args> | undefined) => Promise<viem.CreateEventFilterReturnType<abiEvent, abiEvents, strict, fromBlock, toBlock, _EventName, _Args>>;
         createPendingTransactionFilter: () => Promise<viem.CreatePendingTransactionFilterReturnType>;
-        estimateContractGas: <chain extends viem.Chain | undefined, const abi extends viem.Abi | readonly unknown[], functionName extends viem.ContractFunctionName<abi, "nonpayable" | "payable">, args extends viem.ContractFunctionArgs<abi, "nonpayable" | "payable", functionName>>(args: viem.EstimateContractGasParameters<abi, functionName, args, chain>) => Promise<viem.EstimateContractGasReturnType>;
-        estimateGas: (args: viem.EstimateGasParameters<viem.Chain | undefined>) => Promise<viem.EstimateGasReturnType>;
-        fillTransaction: <chainOverride extends viem.Chain | undefined = undefined, accountOverride extends viem.Account | Address | undefined = undefined>(args: viem.FillTransactionParameters<viem.Chain | undefined, viem.Account | undefined, chainOverride, accountOverride>) => Promise<viem.FillTransactionReturnType<viem.Chain | undefined, chainOverride>>;
+        estimateContractGas: <chain extends Chain | undefined, const abi extends viem.Abi | readonly unknown[], functionName extends viem.ContractFunctionName<abi, "nonpayable" | "payable">, args extends viem.ContractFunctionArgs<abi, "nonpayable" | "payable", functionName>>(args: viem.EstimateContractGasParameters<abi, functionName, args, chain>) => Promise<viem.EstimateContractGasReturnType>;
+        estimateGas: (args: viem.EstimateGasParameters<Chain | undefined>) => Promise<viem.EstimateGasReturnType>;
+        fillTransaction: <chainOverride extends Chain | undefined = undefined, accountOverride extends viem.Account | Address | undefined = undefined>(args: viem.FillTransactionParameters<Chain | undefined, viem.Account | undefined, chainOverride, accountOverride>) => Promise<viem.FillTransactionReturnType<Chain | undefined, chainOverride>>;
         getBalance: (args: viem.GetBalanceParameters) => Promise<viem.GetBalanceReturnType>;
         getBlobBaseFee: () => Promise<viem.GetBlobBaseFeeReturnType>;
         getBlock: <includeTransactions extends boolean = false, blockTag extends viem.BlockTag = "latest">(args?: viem.GetBlockParameters<includeTransactions, blockTag> | undefined) => Promise<{
@@ -2659,6 +2794,7 @@ declare function createPoincareClient(opts?: PoincareClientOptions): {
             transactions: includeTransactions extends true ? ({
                 s: viem.Hex;
                 r: viem.Hex;
+                chainId?: number | undefined;
                 type: "legacy";
                 to: Address | null;
                 from: Address;
@@ -2675,7 +2811,6 @@ declare function createPoincareClient(opts?: PoincareClientOptions): {
                 hash: viem.Hash;
                 v: bigint;
                 yParity?: undefined | undefined;
-                chainId?: number | undefined;
                 blockTimestamp?: bigint | undefined;
                 input: viem.Hex;
                 typeHex: viem.Hex | null;
@@ -2685,6 +2820,7 @@ declare function createPoincareClient(opts?: PoincareClientOptions): {
             } | {
                 s: viem.Hex;
                 r: viem.Hex;
+                chainId: number;
                 type: "eip2930";
                 to: Address | null;
                 from: Address;
@@ -2701,7 +2837,6 @@ declare function createPoincareClient(opts?: PoincareClientOptions): {
                 hash: viem.Hash;
                 v: bigint;
                 yParity: number;
-                chainId: number;
                 blockTimestamp?: bigint | undefined;
                 input: viem.Hex;
                 typeHex: viem.Hex | null;
@@ -2711,6 +2846,7 @@ declare function createPoincareClient(opts?: PoincareClientOptions): {
             } | {
                 s: viem.Hex;
                 r: viem.Hex;
+                chainId: number;
                 type: "eip1559";
                 to: Address | null;
                 from: Address;
@@ -2727,7 +2863,6 @@ declare function createPoincareClient(opts?: PoincareClientOptions): {
                 hash: viem.Hash;
                 v: bigint;
                 yParity: number;
-                chainId: number;
                 blockTimestamp?: bigint | undefined;
                 input: viem.Hex;
                 typeHex: viem.Hex | null;
@@ -2737,6 +2872,7 @@ declare function createPoincareClient(opts?: PoincareClientOptions): {
             } | {
                 s: viem.Hex;
                 r: viem.Hex;
+                chainId: number;
                 type: "eip4844";
                 to: Address | null;
                 from: Address;
@@ -2753,7 +2889,6 @@ declare function createPoincareClient(opts?: PoincareClientOptions): {
                 hash: viem.Hash;
                 v: bigint;
                 yParity: number;
-                chainId: number;
                 blockTimestamp?: bigint | undefined;
                 input: viem.Hex;
                 typeHex: viem.Hex | null;
@@ -2763,6 +2898,7 @@ declare function createPoincareClient(opts?: PoincareClientOptions): {
             } | {
                 s: viem.Hex;
                 r: viem.Hex;
+                chainId: number;
                 type: "eip7702";
                 to: Address | null;
                 from: Address;
@@ -2779,7 +2915,6 @@ declare function createPoincareClient(opts?: PoincareClientOptions): {
                 hash: viem.Hash;
                 v: bigint;
                 yParity: number;
-                chainId: number;
                 blockTimestamp?: bigint | undefined;
                 input: viem.Hex;
                 typeHex: viem.Hex | null;
@@ -2788,7 +2923,7 @@ declare function createPoincareClient(opts?: PoincareClientOptions): {
                 transactionIndex: (blockTag extends "pending" ? true : false) extends infer T_14 ? T_14 extends (blockTag extends "pending" ? true : false) ? T_14 extends true ? null : number : never : never;
             })[] : `0x${string}`[];
         }>;
-        getBlockReceipts: (args?: viem.GetBlockReceiptsParameters | undefined) => Promise<viem.GetBlockReceiptsReturnType<viem.Chain | undefined>>;
+        getBlockReceipts: (args?: viem.GetBlockReceiptsParameters | undefined) => Promise<viem.GetBlockReceiptsReturnType<Chain | undefined>>;
         getBlockNumber: (args?: viem.GetBlockNumberParameters | undefined) => Promise<viem.GetBlockNumberReturnType>;
         getBlockTransactionCount: (args?: viem.GetBlockTransactionCountParameters | undefined) => Promise<viem.GetBlockTransactionCountReturnType>;
         getBytecode: (args: viem.GetBytecodeParameters) => Promise<viem.GetBytecodeReturnType>;
@@ -2803,19 +2938,20 @@ declare function createPoincareClient(opts?: PoincareClientOptions): {
         getEnsResolver: (args: viem.GetEnsResolverParameters) => Promise<viem.GetEnsResolverReturnType>;
         getEnsText: (args: viem.GetEnsTextParameters) => Promise<viem.GetEnsTextReturnType>;
         getFeeHistory: (args: viem.GetFeeHistoryParameters) => Promise<viem.GetFeeHistoryReturnType>;
-        estimateFeesPerGas: <chainOverride extends viem.Chain | undefined = undefined, type extends viem.FeeValuesType = "eip1559">(args?: viem.EstimateFeesPerGasParameters<viem.Chain | undefined, chainOverride, type> | undefined) => Promise<viem.EstimateFeesPerGasReturnType<type>>;
+        estimateFeesPerGas: <chainOverride extends Chain | undefined = undefined, type extends viem.FeeValuesType = "eip1559">(args?: viem.EstimateFeesPerGasParameters<Chain | undefined, chainOverride, type> | undefined) => Promise<viem.EstimateFeesPerGasReturnType<type>>;
         getFilterChanges: <filterType extends viem.FilterType, const abi extends viem.Abi | readonly unknown[] | undefined, eventName extends string | undefined, strict extends boolean | undefined = undefined, fromBlock extends viem.BlockNumber | viem.BlockTag | undefined = undefined, toBlock extends viem.BlockNumber | viem.BlockTag | undefined = undefined>(args: viem.GetFilterChangesParameters<filterType, abi, eventName, strict, fromBlock, toBlock>) => Promise<viem.GetFilterChangesReturnType<filterType, abi, eventName, strict, fromBlock, toBlock>>;
         getFilterLogs: <const abi extends viem.Abi | readonly unknown[] | undefined, eventName extends string | undefined, strict extends boolean | undefined = undefined, fromBlock extends viem.BlockNumber | viem.BlockTag | undefined = undefined, toBlock extends viem.BlockNumber | viem.BlockTag | undefined = undefined>(args: viem.GetFilterLogsParameters<abi, eventName, strict, fromBlock, toBlock>) => Promise<viem.GetFilterLogsReturnType<abi, eventName, strict, fromBlock, toBlock>>;
         getGasPrice: () => Promise<viem.GetGasPriceReturnType>;
         getLogs: <const abiEvent extends viem.AbiEvent | undefined = undefined, const abiEvents extends readonly viem.AbiEvent[] | readonly unknown[] | undefined = abiEvent extends viem.AbiEvent ? [abiEvent] : undefined, strict extends boolean | undefined = undefined, fromBlock extends viem.BlockNumber | viem.BlockTag | undefined = undefined, toBlock extends viem.BlockNumber | viem.BlockTag | undefined = undefined>(args?: viem.GetLogsParameters<abiEvent, abiEvents, strict, fromBlock, toBlock> | undefined) => Promise<viem.GetLogsReturnType<abiEvent, abiEvents, strict, fromBlock, toBlock>>;
         getProof: (args: viem.GetProofParameters) => Promise<viem.GetProofReturnType>;
-        estimateMaxPriorityFeePerGas: <chainOverride extends viem.Chain | undefined = undefined>(args?: {
+        estimateMaxPriorityFeePerGas: <chainOverride extends Chain | undefined = undefined>(args?: {
             chain: chainOverride | null;
         } | undefined) => Promise<viem.EstimateMaxPriorityFeePerGasReturnType>;
         getStorageAt: (args: viem.GetStorageAtParameters) => Promise<viem.GetStorageAtReturnType>;
         getTransaction: <blockTag extends viem.BlockTag = "latest">(args: viem.GetTransactionParameters<blockTag>) => Promise<{
             s: viem.Hex;
             r: viem.Hex;
+            chainId?: number | undefined;
             type: "legacy";
             to: Address | null;
             from: Address;
@@ -2832,7 +2968,6 @@ declare function createPoincareClient(opts?: PoincareClientOptions): {
             hash: viem.Hash;
             v: bigint;
             yParity?: undefined | undefined;
-            chainId?: number | undefined;
             blockTimestamp?: bigint | undefined;
             input: viem.Hex;
             typeHex: viem.Hex | null;
@@ -2842,6 +2977,7 @@ declare function createPoincareClient(opts?: PoincareClientOptions): {
         } | {
             s: viem.Hex;
             r: viem.Hex;
+            chainId: number;
             type: "eip2930";
             to: Address | null;
             from: Address;
@@ -2858,7 +2994,6 @@ declare function createPoincareClient(opts?: PoincareClientOptions): {
             hash: viem.Hash;
             v: bigint;
             yParity: number;
-            chainId: number;
             blockTimestamp?: bigint | undefined;
             input: viem.Hex;
             typeHex: viem.Hex | null;
@@ -2868,6 +3003,7 @@ declare function createPoincareClient(opts?: PoincareClientOptions): {
         } | {
             s: viem.Hex;
             r: viem.Hex;
+            chainId: number;
             type: "eip1559";
             to: Address | null;
             from: Address;
@@ -2884,7 +3020,6 @@ declare function createPoincareClient(opts?: PoincareClientOptions): {
             hash: viem.Hash;
             v: bigint;
             yParity: number;
-            chainId: number;
             blockTimestamp?: bigint | undefined;
             input: viem.Hex;
             typeHex: viem.Hex | null;
@@ -2894,6 +3029,7 @@ declare function createPoincareClient(opts?: PoincareClientOptions): {
         } | {
             s: viem.Hex;
             r: viem.Hex;
+            chainId: number;
             type: "eip4844";
             to: Address | null;
             from: Address;
@@ -2910,7 +3046,6 @@ declare function createPoincareClient(opts?: PoincareClientOptions): {
             hash: viem.Hash;
             v: bigint;
             yParity: number;
-            chainId: number;
             blockTimestamp?: bigint | undefined;
             input: viem.Hex;
             typeHex: viem.Hex | null;
@@ -2920,6 +3055,7 @@ declare function createPoincareClient(opts?: PoincareClientOptions): {
         } | {
             s: viem.Hex;
             r: viem.Hex;
+            chainId: number;
             type: "eip7702";
             to: Address | null;
             from: Address;
@@ -2936,7 +3072,6 @@ declare function createPoincareClient(opts?: PoincareClientOptions): {
             hash: viem.Hash;
             v: bigint;
             yParity: number;
-            chainId: number;
             blockTimestamp?: bigint | undefined;
             input: viem.Hex;
             typeHex: viem.Hex | null;
@@ -2944,11 +3079,11 @@ declare function createPoincareClient(opts?: PoincareClientOptions): {
             blockHash: (blockTag extends "pending" ? true : false) extends infer T_13 ? T_13 extends (blockTag extends "pending" ? true : false) ? T_13 extends true ? null : `0x${string}` : never : never;
             transactionIndex: (blockTag extends "pending" ? true : false) extends infer T_14 ? T_14 extends (blockTag extends "pending" ? true : false) ? T_14 extends true ? null : number : never : never;
         }>;
-        getTransactionConfirmations: (args: viem.GetTransactionConfirmationsParameters<viem.Chain | undefined>) => Promise<viem.GetTransactionConfirmationsReturnType>;
+        getTransactionConfirmations: (args: viem.GetTransactionConfirmationsParameters<Chain | undefined>) => Promise<viem.GetTransactionConfirmationsReturnType>;
         getTransactionCount: (args: viem.GetTransactionCountParameters) => Promise<viem.GetTransactionCountReturnType>;
         getTransactionReceipt: (args: viem.GetTransactionReceiptParameters) => Promise<TransactionReceipt>;
         multicall: <const contracts extends readonly unknown[], allowFailure extends boolean = true>(args: viem.MulticallParameters<contracts, allowFailure>) => Promise<viem.MulticallReturnType<contracts, allowFailure>>;
-        prepareTransactionRequest: <const request extends viem.PrepareTransactionRequestRequest<viem.Chain | undefined, chainOverride>, chainOverride extends viem.Chain | undefined = undefined, accountOverride extends viem.Account | Address | undefined = undefined>(args: viem.PrepareTransactionRequestParameters<viem.Chain | undefined, viem.Account | undefined, chainOverride, accountOverride, request>) => Promise<viem.UnionRequiredBy<Extract<viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<viem.Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> & (viem.DeriveChain<viem.Chain | undefined, chainOverride> extends infer T_1 ? T_1 extends viem.DeriveChain<viem.Chain | undefined, chainOverride> ? T_1 extends viem.Chain ? {
+        prepareTransactionRequest: <const request extends viem.PrepareTransactionRequestRequest<Chain | undefined, chainOverride>, chainOverride extends Chain | undefined = undefined, accountOverride extends viem.Account | Address | undefined = undefined>(args: viem.PrepareTransactionRequestParameters<Chain | undefined, viem.Account | undefined, chainOverride, accountOverride, request>) => Promise<viem.UnionRequiredBy<Extract<viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> & (viem.DeriveChain<Chain | undefined, chainOverride> extends infer T_1 ? T_1 extends viem.DeriveChain<Chain | undefined, chainOverride> ? T_1 extends Chain ? {
             chain: T_1;
         } : {
             chain?: undefined;
@@ -2958,14 +3093,14 @@ declare function createPoincareClient(opts?: PoincareClientOptions): {
         } : {
             account?: undefined;
             from?: undefined;
-        } : never : never), viem.IsNever<viem.ExtractFormattedTransactionRequest<viem.DeriveChain<viem.Chain | undefined, chainOverride>, {
-            type?: ((request["type"] extends string ? request["type"] : viem.IsNever<viem.IsNever<Extract<viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<viem.Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> extends infer T_3 ? T_3 extends viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<viem.Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> ? T_3 extends object ? request extends viem.ExactPartial<T_3> ? T_3 extends {
+        } : never : never), viem.IsNever<viem.ExtractFormattedTransactionRequest<viem.DeriveChain<Chain | undefined, chainOverride>, {
+            type?: ((request["type"] extends string ? request["type"] : viem.IsNever<viem.IsNever<Extract<viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> extends infer T_3 ? T_3 extends viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> ? T_3 extends object ? request extends viem.ExactPartial<T_3> ? T_3 extends {
                 type?: infer type | undefined;
-            } ? Extract<type, string> : never : never : never : never : never, NonNullable<"legacy" | "eip2930" | "eip1559" | "eip4844" | "eip7702" | undefined>>> extends true ? Exclude<viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<viem.Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> extends infer T_4 ? T_4 extends viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<viem.Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> ? T_4 extends object ? request extends viem.ExactPartial<T_4> ? T_4 extends {
+            } ? Extract<type, string> : never : never : never : never : never, NonNullable<"legacy" | "eip2930" | "eip1559" | "eip4844" | "eip7702" | undefined>>> extends true ? Exclude<viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> extends infer T_4 ? T_4 extends viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> ? T_4 extends object ? request extends viem.ExactPartial<T_4> ? T_4 extends {
                 type?: infer type | undefined;
-            } ? Extract<type, string> : never : never : never : never : never, NonNullable<"legacy" | "eip2930" | "eip1559" | "eip4844" | "eip7702" | undefined>> : never> extends false ? viem.IsNever<Extract<viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<viem.Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> extends infer T_5 ? T_5 extends viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<viem.Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> ? T_5 extends object ? request extends viem.ExactPartial<T_5> ? T_5 extends {
+            } ? Extract<type, string> : never : never : never : never : never, NonNullable<"legacy" | "eip2930" | "eip1559" | "eip4844" | "eip7702" | undefined>> : never> extends false ? viem.IsNever<Extract<viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> extends infer T_5 ? T_5 extends viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> ? T_5 extends object ? request extends viem.ExactPartial<T_5> ? T_5 extends {
                 type?: infer type | undefined;
-            } ? Extract<type, string> : never : never : never : never : never, NonNullable<"legacy" | "eip2930" | "eip1559" | "eip4844" | "eip7702" | undefined>>> extends true ? Exclude<viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<viem.Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> extends infer T_6 ? T_6 extends viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<viem.Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> ? T_6 extends object ? request extends viem.ExactPartial<T_6> ? T_6 extends {
+            } ? Extract<type, string> : never : never : never : never : never, NonNullable<"legacy" | "eip2930" | "eip1559" | "eip4844" | "eip7702" | undefined>>> extends true ? Exclude<viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> extends infer T_6 ? T_6 extends viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> ? T_6 extends object ? request extends viem.ExactPartial<T_6> ? T_6 extends {
                 type?: infer type | undefined;
             } ? Extract<type, string> : never : never : never : never : never, NonNullable<"legacy" | "eip2930" | "eip1559" | "eip4844" | "eip7702" | undefined>> : never : request["type"] extends string | undefined ? request["type"] : viem.GetTransactionType<request, (request extends {
                 accessList?: undefined | undefined;
@@ -3129,13 +3264,13 @@ declare function createPoincareClient(opts?: PoincareClientOptions): {
                 sidecars?: undefined | undefined;
             }) & {
                 authorizationList: viem.TransactionSerializableEIP7702["authorizationList"];
-            } ? "eip7702" : never) | (request["type"] extends string | undefined ? Extract<request["type"], string> : never)>) extends infer T_7 ? T_7 extends (request["type"] extends string ? request["type"] : viem.IsNever<viem.IsNever<Extract<viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<viem.Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> extends infer T_8 ? T_8 extends viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<viem.Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> ? T_8 extends object ? request extends viem.ExactPartial<T_8> ? T_8 extends {
+            } ? "eip7702" : never) | (request["type"] extends string | undefined ? Extract<request["type"], string> : never)>) extends infer T_7 ? T_7 extends (request["type"] extends string ? request["type"] : viem.IsNever<viem.IsNever<Extract<viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> extends infer T_8 ? T_8 extends viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> ? T_8 extends object ? request extends viem.ExactPartial<T_8> ? T_8 extends {
                 type?: infer type | undefined;
-            } ? Extract<type, string> : never : never : never : never : never, NonNullable<"legacy" | "eip2930" | "eip1559" | "eip4844" | "eip7702" | undefined>>> extends true ? Exclude<viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<viem.Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> extends infer T_9 ? T_9 extends viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<viem.Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> ? T_9 extends object ? request extends viem.ExactPartial<T_9> ? T_9 extends {
+            } ? Extract<type, string> : never : never : never : never : never, NonNullable<"legacy" | "eip2930" | "eip1559" | "eip4844" | "eip7702" | undefined>>> extends true ? Exclude<viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> extends infer T_9 ? T_9 extends viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> ? T_9 extends object ? request extends viem.ExactPartial<T_9> ? T_9 extends {
                 type?: infer type | undefined;
-            } ? Extract<type, string> : never : never : never : never : never, NonNullable<"legacy" | "eip2930" | "eip1559" | "eip4844" | "eip7702" | undefined>> : never> extends false ? viem.IsNever<Extract<viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<viem.Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> extends infer T_10 ? T_10 extends viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<viem.Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> ? T_10 extends object ? request extends viem.ExactPartial<T_10> ? T_10 extends {
+            } ? Extract<type, string> : never : never : never : never : never, NonNullable<"legacy" | "eip2930" | "eip1559" | "eip4844" | "eip7702" | undefined>> : never> extends false ? viem.IsNever<Extract<viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> extends infer T_10 ? T_10 extends viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> ? T_10 extends object ? request extends viem.ExactPartial<T_10> ? T_10 extends {
                 type?: infer type | undefined;
-            } ? Extract<type, string> : never : never : never : never : never, NonNullable<"legacy" | "eip2930" | "eip1559" | "eip4844" | "eip7702" | undefined>>> extends true ? Exclude<viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<viem.Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> extends infer T_11 ? T_11 extends viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<viem.Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> ? T_11 extends object ? request extends viem.ExactPartial<T_11> ? T_11 extends {
+            } ? Extract<type, string> : never : never : never : never : never, NonNullable<"legacy" | "eip2930" | "eip1559" | "eip4844" | "eip7702" | undefined>>> extends true ? Exclude<viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> extends infer T_11 ? T_11 extends viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> ? T_11 extends object ? request extends viem.ExactPartial<T_11> ? T_11 extends {
                 type?: infer type | undefined;
             } ? Extract<type, string> : never : never : never : never : never, NonNullable<"legacy" | "eip2930" | "eip1559" | "eip4844" | "eip7702" | undefined>> : never : request["type"] extends string | undefined ? request["type"] : viem.GetTransactionType<request, (request extends {
                 accessList?: undefined | undefined;
@@ -3300,183 +3435,13 @@ declare function createPoincareClient(opts?: PoincareClientOptions): {
             }) & {
                 authorizationList: viem.TransactionSerializableEIP7702["authorizationList"];
             } ? "eip7702" : never) | (request["type"] extends string | undefined ? Extract<request["type"], string> : never)>) ? T_7 extends string ? T_7 : undefined : never : never) | undefined;
-        }, viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<viem.Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from">, ((request["type"] extends string ? request["type"] : viem.IsNever<viem.IsNever<Extract<viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<viem.Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> extends infer T_12 ? T_12 extends viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<viem.Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> ? T_12 extends object ? request extends viem.ExactPartial<T_12> ? T_12 extends {
+        }, viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from">, ((request["type"] extends string ? request["type"] : viem.IsNever<viem.IsNever<Extract<viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> extends infer T_12 ? T_12 extends viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> ? T_12 extends object ? request extends viem.ExactPartial<T_12> ? T_12 extends {
             type?: infer type | undefined;
-        } ? Extract<type, string> : never : never : never : never : never, NonNullable<"legacy" | "eip2930" | "eip1559" | "eip4844" | "eip7702" | undefined>>> extends true ? Exclude<viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<viem.Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> extends infer T_13 ? T_13 extends viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<viem.Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> ? T_13 extends object ? request extends viem.ExactPartial<T_13> ? T_13 extends {
+        } ? Extract<type, string> : never : never : never : never : never, NonNullable<"legacy" | "eip2930" | "eip1559" | "eip4844" | "eip7702" | undefined>>> extends true ? Exclude<viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> extends infer T_13 ? T_13 extends viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> ? T_13 extends object ? request extends viem.ExactPartial<T_13> ? T_13 extends {
             type?: infer type | undefined;
-        } ? Extract<type, string> : never : never : never : never : never, NonNullable<"legacy" | "eip2930" | "eip1559" | "eip4844" | "eip7702" | undefined>> : never> extends false ? viem.IsNever<Extract<viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<viem.Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> extends infer T_14 ? T_14 extends viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<viem.Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> ? T_14 extends object ? request extends viem.ExactPartial<T_14> ? T_14 extends {
+        } ? Extract<type, string> : never : never : never : never : never, NonNullable<"legacy" | "eip2930" | "eip1559" | "eip4844" | "eip7702" | undefined>> : never> extends false ? viem.IsNever<Extract<viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> extends infer T_14 ? T_14 extends viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> ? T_14 extends object ? request extends viem.ExactPartial<T_14> ? T_14 extends {
             type?: infer type | undefined;
-        } ? Extract<type, string> : never : never : never : never : never, NonNullable<"legacy" | "eip2930" | "eip1559" | "eip4844" | "eip7702" | undefined>>> extends true ? Exclude<viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<viem.Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> extends infer T_15 ? T_15 extends viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<viem.Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> ? T_15 extends object ? request extends viem.ExactPartial<T_15> ? T_15 extends {
-            type?: infer type | undefined;
-        } ? Extract<type, string> : never : never : never : never : never, NonNullable<"legacy" | "eip2930" | "eip1559" | "eip4844" | "eip7702" | undefined>> : never : request["type"] extends string | undefined ? request["type"] : viem.GetTransactionType<request, (request extends {
-            accessList?: undefined | undefined;
-            authorizationList?: undefined | undefined;
-            blobs?: undefined | undefined;
-            blobVersionedHashes?: undefined | undefined;
-            gasPrice?: bigint | undefined;
-            sidecars?: undefined | undefined;
-        } & viem.FeeValuesLegacy ? "legacy" : never) | (request extends {
-            accessList?: viem.AccessList | undefined;
-            authorizationList?: undefined | undefined;
-            blobs?: undefined | undefined;
-            blobVersionedHashes?: undefined | undefined;
-            gasPrice?: undefined | undefined;
-            maxFeePerBlobGas?: undefined | undefined;
-            maxFeePerGas?: bigint | undefined;
-            maxPriorityFeePerGas?: bigint | undefined;
-            sidecars?: undefined | undefined;
-        } & (viem.OneOf<{
-            maxFeePerGas: viem.FeeValuesEIP1559["maxFeePerGas"];
-        } | {
-            maxPriorityFeePerGas: viem.FeeValuesEIP1559["maxPriorityFeePerGas"];
-        }, viem.FeeValuesEIP1559> & {
-            accessList?: viem.TransactionSerializableEIP2930["accessList"] | undefined;
-        }) ? "eip1559" : never) | (request extends {
-            accessList?: viem.AccessList | undefined;
-            authorizationList?: undefined | undefined;
-            blobs?: undefined | undefined;
-            blobVersionedHashes?: undefined | undefined;
-            gasPrice?: bigint | undefined;
-            sidecars?: undefined | undefined;
-            maxFeePerBlobGas?: undefined | undefined;
-            maxFeePerGas?: undefined | undefined;
-            maxPriorityFeePerGas?: undefined | undefined;
-        } & {
-            accessList: viem.TransactionSerializableEIP2930["accessList"];
-        } ? "eip2930" : never) | (request extends ({
-            accessList?: viem.AccessList | undefined;
-            authorizationList?: undefined | undefined;
-            blobs?: readonly `0x${string}`[] | readonly viem.ByteArray[] | undefined;
-            blobVersionedHashes?: readonly `0x${string}`[] | undefined;
-            maxFeePerBlobGas?: bigint | undefined;
-            maxFeePerGas?: bigint | undefined;
-            maxPriorityFeePerGas?: bigint | undefined;
-            sidecars?: false | readonly viem.BlobSidecar<`0x${string}`>[] | undefined;
-        } | {
-            accessList?: viem.AccessList | undefined;
-            authorizationList?: undefined | undefined;
-            blobs?: readonly `0x${string}`[] | readonly viem.ByteArray[] | undefined;
-            blobVersionedHashes?: readonly `0x${string}`[] | undefined;
-            maxFeePerBlobGas?: bigint | undefined;
-            maxFeePerGas?: bigint | undefined;
-            maxPriorityFeePerGas?: bigint | undefined;
-            sidecars?: false | readonly viem.BlobSidecar<`0x${string}`>[] | undefined;
-        }) & (viem.ExactPartial<viem.FeeValuesEIP4844> & viem.OneOf<{
-            blobs: viem.TransactionSerializableEIP4844["blobs"];
-        } | {
-            blobVersionedHashes: viem.TransactionSerializableEIP4844["blobVersionedHashes"];
-        } | {
-            sidecars: viem.TransactionSerializableEIP4844["sidecars"];
-        }, viem.TransactionSerializableEIP4844>) ? "eip4844" : never) | (request extends ({
-            accessList?: viem.AccessList | undefined;
-            authorizationList?: viem.SignedAuthorizationList | undefined;
-            blobs?: undefined | undefined;
-            blobVersionedHashes?: undefined | undefined;
-            gasPrice?: undefined | undefined;
-            maxFeePerBlobGas?: undefined | undefined;
-            maxFeePerGas?: bigint | undefined;
-            maxPriorityFeePerGas?: bigint | undefined;
-            sidecars?: undefined | undefined;
-        } | {
-            accessList?: viem.AccessList | undefined;
-            authorizationList?: viem.SignedAuthorizationList | undefined;
-            blobs?: undefined | undefined;
-            blobVersionedHashes?: undefined | undefined;
-            gasPrice?: undefined | undefined;
-            maxFeePerBlobGas?: undefined | undefined;
-            maxFeePerGas?: bigint | undefined;
-            maxPriorityFeePerGas?: bigint | undefined;
-            sidecars?: undefined | undefined;
-        }) & {
-            authorizationList: viem.TransactionSerializableEIP7702["authorizationList"];
-        } ? "eip7702" : never) | (request["type"] extends string | undefined ? Extract<request["type"], string> : never)> extends "legacy" ? unknown : viem.GetTransactionType<request, (request extends {
-            accessList?: undefined | undefined;
-            authorizationList?: undefined | undefined;
-            blobs?: undefined | undefined;
-            blobVersionedHashes?: undefined | undefined;
-            gasPrice?: bigint | undefined;
-            sidecars?: undefined | undefined;
-        } & viem.FeeValuesLegacy ? "legacy" : never) | (request extends {
-            accessList?: viem.AccessList | undefined;
-            authorizationList?: undefined | undefined;
-            blobs?: undefined | undefined;
-            blobVersionedHashes?: undefined | undefined;
-            gasPrice?: undefined | undefined;
-            maxFeePerBlobGas?: undefined | undefined;
-            maxFeePerGas?: bigint | undefined;
-            maxPriorityFeePerGas?: bigint | undefined;
-            sidecars?: undefined | undefined;
-        } & (viem.OneOf<{
-            maxFeePerGas: viem.FeeValuesEIP1559["maxFeePerGas"];
-        } | {
-            maxPriorityFeePerGas: viem.FeeValuesEIP1559["maxPriorityFeePerGas"];
-        }, viem.FeeValuesEIP1559> & {
-            accessList?: viem.TransactionSerializableEIP2930["accessList"] | undefined;
-        }) ? "eip1559" : never) | (request extends {
-            accessList?: viem.AccessList | undefined;
-            authorizationList?: undefined | undefined;
-            blobs?: undefined | undefined;
-            blobVersionedHashes?: undefined | undefined;
-            gasPrice?: bigint | undefined;
-            sidecars?: undefined | undefined;
-            maxFeePerBlobGas?: undefined | undefined;
-            maxFeePerGas?: undefined | undefined;
-            maxPriorityFeePerGas?: undefined | undefined;
-        } & {
-            accessList: viem.TransactionSerializableEIP2930["accessList"];
-        } ? "eip2930" : never) | (request extends ({
-            accessList?: viem.AccessList | undefined;
-            authorizationList?: undefined | undefined;
-            blobs?: readonly `0x${string}`[] | readonly viem.ByteArray[] | undefined;
-            blobVersionedHashes?: readonly `0x${string}`[] | undefined;
-            maxFeePerBlobGas?: bigint | undefined;
-            maxFeePerGas?: bigint | undefined;
-            maxPriorityFeePerGas?: bigint | undefined;
-            sidecars?: false | readonly viem.BlobSidecar<`0x${string}`>[] | undefined;
-        } | {
-            accessList?: viem.AccessList | undefined;
-            authorizationList?: undefined | undefined;
-            blobs?: readonly `0x${string}`[] | readonly viem.ByteArray[] | undefined;
-            blobVersionedHashes?: readonly `0x${string}`[] | undefined;
-            maxFeePerBlobGas?: bigint | undefined;
-            maxFeePerGas?: bigint | undefined;
-            maxPriorityFeePerGas?: bigint | undefined;
-            sidecars?: false | readonly viem.BlobSidecar<`0x${string}`>[] | undefined;
-        }) & (viem.ExactPartial<viem.FeeValuesEIP4844> & viem.OneOf<{
-            blobs: viem.TransactionSerializableEIP4844["blobs"];
-        } | {
-            blobVersionedHashes: viem.TransactionSerializableEIP4844["blobVersionedHashes"];
-        } | {
-            sidecars: viem.TransactionSerializableEIP4844["sidecars"];
-        }, viem.TransactionSerializableEIP4844>) ? "eip4844" : never) | (request extends ({
-            accessList?: viem.AccessList | undefined;
-            authorizationList?: viem.SignedAuthorizationList | undefined;
-            blobs?: undefined | undefined;
-            blobVersionedHashes?: undefined | undefined;
-            gasPrice?: undefined | undefined;
-            maxFeePerBlobGas?: undefined | undefined;
-            maxFeePerGas?: bigint | undefined;
-            maxPriorityFeePerGas?: bigint | undefined;
-            sidecars?: undefined | undefined;
-        } | {
-            accessList?: viem.AccessList | undefined;
-            authorizationList?: viem.SignedAuthorizationList | undefined;
-            blobs?: undefined | undefined;
-            blobVersionedHashes?: undefined | undefined;
-            gasPrice?: undefined | undefined;
-            maxFeePerBlobGas?: undefined | undefined;
-            maxFeePerGas?: bigint | undefined;
-            maxPriorityFeePerGas?: bigint | undefined;
-            sidecars?: undefined | undefined;
-        }) & {
-            authorizationList: viem.TransactionSerializableEIP7702["authorizationList"];
-        } ? "eip7702" : never) | (request["type"] extends string | undefined ? Extract<request["type"], string> : never)>) extends infer T_16 ? T_16 extends (request["type"] extends string ? request["type"] : viem.IsNever<viem.IsNever<Extract<viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<viem.Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> extends infer T_17 ? T_17 extends viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<viem.Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> ? T_17 extends object ? request extends viem.ExactPartial<T_17> ? T_17 extends {
-            type?: infer type | undefined;
-        } ? Extract<type, string> : never : never : never : never : never, NonNullable<"legacy" | "eip2930" | "eip1559" | "eip4844" | "eip7702" | undefined>>> extends true ? Exclude<viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<viem.Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> extends infer T_18 ? T_18 extends viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<viem.Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> ? T_18 extends object ? request extends viem.ExactPartial<T_18> ? T_18 extends {
-            type?: infer type | undefined;
-        } ? Extract<type, string> : never : never : never : never : never, NonNullable<"legacy" | "eip2930" | "eip1559" | "eip4844" | "eip7702" | undefined>> : never> extends false ? viem.IsNever<Extract<viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<viem.Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> extends infer T_19 ? T_19 extends viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<viem.Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> ? T_19 extends object ? request extends viem.ExactPartial<T_19> ? T_19 extends {
-            type?: infer type | undefined;
-        } ? Extract<type, string> : never : never : never : never : never, NonNullable<"legacy" | "eip2930" | "eip1559" | "eip4844" | "eip7702" | undefined>>> extends true ? Exclude<viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<viem.Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> extends infer T_20 ? T_20 extends viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<viem.Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> ? T_20 extends object ? request extends viem.ExactPartial<T_20> ? T_20 extends {
+        } ? Extract<type, string> : never : never : never : never : never, NonNullable<"legacy" | "eip2930" | "eip1559" | "eip4844" | "eip7702" | undefined>>> extends true ? Exclude<viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> extends infer T_15 ? T_15 extends viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> ? T_15 extends object ? request extends viem.ExactPartial<T_15> ? T_15 extends {
             type?: infer type | undefined;
         } ? Extract<type, string> : never : never : never : never : never, NonNullable<"legacy" | "eip2930" | "eip1559" | "eip4844" | "eip7702" | undefined>> : never : request["type"] extends string | undefined ? request["type"] : viem.GetTransactionType<request, (request extends {
             accessList?: undefined | undefined;
@@ -3640,14 +3605,184 @@ declare function createPoincareClient(opts?: PoincareClientOptions): {
             sidecars?: undefined | undefined;
         }) & {
             authorizationList: viem.TransactionSerializableEIP7702["authorizationList"];
-        } ? "eip7702" : never) | (request["type"] extends string | undefined ? Extract<request["type"], string> : never)>) ? T_16 extends string ? T_16 : undefined : never : never) | undefined>> extends true ? unknown : viem.ExactPartial<viem.ExtractFormattedTransactionRequest<viem.DeriveChain<viem.Chain | undefined, chainOverride>, {
-            type?: ((request["type"] extends string ? request["type"] : viem.IsNever<viem.IsNever<Extract<viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<viem.Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> extends infer T_21 ? T_21 extends viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<viem.Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> ? T_21 extends object ? request extends viem.ExactPartial<T_21> ? T_21 extends {
+        } ? "eip7702" : never) | (request["type"] extends string | undefined ? Extract<request["type"], string> : never)>) extends infer T_16 ? T_16 extends (request["type"] extends string ? request["type"] : viem.IsNever<viem.IsNever<Extract<viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> extends infer T_17 ? T_17 extends viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> ? T_17 extends object ? request extends viem.ExactPartial<T_17> ? T_17 extends {
+            type?: infer type | undefined;
+        } ? Extract<type, string> : never : never : never : never : never, NonNullable<"legacy" | "eip2930" | "eip1559" | "eip4844" | "eip7702" | undefined>>> extends true ? Exclude<viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> extends infer T_18 ? T_18 extends viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> ? T_18 extends object ? request extends viem.ExactPartial<T_18> ? T_18 extends {
+            type?: infer type | undefined;
+        } ? Extract<type, string> : never : never : never : never : never, NonNullable<"legacy" | "eip2930" | "eip1559" | "eip4844" | "eip7702" | undefined>> : never> extends false ? viem.IsNever<Extract<viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> extends infer T_19 ? T_19 extends viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> ? T_19 extends object ? request extends viem.ExactPartial<T_19> ? T_19 extends {
+            type?: infer type | undefined;
+        } ? Extract<type, string> : never : never : never : never : never, NonNullable<"legacy" | "eip2930" | "eip1559" | "eip4844" | "eip7702" | undefined>>> extends true ? Exclude<viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> extends infer T_20 ? T_20 extends viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> ? T_20 extends object ? request extends viem.ExactPartial<T_20> ? T_20 extends {
+            type?: infer type | undefined;
+        } ? Extract<type, string> : never : never : never : never : never, NonNullable<"legacy" | "eip2930" | "eip1559" | "eip4844" | "eip7702" | undefined>> : never : request["type"] extends string | undefined ? request["type"] : viem.GetTransactionType<request, (request extends {
+            accessList?: undefined | undefined;
+            authorizationList?: undefined | undefined;
+            blobs?: undefined | undefined;
+            blobVersionedHashes?: undefined | undefined;
+            gasPrice?: bigint | undefined;
+            sidecars?: undefined | undefined;
+        } & viem.FeeValuesLegacy ? "legacy" : never) | (request extends {
+            accessList?: viem.AccessList | undefined;
+            authorizationList?: undefined | undefined;
+            blobs?: undefined | undefined;
+            blobVersionedHashes?: undefined | undefined;
+            gasPrice?: undefined | undefined;
+            maxFeePerBlobGas?: undefined | undefined;
+            maxFeePerGas?: bigint | undefined;
+            maxPriorityFeePerGas?: bigint | undefined;
+            sidecars?: undefined | undefined;
+        } & (viem.OneOf<{
+            maxFeePerGas: viem.FeeValuesEIP1559["maxFeePerGas"];
+        } | {
+            maxPriorityFeePerGas: viem.FeeValuesEIP1559["maxPriorityFeePerGas"];
+        }, viem.FeeValuesEIP1559> & {
+            accessList?: viem.TransactionSerializableEIP2930["accessList"] | undefined;
+        }) ? "eip1559" : never) | (request extends {
+            accessList?: viem.AccessList | undefined;
+            authorizationList?: undefined | undefined;
+            blobs?: undefined | undefined;
+            blobVersionedHashes?: undefined | undefined;
+            gasPrice?: bigint | undefined;
+            sidecars?: undefined | undefined;
+            maxFeePerBlobGas?: undefined | undefined;
+            maxFeePerGas?: undefined | undefined;
+            maxPriorityFeePerGas?: undefined | undefined;
+        } & {
+            accessList: viem.TransactionSerializableEIP2930["accessList"];
+        } ? "eip2930" : never) | (request extends ({
+            accessList?: viem.AccessList | undefined;
+            authorizationList?: undefined | undefined;
+            blobs?: readonly `0x${string}`[] | readonly viem.ByteArray[] | undefined;
+            blobVersionedHashes?: readonly `0x${string}`[] | undefined;
+            maxFeePerBlobGas?: bigint | undefined;
+            maxFeePerGas?: bigint | undefined;
+            maxPriorityFeePerGas?: bigint | undefined;
+            sidecars?: false | readonly viem.BlobSidecar<`0x${string}`>[] | undefined;
+        } | {
+            accessList?: viem.AccessList | undefined;
+            authorizationList?: undefined | undefined;
+            blobs?: readonly `0x${string}`[] | readonly viem.ByteArray[] | undefined;
+            blobVersionedHashes?: readonly `0x${string}`[] | undefined;
+            maxFeePerBlobGas?: bigint | undefined;
+            maxFeePerGas?: bigint | undefined;
+            maxPriorityFeePerGas?: bigint | undefined;
+            sidecars?: false | readonly viem.BlobSidecar<`0x${string}`>[] | undefined;
+        }) & (viem.ExactPartial<viem.FeeValuesEIP4844> & viem.OneOf<{
+            blobs: viem.TransactionSerializableEIP4844["blobs"];
+        } | {
+            blobVersionedHashes: viem.TransactionSerializableEIP4844["blobVersionedHashes"];
+        } | {
+            sidecars: viem.TransactionSerializableEIP4844["sidecars"];
+        }, viem.TransactionSerializableEIP4844>) ? "eip4844" : never) | (request extends ({
+            accessList?: viem.AccessList | undefined;
+            authorizationList?: viem.SignedAuthorizationList | undefined;
+            blobs?: undefined | undefined;
+            blobVersionedHashes?: undefined | undefined;
+            gasPrice?: undefined | undefined;
+            maxFeePerBlobGas?: undefined | undefined;
+            maxFeePerGas?: bigint | undefined;
+            maxPriorityFeePerGas?: bigint | undefined;
+            sidecars?: undefined | undefined;
+        } | {
+            accessList?: viem.AccessList | undefined;
+            authorizationList?: viem.SignedAuthorizationList | undefined;
+            blobs?: undefined | undefined;
+            blobVersionedHashes?: undefined | undefined;
+            gasPrice?: undefined | undefined;
+            maxFeePerBlobGas?: undefined | undefined;
+            maxFeePerGas?: bigint | undefined;
+            maxPriorityFeePerGas?: bigint | undefined;
+            sidecars?: undefined | undefined;
+        }) & {
+            authorizationList: viem.TransactionSerializableEIP7702["authorizationList"];
+        } ? "eip7702" : never) | (request["type"] extends string | undefined ? Extract<request["type"], string> : never)> extends "legacy" ? unknown : viem.GetTransactionType<request, (request extends {
+            accessList?: undefined | undefined;
+            authorizationList?: undefined | undefined;
+            blobs?: undefined | undefined;
+            blobVersionedHashes?: undefined | undefined;
+            gasPrice?: bigint | undefined;
+            sidecars?: undefined | undefined;
+        } & viem.FeeValuesLegacy ? "legacy" : never) | (request extends {
+            accessList?: viem.AccessList | undefined;
+            authorizationList?: undefined | undefined;
+            blobs?: undefined | undefined;
+            blobVersionedHashes?: undefined | undefined;
+            gasPrice?: undefined | undefined;
+            maxFeePerBlobGas?: undefined | undefined;
+            maxFeePerGas?: bigint | undefined;
+            maxPriorityFeePerGas?: bigint | undefined;
+            sidecars?: undefined | undefined;
+        } & (viem.OneOf<{
+            maxFeePerGas: viem.FeeValuesEIP1559["maxFeePerGas"];
+        } | {
+            maxPriorityFeePerGas: viem.FeeValuesEIP1559["maxPriorityFeePerGas"];
+        }, viem.FeeValuesEIP1559> & {
+            accessList?: viem.TransactionSerializableEIP2930["accessList"] | undefined;
+        }) ? "eip1559" : never) | (request extends {
+            accessList?: viem.AccessList | undefined;
+            authorizationList?: undefined | undefined;
+            blobs?: undefined | undefined;
+            blobVersionedHashes?: undefined | undefined;
+            gasPrice?: bigint | undefined;
+            sidecars?: undefined | undefined;
+            maxFeePerBlobGas?: undefined | undefined;
+            maxFeePerGas?: undefined | undefined;
+            maxPriorityFeePerGas?: undefined | undefined;
+        } & {
+            accessList: viem.TransactionSerializableEIP2930["accessList"];
+        } ? "eip2930" : never) | (request extends ({
+            accessList?: viem.AccessList | undefined;
+            authorizationList?: undefined | undefined;
+            blobs?: readonly `0x${string}`[] | readonly viem.ByteArray[] | undefined;
+            blobVersionedHashes?: readonly `0x${string}`[] | undefined;
+            maxFeePerBlobGas?: bigint | undefined;
+            maxFeePerGas?: bigint | undefined;
+            maxPriorityFeePerGas?: bigint | undefined;
+            sidecars?: false | readonly viem.BlobSidecar<`0x${string}`>[] | undefined;
+        } | {
+            accessList?: viem.AccessList | undefined;
+            authorizationList?: undefined | undefined;
+            blobs?: readonly `0x${string}`[] | readonly viem.ByteArray[] | undefined;
+            blobVersionedHashes?: readonly `0x${string}`[] | undefined;
+            maxFeePerBlobGas?: bigint | undefined;
+            maxFeePerGas?: bigint | undefined;
+            maxPriorityFeePerGas?: bigint | undefined;
+            sidecars?: false | readonly viem.BlobSidecar<`0x${string}`>[] | undefined;
+        }) & (viem.ExactPartial<viem.FeeValuesEIP4844> & viem.OneOf<{
+            blobs: viem.TransactionSerializableEIP4844["blobs"];
+        } | {
+            blobVersionedHashes: viem.TransactionSerializableEIP4844["blobVersionedHashes"];
+        } | {
+            sidecars: viem.TransactionSerializableEIP4844["sidecars"];
+        }, viem.TransactionSerializableEIP4844>) ? "eip4844" : never) | (request extends ({
+            accessList?: viem.AccessList | undefined;
+            authorizationList?: viem.SignedAuthorizationList | undefined;
+            blobs?: undefined | undefined;
+            blobVersionedHashes?: undefined | undefined;
+            gasPrice?: undefined | undefined;
+            maxFeePerBlobGas?: undefined | undefined;
+            maxFeePerGas?: bigint | undefined;
+            maxPriorityFeePerGas?: bigint | undefined;
+            sidecars?: undefined | undefined;
+        } | {
+            accessList?: viem.AccessList | undefined;
+            authorizationList?: viem.SignedAuthorizationList | undefined;
+            blobs?: undefined | undefined;
+            blobVersionedHashes?: undefined | undefined;
+            gasPrice?: undefined | undefined;
+            maxFeePerBlobGas?: undefined | undefined;
+            maxFeePerGas?: bigint | undefined;
+            maxPriorityFeePerGas?: bigint | undefined;
+            sidecars?: undefined | undefined;
+        }) & {
+            authorizationList: viem.TransactionSerializableEIP7702["authorizationList"];
+        } ? "eip7702" : never) | (request["type"] extends string | undefined ? Extract<request["type"], string> : never)>) ? T_16 extends string ? T_16 : undefined : never : never) | undefined>> extends true ? unknown : viem.ExactPartial<viem.ExtractFormattedTransactionRequest<viem.DeriveChain<Chain | undefined, chainOverride>, {
+            type?: ((request["type"] extends string ? request["type"] : viem.IsNever<viem.IsNever<Extract<viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> extends infer T_21 ? T_21 extends viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> ? T_21 extends object ? request extends viem.ExactPartial<T_21> ? T_21 extends {
                 type?: infer type | undefined;
-            } ? Extract<type, string> : never : never : never : never : never, NonNullable<"legacy" | "eip2930" | "eip1559" | "eip4844" | "eip7702" | undefined>>> extends true ? Exclude<viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<viem.Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> extends infer T_22 ? T_22 extends viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<viem.Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> ? T_22 extends object ? request extends viem.ExactPartial<T_22> ? T_22 extends {
+            } ? Extract<type, string> : never : never : never : never : never, NonNullable<"legacy" | "eip2930" | "eip1559" | "eip4844" | "eip7702" | undefined>>> extends true ? Exclude<viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> extends infer T_22 ? T_22 extends viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> ? T_22 extends object ? request extends viem.ExactPartial<T_22> ? T_22 extends {
                 type?: infer type | undefined;
-            } ? Extract<type, string> : never : never : never : never : never, NonNullable<"legacy" | "eip2930" | "eip1559" | "eip4844" | "eip7702" | undefined>> : never> extends false ? viem.IsNever<Extract<viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<viem.Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> extends infer T_23 ? T_23 extends viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<viem.Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> ? T_23 extends object ? request extends viem.ExactPartial<T_23> ? T_23 extends {
+            } ? Extract<type, string> : never : never : never : never : never, NonNullable<"legacy" | "eip2930" | "eip1559" | "eip4844" | "eip7702" | undefined>> : never> extends false ? viem.IsNever<Extract<viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> extends infer T_23 ? T_23 extends viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> ? T_23 extends object ? request extends viem.ExactPartial<T_23> ? T_23 extends {
                 type?: infer type | undefined;
-            } ? Extract<type, string> : never : never : never : never : never, NonNullable<"legacy" | "eip2930" | "eip1559" | "eip4844" | "eip7702" | undefined>>> extends true ? Exclude<viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<viem.Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> extends infer T_24 ? T_24 extends viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<viem.Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> ? T_24 extends object ? request extends viem.ExactPartial<T_24> ? T_24 extends {
+            } ? Extract<type, string> : never : never : never : never : never, NonNullable<"legacy" | "eip2930" | "eip1559" | "eip4844" | "eip7702" | undefined>>> extends true ? Exclude<viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> extends infer T_24 ? T_24 extends viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> ? T_24 extends object ? request extends viem.ExactPartial<T_24> ? T_24 extends {
                 type?: infer type | undefined;
             } ? Extract<type, string> : never : never : never : never : never, NonNullable<"legacy" | "eip2930" | "eip1559" | "eip4844" | "eip7702" | undefined>> : never : request["type"] extends string | undefined ? request["type"] : viem.GetTransactionType<request, (request extends {
                 accessList?: undefined | undefined;
@@ -3811,13 +3946,13 @@ declare function createPoincareClient(opts?: PoincareClientOptions): {
                 sidecars?: undefined | undefined;
             }) & {
                 authorizationList: viem.TransactionSerializableEIP7702["authorizationList"];
-            } ? "eip7702" : never) | (request["type"] extends string | undefined ? Extract<request["type"], string> : never)>) extends infer T_25 ? T_25 extends (request["type"] extends string ? request["type"] : viem.IsNever<viem.IsNever<Extract<viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<viem.Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> extends infer T_26 ? T_26 extends viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<viem.Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> ? T_26 extends object ? request extends viem.ExactPartial<T_26> ? T_26 extends {
+            } ? "eip7702" : never) | (request["type"] extends string | undefined ? Extract<request["type"], string> : never)>) extends infer T_25 ? T_25 extends (request["type"] extends string ? request["type"] : viem.IsNever<viem.IsNever<Extract<viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> extends infer T_26 ? T_26 extends viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> ? T_26 extends object ? request extends viem.ExactPartial<T_26> ? T_26 extends {
                 type?: infer type | undefined;
-            } ? Extract<type, string> : never : never : never : never : never, NonNullable<"legacy" | "eip2930" | "eip1559" | "eip4844" | "eip7702" | undefined>>> extends true ? Exclude<viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<viem.Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> extends infer T_27 ? T_27 extends viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<viem.Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> ? T_27 extends object ? request extends viem.ExactPartial<T_27> ? T_27 extends {
+            } ? Extract<type, string> : never : never : never : never : never, NonNullable<"legacy" | "eip2930" | "eip1559" | "eip4844" | "eip7702" | undefined>>> extends true ? Exclude<viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> extends infer T_27 ? T_27 extends viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> ? T_27 extends object ? request extends viem.ExactPartial<T_27> ? T_27 extends {
                 type?: infer type | undefined;
-            } ? Extract<type, string> : never : never : never : never : never, NonNullable<"legacy" | "eip2930" | "eip1559" | "eip4844" | "eip7702" | undefined>> : never> extends false ? viem.IsNever<Extract<viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<viem.Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> extends infer T_28 ? T_28 extends viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<viem.Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> ? T_28 extends object ? request extends viem.ExactPartial<T_28> ? T_28 extends {
+            } ? Extract<type, string> : never : never : never : never : never, NonNullable<"legacy" | "eip2930" | "eip1559" | "eip4844" | "eip7702" | undefined>> : never> extends false ? viem.IsNever<Extract<viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> extends infer T_28 ? T_28 extends viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> ? T_28 extends object ? request extends viem.ExactPartial<T_28> ? T_28 extends {
                 type?: infer type | undefined;
-            } ? Extract<type, string> : never : never : never : never : never, NonNullable<"legacy" | "eip2930" | "eip1559" | "eip4844" | "eip7702" | undefined>>> extends true ? Exclude<viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<viem.Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> extends infer T_29 ? T_29 extends viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<viem.Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> ? T_29 extends object ? request extends viem.ExactPartial<T_29> ? T_29 extends {
+            } ? Extract<type, string> : never : never : never : never : never, NonNullable<"legacy" | "eip2930" | "eip1559" | "eip4844" | "eip7702" | undefined>>> extends true ? Exclude<viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> extends infer T_29 ? T_29 extends viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> ? T_29 extends object ? request extends viem.ExactPartial<T_29> ? T_29 extends {
                 type?: infer type | undefined;
             } ? Extract<type, string> : never : never : never : never : never, NonNullable<"legacy" | "eip2930" | "eip1559" | "eip4844" | "eip7702" | undefined>> : never : request["type"] extends string | undefined ? request["type"] : viem.GetTransactionType<request, (request extends {
                 accessList?: undefined | undefined;
@@ -3982,13 +4117,13 @@ declare function createPoincareClient(opts?: PoincareClientOptions): {
             }) & {
                 authorizationList: viem.TransactionSerializableEIP7702["authorizationList"];
             } ? "eip7702" : never) | (request["type"] extends string | undefined ? Extract<request["type"], string> : never)>) ? T_25 extends string ? T_25 : undefined : never : never) | undefined;
-        }, viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<viem.Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from">, ((request["type"] extends string ? request["type"] : viem.IsNever<viem.IsNever<Extract<viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<viem.Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> extends infer T_30 ? T_30 extends viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<viem.Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> ? T_30 extends object ? request extends viem.ExactPartial<T_30> ? T_30 extends {
+        }, viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from">, ((request["type"] extends string ? request["type"] : viem.IsNever<viem.IsNever<Extract<viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> extends infer T_30 ? T_30 extends viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> ? T_30 extends object ? request extends viem.ExactPartial<T_30> ? T_30 extends {
             type?: infer type | undefined;
-        } ? Extract<type, string> : never : never : never : never : never, NonNullable<"legacy" | "eip2930" | "eip1559" | "eip4844" | "eip7702" | undefined>>> extends true ? Exclude<viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<viem.Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> extends infer T_31 ? T_31 extends viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<viem.Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> ? T_31 extends object ? request extends viem.ExactPartial<T_31> ? T_31 extends {
+        } ? Extract<type, string> : never : never : never : never : never, NonNullable<"legacy" | "eip2930" | "eip1559" | "eip4844" | "eip7702" | undefined>>> extends true ? Exclude<viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> extends infer T_31 ? T_31 extends viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> ? T_31 extends object ? request extends viem.ExactPartial<T_31> ? T_31 extends {
             type?: infer type | undefined;
-        } ? Extract<type, string> : never : never : never : never : never, NonNullable<"legacy" | "eip2930" | "eip1559" | "eip4844" | "eip7702" | undefined>> : never> extends false ? viem.IsNever<Extract<viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<viem.Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> extends infer T_32 ? T_32 extends viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<viem.Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> ? T_32 extends object ? request extends viem.ExactPartial<T_32> ? T_32 extends {
+        } ? Extract<type, string> : never : never : never : never : never, NonNullable<"legacy" | "eip2930" | "eip1559" | "eip4844" | "eip7702" | undefined>> : never> extends false ? viem.IsNever<Extract<viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> extends infer T_32 ? T_32 extends viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> ? T_32 extends object ? request extends viem.ExactPartial<T_32> ? T_32 extends {
             type?: infer type | undefined;
-        } ? Extract<type, string> : never : never : never : never : never, NonNullable<"legacy" | "eip2930" | "eip1559" | "eip4844" | "eip7702" | undefined>>> extends true ? Exclude<viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<viem.Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> extends infer T_33 ? T_33 extends viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<viem.Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> ? T_33 extends object ? request extends viem.ExactPartial<T_33> ? T_33 extends {
+        } ? Extract<type, string> : never : never : never : never : never, NonNullable<"legacy" | "eip2930" | "eip1559" | "eip4844" | "eip7702" | undefined>>> extends true ? Exclude<viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> extends infer T_33 ? T_33 extends viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> ? T_33 extends object ? request extends viem.ExactPartial<T_33> ? T_33 extends {
             type?: infer type | undefined;
         } ? Extract<type, string> : never : never : never : never : never, NonNullable<"legacy" | "eip2930" | "eip1559" | "eip4844" | "eip7702" | undefined>> : never : request["type"] extends string | undefined ? request["type"] : viem.GetTransactionType<request, (request extends {
             accessList?: undefined | undefined;
@@ -4152,13 +4287,13 @@ declare function createPoincareClient(opts?: PoincareClientOptions): {
             sidecars?: undefined | undefined;
         }) & {
             authorizationList: viem.TransactionSerializableEIP7702["authorizationList"];
-        } ? "eip7702" : never) | (request["type"] extends string | undefined ? Extract<request["type"], string> : never)>) extends infer T_34 ? T_34 extends (request["type"] extends string ? request["type"] : viem.IsNever<viem.IsNever<Extract<viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<viem.Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> extends infer T_35 ? T_35 extends viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<viem.Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> ? T_35 extends object ? request extends viem.ExactPartial<T_35> ? T_35 extends {
+        } ? "eip7702" : never) | (request["type"] extends string | undefined ? Extract<request["type"], string> : never)>) extends infer T_34 ? T_34 extends (request["type"] extends string ? request["type"] : viem.IsNever<viem.IsNever<Extract<viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> extends infer T_35 ? T_35 extends viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> ? T_35 extends object ? request extends viem.ExactPartial<T_35> ? T_35 extends {
             type?: infer type | undefined;
-        } ? Extract<type, string> : never : never : never : never : never, NonNullable<"legacy" | "eip2930" | "eip1559" | "eip4844" | "eip7702" | undefined>>> extends true ? Exclude<viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<viem.Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> extends infer T_36 ? T_36 extends viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<viem.Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> ? T_36 extends object ? request extends viem.ExactPartial<T_36> ? T_36 extends {
+        } ? Extract<type, string> : never : never : never : never : never, NonNullable<"legacy" | "eip2930" | "eip1559" | "eip4844" | "eip7702" | undefined>>> extends true ? Exclude<viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> extends infer T_36 ? T_36 extends viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> ? T_36 extends object ? request extends viem.ExactPartial<T_36> ? T_36 extends {
             type?: infer type | undefined;
-        } ? Extract<type, string> : never : never : never : never : never, NonNullable<"legacy" | "eip2930" | "eip1559" | "eip4844" | "eip7702" | undefined>> : never> extends false ? viem.IsNever<Extract<viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<viem.Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> extends infer T_37 ? T_37 extends viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<viem.Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> ? T_37 extends object ? request extends viem.ExactPartial<T_37> ? T_37 extends {
+        } ? Extract<type, string> : never : never : never : never : never, NonNullable<"legacy" | "eip2930" | "eip1559" | "eip4844" | "eip7702" | undefined>> : never> extends false ? viem.IsNever<Extract<viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> extends infer T_37 ? T_37 extends viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> ? T_37 extends object ? request extends viem.ExactPartial<T_37> ? T_37 extends {
             type?: infer type | undefined;
-        } ? Extract<type, string> : never : never : never : never : never, NonNullable<"legacy" | "eip2930" | "eip1559" | "eip4844" | "eip7702" | undefined>>> extends true ? Exclude<viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<viem.Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> extends infer T_38 ? T_38 extends viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<viem.Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> ? T_38 extends object ? request extends viem.ExactPartial<T_38> ? T_38 extends {
+        } ? Extract<type, string> : never : never : never : never : never, NonNullable<"legacy" | "eip2930" | "eip1559" | "eip4844" | "eip7702" | undefined>>> extends true ? Exclude<viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> extends infer T_38 ? T_38 extends viem.UnionOmit<viem.ExtractChainFormatterParameters<viem.DeriveChain<Chain | undefined, chainOverride>, "transactionRequest", viem.TransactionRequest>, "from"> ? T_38 extends object ? request extends viem.ExactPartial<T_38> ? T_38 extends {
             type?: infer type | undefined;
         } ? Extract<type, string> : never : never : never : never : never, NonNullable<"legacy" | "eip2930" | "eip1559" | "eip4844" | "eip7702" | undefined>> : never : request["type"] extends string | undefined ? request["type"] : viem.GetTransactionType<request, (request extends {
             accessList?: undefined | undefined;
@@ -4324,7 +4459,7 @@ declare function createPoincareClient(opts?: PoincareClientOptions): {
             authorizationList: viem.TransactionSerializableEIP7702["authorizationList"];
         } ? "eip7702" : never) | (request["type"] extends string | undefined ? Extract<request["type"], string> : never)>) ? T_34 extends string ? T_34 : undefined : never : never) | undefined>>> & {
             chainId?: number | undefined;
-        }, (request["parameters"] extends readonly viem.PrepareTransactionRequestParameterType[] ? request["parameters"][number] : "type" | "gas" | "nonce" | "blobVersionedHashes" | "fees" | "chainId") extends infer T_39 ? T_39 extends (request["parameters"] extends readonly viem.PrepareTransactionRequestParameterType[] ? request["parameters"][number] : "type" | "gas" | "nonce" | "blobVersionedHashes" | "fees" | "chainId") ? T_39 extends "fees" ? "gasPrice" | "maxFeePerGas" | "maxPriorityFeePerGas" : T_39 : never : never> & (unknown extends request["kzg"] ? {} : Pick<request, "kzg">) & {
+        }, (request["parameters"] extends readonly viem.PrepareTransactionRequestParameterType[] ? request["parameters"][number] : "chainId" | "type" | "gas" | "nonce" | "blobVersionedHashes" | "fees") extends infer T_39 ? T_39 extends (request["parameters"] extends readonly viem.PrepareTransactionRequestParameterType[] ? request["parameters"][number] : "chainId" | "type" | "gas" | "nonce" | "blobVersionedHashes" | "fees") ? T_39 extends "fees" ? "gasPrice" | "maxFeePerGas" | "maxPriorityFeePerGas" : T_39 : never : never> & (unknown extends request["kzg"] ? {} : Pick<request, "kzg">) & {
             _capabilities?: {
                 [x: string]: any;
             } | undefined;
@@ -4335,15 +4470,15 @@ declare function createPoincareClient(opts?: PoincareClientOptions): {
         simulate: <const calls extends readonly unknown[]>(args: viem.SimulateBlocksParameters<calls>) => Promise<viem.SimulateBlocksReturnType<calls>>;
         simulateBlocks: <const calls extends readonly unknown[]>(args: viem.SimulateBlocksParameters<calls>) => Promise<viem.SimulateBlocksReturnType<calls>>;
         simulateCalls: <const calls extends readonly unknown[]>(args: viem.SimulateCallsParameters<calls>) => Promise<viem.SimulateCallsReturnType<calls>>;
-        simulateContract: <const abi extends viem.Abi | readonly unknown[], functionName extends viem.ContractFunctionName<abi, "nonpayable" | "payable">, const args_1 extends viem.ContractFunctionArgs<abi, "nonpayable" | "payable", functionName>, chainOverride extends viem.Chain | undefined, accountOverride extends viem.Account | Address | undefined = undefined>(args: viem.SimulateContractParameters<abi, functionName, args_1, viem.Chain | undefined, chainOverride, accountOverride>) => Promise<viem.SimulateContractReturnType<abi, functionName, args_1, viem.Chain | undefined, viem.Account | undefined, chainOverride, accountOverride>>;
+        simulateContract: <const abi extends viem.Abi | readonly unknown[], functionName extends viem.ContractFunctionName<abi, "nonpayable" | "payable">, const args_1 extends viem.ContractFunctionArgs<abi, "nonpayable" | "payable", functionName>, chainOverride extends Chain | undefined, accountOverride extends viem.Account | Address | undefined = undefined>(args: viem.SimulateContractParameters<abi, functionName, args_1, Chain | undefined, chainOverride, accountOverride>) => Promise<viem.SimulateContractReturnType<abi, functionName, args_1, Chain | undefined, viem.Account | undefined, chainOverride, accountOverride>>;
         verifyHash: (args: viem.VerifyHashActionParameters) => Promise<viem.VerifyHashActionReturnType>;
         verifyMessage: (args: viem.VerifyMessageActionParameters) => Promise<viem.VerifyMessageActionReturnType>;
         verifySiweMessage: (args: VerifySiweMessageParameters) => Promise<VerifySiweMessageReturnType>;
         verifyTypedData: (args: viem.VerifyTypedDataActionParameters) => Promise<viem.VerifyTypedDataActionReturnType>;
         uninstallFilter: (args: viem.UninstallFilterParameters) => Promise<viem.UninstallFilterReturnType>;
-        waitForTransactionReceipt: (args: viem.WaitForTransactionReceiptParameters<viem.Chain | undefined>) => Promise<TransactionReceipt>;
+        waitForTransactionReceipt: (args: viem.WaitForTransactionReceiptParameters<Chain | undefined>) => Promise<TransactionReceipt>;
         watchBlockNumber: (args: viem.WatchBlockNumberParameters) => viem.WatchBlockNumberReturnType;
-        watchBlocks: <includeTransactions extends boolean = false, blockTag extends viem.BlockTag = "latest">(args: viem.WatchBlocksParameters<viem.Transport, viem.Chain | undefined, includeTransactions, blockTag>) => viem.WatchBlocksReturnType;
+        watchBlocks: <includeTransactions extends boolean = false, blockTag extends viem.BlockTag = "latest">(args: viem.WatchBlocksParameters<viem.Transport, Chain | undefined, includeTransactions, blockTag>) => viem.WatchBlocksReturnType;
         watchContractEvent: <const abi extends viem.Abi | readonly unknown[], eventName extends viem.ContractEventName<abi>, strict extends boolean | undefined = undefined>(args: viem.WatchContractEventParameters<abi, eventName, strict, viem.Transport>) => viem.WatchContractEventReturnType;
         watchEvent: <const abiEvent extends viem.AbiEvent | undefined = undefined, const abiEvents extends readonly viem.AbiEvent[] | readonly unknown[] | undefined = abiEvent extends viem.AbiEvent ? [abiEvent] : undefined, strict extends boolean | undefined = undefined>(args: viem.WatchEventParameters<abiEvent, abiEvents, strict, viem.Transport>) => viem.WatchEventReturnType;
         watchPendingTransactions: (args: viem.WatchPendingTransactionsParameters<viem.Transport>) => viem.WatchPendingTransactionsReturnType;
@@ -4363,8 +4498,10 @@ declare function createPoincareClient(opts?: PoincareClientOptions): {
             transport?: undefined;
             type?: undefined;
             uid?: undefined;
-        } & viem.ExactPartial<Pick<viem.PublicActions<viem.Transport, viem.Chain | undefined, undefined>, "call" | "createContractEventFilter" | "createEventFilter" | "estimateContractGas" | "estimateGas" | "getBlock" | "getBlockNumber" | "getChainId" | "getContractEvents" | "getEnsText" | "getFilterChanges" | "getGasPrice" | "getLogs" | "getTransaction" | "getTransactionCount" | "getTransactionReceipt" | "prepareTransactionRequest" | "readContract" | "sendRawTransaction" | "simulateContract" | "uninstallFilter" | "watchBlockNumber" | "watchContractEvent"> & Pick<viem.WalletActions<viem.Chain | undefined, undefined>, "sendTransaction" | "writeContract">>>(fn: (client: viem.Client<viem.Transport, viem.Chain | undefined, undefined, viem.PublicRpcSchema, viem.PublicActions<viem.Transport, viem.Chain | undefined>>) => client) => viem.Client<viem.Transport, viem.Chain | undefined, undefined, viem.PublicRpcSchema, { [K in keyof client]: client[K]; } & viem.PublicActions<viem.Transport, viem.Chain | undefined>>;
+        } & viem.ExactPartial<Pick<viem.PublicActions<viem.Transport, Chain | undefined, undefined>, "call" | "createContractEventFilter" | "createEventFilter" | "estimateContractGas" | "estimateGas" | "getBlock" | "getBlockNumber" | "getChainId" | "getContractEvents" | "getEnsText" | "getFilterChanges" | "getGasPrice" | "getLogs" | "getTransaction" | "getTransactionCount" | "getTransactionReceipt" | "prepareTransactionRequest" | "readContract" | "sendRawTransaction" | "simulateContract" | "uninstallFilter" | "watchBlockNumber" | "watchContractEvent"> & Pick<viem.WalletActions<Chain | undefined, undefined>, "sendTransaction" | "writeContract">>>(fn: (client: viem.Client<viem.Transport, Chain | undefined, undefined, viem.PublicRpcSchema, viem.PublicActions<viem.Transport, Chain | undefined>>) => client) => viem.Client<viem.Transport, Chain | undefined, undefined, viem.PublicRpcSchema, { [K in keyof client]: client[K]; } & viem.PublicActions<viem.Transport, Chain | undefined>>;
     };
+    /** Sign and send one built transaction (swap, LP or DCA) and wait for it; throws on a revert. */
+    send: (tx: TxRequest) => Promise<TransactionReceipt>;
     /** The regime the next swap of this block would see. */
     regime: () => Promise<Regime>;
     /** Report regime changes (trend started/ended/flipped, evidence building, spread engaged/released). */
@@ -4398,9 +4535,12 @@ declare function createPoincareClient(opts?: PoincareClientOptions): {
         ordersOf: (address: Address) => Promise<DcaOrder[]>;
         openOrderIds: () => Promise<bigint[]>;
         preview: (id: bigint) => Promise<SlicePreview>;
+        /** Pure: no auto limit unless `input` carries `referencePrice` (see withReferencePrice). */
         params: (input: DcaOrderInput) => DcaOrderParams;
         /** Unsigned transactions, for any signer. */
         build: {
+            /** With no `limitPrice` (and no `referencePrice`), the limit is set DEFAULT_LIMIT_TOLERANCE_BPS
+             *  from the current price; pass `limitPrice: null` for none. */
             create: (from: Address, input: DcaOrderInput) => Promise<TxRequest[]>;
             execute: (id: bigint) => TxRequest;
             cancel: (id: bigint) => TxRequest;
@@ -4422,4 +4562,4 @@ declare function createPoincareClient(opts?: PoincareClientOptions): {
 };
 type PoincareClient = ReturnType<typeof createPoincareClient>;
 
-export { ALERT_EVENTS, type AddLiquidityPlan, type Alert, type AlertEvent, type AlertPayload, type AlertRules, type AlertType, BPS, DCA_GAS, DCA_STATUS, DCA_STATUS_TEXT, DEFAULT_ALERT_EVENTS, DEFAULT_SWAP_DEADLINE_SEC, DEFAULT_SWAP_SLIPPAGE_BPS, type DcaEditInput, type DcaEditParams, DcaNotDeployedError, type DcaOrder, type DcaOrderInput, type DcaOrderParams, DcaParamError, type DcaStatus, type DetectorSample, FREQUENCIES, FREQUENCY_LABEL, type Frequency, type HookTrend, LP_GAS, type LpOptions, LpParamError, MAX_MIN_PRICE_WAD, MAX_SLICES, MAX_SWAP_DEADLINE_SEC, MAX_SWAP_SLIPPAGE_BPS, MIN_INTERVAL, type MarketTrend, PROTECTIONS, PROTECTION_TEXT, type PoincareClient, type PoincareClientOptions, type PoincareDeployment, type PoolKey, type Position, type Protection, type Quote, type Regime, type RegimeDiffInput, type RegimeEvent, type RegimeLevel, type RegimeSnapshot, type RemoveLiquidityPlan, SWAP_GAS, type Side, type SlicePlan, type SlicePreview, type SwapOptions, SwapParamError, type SwapPlan, TOKEN_DECIMALS, type TrendOnset, type TxRequest, TxRevertedError, UNICHAIN_SEPOLIA, WAD, alertPayload, alertsBetween, allowanceFor, buildApproveTx, buildCancelTx, buildCloseExpiredTx, buildCreateOrderTx, buildEditParams, buildEditTx, buildExecuteSliceTx, buildOrderParams, buildPauseTx, buildResumeTx, buildSwapApproveTx, buildSwapTx, classify, createPoincareClient, currentAlerts, dcaAbi, decimalToWad, depositTaken, diffRegime, erc20Abi, formatAmount, fromWad, getOpenOrderIds, getOrder, getOrdersOf, hookAbi, lensAbi, limitToMinPriceWad, liquidityAbi, marketTrend, minOutFor, minPriceWadToLimit, orderIdFromReceipt, parseSnapshot, planAddLiquidity, planCreateOrder, planRemoveLiquidity, planSlice, planSliceQuoted, planSwap, previewSlice, progressOf, quoteExactInput, readPoolKey, readPosition, readRegime, recurringOrder, regimeHistory, requireDca, routerAbi, sendTx, serializeSnapshot, sideToZeroForOne, sliceAmount, slotInfo, spentOf, statusOf, swapTokens, toAmount, toDcaOrder, toRegime, toSnapshot, trendOnsets, twapOrder, twapSlices, validateOrderParams, wadToBpsUp, watchRegime, withDca, withTrendSide, withdrawalOut, zeroForOneToSide };
+export { ALERT_EVENTS, type AddLiquidityPlan, type Alert, type AlertEvent, type AlertPayload, type AlertRules, type AlertType, BPS, DCA_GAS, DCA_STATUS, DCA_STATUS_TEXT, DEFAULT_ALERT_EVENTS, DEFAULT_LIMIT_TOLERANCE_BPS, DEFAULT_MAX_SPREAD_BPS, DEFAULT_SWAP_DEADLINE_SEC, DEFAULT_SWAP_SLIPPAGE_BPS, type DcaEditInput, type DcaEditParams, DcaNotDeployedError, type DcaOrder, type DcaOrderInput, type DcaOrderParams, DcaParamError, type DcaStatus, type DetectorSample, FREQUENCIES, FREQUENCY_LABEL, type Frequency, type HookTrend, LEG_SYMBOL, LP_GAS, type Leg, type Legs, type LpOptions, LpParamError, MAX_MIN_PRICE_WAD, MAX_SLICES, MAX_SWAP_DEADLINE_SEC, MAX_SWAP_SLIPPAGE_BPS, MIN_INTERVAL, type MarketTrend, PROTECTIONS, PROTECTION_TEXT, type PoincareClient, type PoincareClientOptions, type PoincareDeployment, type PoolKey, type PoolTokens, type Position, type Protection, type Quote, type Regime, type RegimeDiffInput, type RegimeEvent, type RegimeLevel, type RegimeSnapshot, type RemoveLiquidityPlan, SHARE_DECIMALS, SWAP_GAS, type Side, type SlicePlan, type SlicePreview, type SwapOptions, SwapParamError, type SwapPlan, type TrendOnset, type TxRequest, TxRevertedError, UNICHAIN_SEPOLIA, WAD, alertPayload, alertsBetween, allowanceFor, autoLimitPrice, buildApproveTx, buildCancelTx, buildCloseExpiredTx, buildCreateOrderTx, buildEditParams, buildEditTx, buildExecuteSliceTx, buildOrderParams, buildPauseTx, buildResumeTx, buildSwapApproveTx, buildSwapTx, chainOf, classify, createPoincareClient, currentAlerts, dcaAbi, decimalToWad, depositTaken, describeLeg, diffRegime, erc20Abi, formatAmount, formatLeg, fromPair, fromWad, getOpenOrderIds, getOrder, getOrdersOf, hookAbi, inputLeg, isUnprotectedAcrossBlocks, lensAbi, limitToMinPriceWad, liquidityAbi, marketPrice, marketTrend, minOutFor, minPriceWadToLimit, orderIdFromReceipt, outputLeg, parseLeg, parseSnapshot, planAddLiquidity, planCreateOrder, planRemoveLiquidity, planSlice, planSliceQuoted, planSwap, previewSlice, progressOf, quoteExactInput, readPoolKey, readPosition, readRegime, recurringOrder, regimeHistory, requireDca, routerAbi, sendTx, serializeSnapshot, sideToZeroForOne, sliceAmount, slotInfo, spentOf, statusOf, swapTokens, toAmount, toDcaOrder, toPair, toRegime, toSnapshot, trendOnsets, twapOrder, twapSlices, unitsOf, usdcIsToken0, usdcPerWeth, validateOrderParams, wadToBpsUp, wadToDecimal, watchRegime, wethInUsdc, withDca, withReferencePrice, withTrendSide, withdrawalOut, zeroForOneToSide };

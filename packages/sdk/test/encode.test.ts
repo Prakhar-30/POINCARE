@@ -19,7 +19,7 @@ const dep = withDca(UNICHAIN_SEPOLIA, DCA);
 
 describe("transaction builders", () => {
   it("createOrder encodes the params struct", () => {
-    const p = buildOrderParams({ side: "sell", amount: "2", slices: 4, interval: 3600, maxSpreadBps: 25, pauseOnTrend: true, limitPrice: "2100" }, 1_700_000_000n);
+    const p = buildOrderParams(dep, { side: "sell", amount: "2", slices: 4, interval: 3600, maxSpreadBps: 25, pauseOnTrend: true, limitPrice: "2100" }, 1_700_000_000n);
     const tx = buildCreateOrderTx(dep, p);
     expect(tx.to.toLowerCase()).toBe(DCA.toLowerCase());
     expect(tx.gas).toBe(DCA_GAS.createOrder);
@@ -54,10 +54,10 @@ describe("units", () => {
   it("decimals without float drift", () => {
     expect(decimalToWad("0.1")).toBe(10n ** 17n);
     expect(decimalToWad(0.1)).toBe(10n ** 17n);
-    expect(toAmount(2307.47)).toBe(230747n * 10n ** 16n);
-    expect(toAmount(5n)).toBe(5n);
-    expect(() => toAmount("-1")).toThrow();
-    expect(() => toAmount("1e3")).toThrow();
+    expect(toAmount(2307.47, 18)).toBe(230747n * 10n ** 16n);
+    expect(toAmount(5n, 18)).toBe(5n);
+    expect(() => toAmount("-1", 18)).toThrow();
+    expect(() => toAmount("1e3", 18)).toThrow();
   });
   it("bps rounding matches the contract (up)", () => {
     expect(wadToBpsUp(43101328577184966n)).toBe(432); // live sell-side spread seen on the fork

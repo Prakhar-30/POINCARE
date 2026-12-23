@@ -1,5 +1,6 @@
 import { useAccount, useReadContracts } from "wagmi";
 import { CONTRACTS, HOOK_ABI } from "@/config/contracts";
+import { fromPair } from "@/lib/poincare-sdk";
 import { fromWei } from "@/lib/units";
 
 /** LP shares are the hook's own ERC20, fixed at 18 decimals by the contract
@@ -13,13 +14,13 @@ export type Position = {
   sharesWei: bigint; // user LP shares, exact on-chain balance (use this for burns)
   supply: number; // total LP supply (human)
   sharePct: number; // 0..1 of the pool the user owns
-  underlying0: number; // USDC the shares redeem for
-  underlying1: number; // WETH the shares redeem for
+  redeemsUsdc: number; // USDC the shares redeem for
+  redeemsWeth: number; // WETH the shares redeem for
   valueUsdc: number; // position value in USDC (both legs)
   poolValueUsdc: number; // whole-pool value in USDC
   price: number; // USDC per WETH
-  r0: number; // USDC reserve
-  r1: number; // WETH reserve
+  usdc: number; // USDC reserve
+  weth: number; // WETH reserve
   loading: boolean;
   refetch: () => void;
 };
@@ -38,18 +39,19 @@ export function usePosition(hookAddress: string = CONTRACTS.hook): Position {
   });
 
   const reserves = data?.[0]?.result as readonly [bigint, bigint] | undefined;
-  const r0 = fromWei(reserves?.[0] ?? 0n, "USDC");
-  const r1 = fromWei(reserves?.[1] ?? 0n, "WETH");
+  const raw = fromPair(CONTRACTS, reserves ?? [0n, 0n]);
+  const usdc = fromWei(raw.usdc, "USDC");
+  const weth = fromWei(raw.weth, "WETH");
   const supply = Number((data?.[1]?.result as bigint) ?? 0n) / SHARE_DECIMALS;
   const sharesWei = (data?.[2]?.result as bigint) ?? 0n;
   const shares = Number(sharesWei) / SHARE_DECIMALS;
 
-  const price = r1 > 0 ? r0 / r1 : 0;
+  const price = weth > 0 ? usdc / weth : 0;
   const sharePct = supply > 0 ? shares / supply : 0;
-  const underlying0 = sharePct * r0;
-  const underlying1 = sharePct * r1;
-  const valueUsdc = underlying0 + underlying1 * price;
-  const poolValueUsdc = r0 + r1 * price;
+  const redeemsUsdc = sharePct * usdc;
+  const redeemsWeth = sharePct * weth;
+  const valueUsdc = redeemsUsdc + redeemsWeth * price;
+  const poolValueUsdc = usdc + weth * price;
 
-  return { shares, sharesWei, supply, sharePct, underlying0, underlying1, valueUsdc, poolValueUsdc, price, r0, r1, loading: isLoading, refetch };
+  return { shares, sharesWei, supply, sharePct, redeemsUsdc, redeemsWeth, valueUsdc, poolValueUsdc, price, usdc, weth, loading: isLoading, refetch };
 }

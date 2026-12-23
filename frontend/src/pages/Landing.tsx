@@ -147,8 +147,8 @@ function Nav() {
 function useHeroBook(mode: "live" | "trend") {
   const s = usePoolState();
   const cfg = useDetectorConfig();
-  const buy = mode === "trend" ? cfg.kappaMax : s.spreadZeroForOne;
-  const sell = mode === "trend" ? 0 : s.spreadOneForZero;
+  const buy = mode === "trend" ? cfg.kappaMax : s.spreadBuy;
+  const sell = mode === "trend" ? 0 : s.spreadSell;
   return { s, buy, sell, ready: s.price > 0 };
 }
 
@@ -264,10 +264,10 @@ function Fact({ k, v, tone }: { k: string; v: ReactNode; tone: "green" | "honey"
 function LivePanel({ mode, setMode }: { mode: "live" | "trend"; setMode: (m: "live" | "trend") => void }) {
   const { s, buy, sell } = useHeroBook(mode);
   const totals = usePoolTotals().data;
-  const x = fromWei(s.r0, "USDC");
-  const y = fromWei(s.r1, "WETH");
+  const x = fromWei(s.usdc, "USDC");
+  const y = fromWei(s.weth, "WETH");
   // always the live pool (the "Trend fires" switch only previews the book below)
-  const regime = liveRegimeOf(s.spreadZeroForOne, s.spreadOneForZero).label;
+  const regime = liveRegimeOf(s.spreadBuy, s.spreadSell).label;
   const sideV = (sp: number) => (sp > 0 ? `+${fmtPct(sp)}` : "Free");
 
   return (
@@ -324,7 +324,7 @@ function LivePanel({ mode, setMode }: { mode: "live" | "trend"; setMode: (m: "li
 function LiveFigures() {
   const s = usePoolState();
   const totals = usePoolTotals().data;
-  const tvl = fromWei(s.r0, "USDC") + fromWei(s.r1, "WETH") * s.price;
+  const tvl = fromWei(s.usdc, "USDC") + fromWei(s.weth, "WETH") * s.price;
   const kept = !totals ? <Skel w="6ch" h="0.8em" r={16} /> : totals.swap_count > 0 ? fmtUsd(totals.lvr_avoided, { dp: 0 }) : "—";
   const supporting = [
     { l: "Total value locked", v: s.loading ? <Skel /> : tvl > 0 ? fmtUsd(tvl, { compact: true }) : "—" },

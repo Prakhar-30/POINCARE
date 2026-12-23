@@ -18,10 +18,10 @@ export type PoincareDeployment = {
    * F-2, test/attack/R6Router.t.sol).
    */
   router: Address;
-  /** currency0 */
+  /** Which of the two is currency0 follows from the addresses (see pool.ts). */
   usdc: Address;
-  /** currency1 */
   weth: Address;
+  decimals: { usdc: number; weth: number };
   /** The PoincareDCA periphery; undefined on a chain where it is not deployed. */
   dca?: Address;
   deployBlock: bigint;
@@ -32,9 +32,6 @@ export type PoincareDeployment = {
    */
   dcaMinSlice?: { usdc: bigint; weth: bigint };
 };
-
-/** Both pool tokens are 18-decimal on the testnet deployment. */
-export const TOKEN_DECIMALS = 18;
 
 /**
  * Base (chain 8453) is not listed yet. When it is, `router` is a PoincareRouter deployed with
@@ -53,14 +50,14 @@ export const UNICHAIN_SEPOLIA: PoincareDeployment = {
   lens: getAddress("0x58D20C4deC23498A369109BccbeE2D2559B7D4bd"),
   /**
    * hookmate's Unichain Sepolia V4Router (its AddressConstants entry for chain 1301), which the
-   * live testnet DCA is bound to. Likely the same router as the F-2 finding, but its deployed
-   * bytecode was not checked (not in the repo, no chain read). The SDK approves exact amounts, so
-   * only an approval left behind by a failed or abandoned swap is at stake: revoke it (approve 0)
-   * if a swap does not go through.
+   * live testnet DCA is bound to. Its deployed bytecode is the router of finding F-2. The SDK
+   * approves exact amounts, so only an approval left behind by a failed or abandoned swap is at
+   * stake: revoke it (approve 0) if a swap does not go through.
    */
   router: getAddress("0x9cD2b0a732dd5e023a5539921e0FD1c30E198Dba"),
   usdc: getAddress("0x1b4034D6C443Eff3D2e9051A08147eF9eD8EBc70"),
   weth: getAddress("0x26b5D554c8118F247d5FA8a469Ff3a3d3084A449"),
+  decimals: { usdc: 18, weth: 18 },
   deployBlock: 70529644n,
   /** deployments/unichain-sepolia-dca.json */
   dca: getAddress("0xd04B1e9aeF69ab0475309C1fd17E650dFdb02aF1"),

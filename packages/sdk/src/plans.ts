@@ -1,7 +1,7 @@
 import type { Address } from "viem";
 import { DEFAULT_MAX_SPREAD_BPS, type DcaOrderInput } from "./dca.js";
-import type { Side } from "./regime.js";
-import { toAmount } from "./units.js";
+import type { Side } from "./pool.js";
+import { decimalToWad, wadToDecimal } from "./units.js";
 
 /**
  * Exchange-style plan builders. Centralised exchanges describe DCA in two ways, and users arrive
@@ -85,10 +85,11 @@ type Common = {
 /** A fixed amount every period, `count` times. The budget escrowed is amountPerBuy × count. */
 export function recurringOrder(r: Common & { amountPerBuy: string | number | bigint; frequency: Frequency | number; count: number }): DcaOrderInput {
   const interval = typeof r.frequency === "number" ? r.frequency : FREQUENCIES[r.frequency];
-  const per = toAmount(r.amountPerBuy);
+  const times = BigInt(Math.max(0, Math.trunc(r.count)));
+  const per = r.amountPerBuy;
   return {
     side: r.side,
-    amount: per * BigInt(Math.max(0, Math.trunc(r.count))),
+    amount: typeof per === "bigint" ? per * times : wadToDecimal(decimalToWad(per) * times),
     slices: r.count,
     interval,
     startTime: r.startTime,

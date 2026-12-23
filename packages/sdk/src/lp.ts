@@ -4,8 +4,8 @@ import { liquidityAbi } from "./abi/liquidity.js";
 import type { TxRequest } from "./dcaClient.js";
 import type { PoincareDeployment } from "./deployments.js";
 import { DEFAULT_SWAP_DEADLINE_SEC, DEFAULT_SWAP_SLIPPAGE_BPS, MAX_SWAP_DEADLINE_SEC, MAX_SWAP_SLIPPAGE_BPS, minOutFor } from "./swap.js";
-import { TOKEN_DECIMALS } from "./deployments.js";
-import { WAD, formatAmount } from "./units.js";
+import { type Legs, formatLeg, fromPair, toPair, usdcPerWeth } from "./pool.js";
+import { WAD, fromWad } from "./units.js";
 
 /** Explicit gas limits: testnet eth_estimateGas mis-simulates calls that run through the hook. */
 export const LP_GAS = { approve: 80_000n, add: 3_000_000n, remove: 2_500_000n } as const;
@@ -64,24 +64,27 @@ export type RemoveLiquidityPlan = {
 };
 
 /**
- * What the hook takes for a deposit of (usdcDesired, wethDesired), mirroring PoincareHook._getAmountIn:
- * the WETH leg is derived from the USDC leg (floor); if that needs more WETH than offered, the USDC
- * leg is derived from the WETH leg instead. An empty pool takes the desired pair as is.
+ * What the hook takes for a deposit of the desired pair, mirroring PoincareHook._getAmountIn: the
+ * token1 leg is derived from the token0 leg (floor); if that needs more token1 than offered, the
+ * token0 leg is derived from the token1 leg instead. An empty pool takes the desired pair as is.
  */
-export function depositTaken(r0: bigint, r1: bigint, usdcDesired: bigint, wethDesired: bigint): { usdc: bigint; weth: bigint } {
-  if (r0 === 0n || r1 === 0n) return { usdc: usdcDesired, weth: wethDesired };
-  const wethOptimal = (usdcDesired * r1) / r0;
-  if (wethOptimal <= wethDesired) return { usdc: usdcDesired, weth: wethOptimal };
-  return { usdc: (wethDesired * r0) / r1, weth: wethDesired };
+export function depositTaken(r0: bigint, r1: bigint, desired0: bigint, desired1: bigint): { amount0: bigint; amount1: bigint } {
+  if (r0 === 0n || r1 === 0n) return { amount0: desired0, amount1: desired1 };
+  const optimal1 = (desired0 * r1) / r0;
+  if (optimal1 <= desired1) return { amount0: desired0, amount1: optimal1 };
+  return { amount0: (desired1 * r0) / r1, amount1: desired1 };
 }
 
 /** What burning `shares` redeems for, mirroring PoincareHook._getAmountOut (both legs floor). */
-export function withdrawalOut(shares: bigint, r0: bigint, r1: bigint, supply: bigint): { usdc: bigint; weth: bigint } {
-  if (supply === 0n) return { usdc: 0n, weth: 0n };
-  return { usdc: (shares * r0) / supply, weth: (shares * r1) / supply };
+export function withdrawalOut(shares: bigint, r0: bigint, r1: bigint, supply: bigint): { amount0: bigint; amount1: bigint } {
+  if (supply === 0n) return { amount0: 0n, amount1: 0n };
+  return { amount0: (shares * r0) / supply, amount1: (shares * r1) / supply };
 }
 
-const ratio = (a: bigint, b: bigint): number => (b === 0n ? 0 : Number((a * WAD) / b) / 1e18);
+function redeems(dep: PoincareDeployment, shares: bigint, { r0, r1, supply }: { r0: bigint; r1: bigint; supply: bigint }): Legs {
+  const { amount0, amount1 } = withdrawalOut(shares, r0, r1, supply);
+  return fromPair(dep, [amount0, amount1]);
+}
 
 async function readPool(client: PublicClient, dep: PoincareDeployment) {
   const [[r0, r1], supply] = await Promise.all([
@@ -111,22 +114,22 @@ function checkOptions(opts: LpOptions): { slippageBps: number; deadline: bigint 
 /** An address's LP position, read from the hook's share token and reserves. */
 export async function readPosition(client: PublicClient, dep: PoincareDeployment, owner: Address): Promise<Position> {
   const who = checkAddress(owner, "owner");
-  const [{ r0, r1, supply }, shares] = await Promise.all([
+  const [pool, shares] = await Promise.all([
     readPool(client, dep),
     client.readContract({ address: dep.hook, abi: liquidityAbi, functionName: "balanceOf", args: [who] }),
   ]);
-  const usdc = supply === 0n ? 0n : (shares * r0) / supply;
-  const weth = supply === 0n ? 0n : (shares * r1) / supply;
-  const price = ratio(r0, r1);
+  const { usdc, weth } = redeems(dep, shares, pool);
+  const reserves = fromPair(dep, [pool.r0, pool.r1]);
+  const price = usdcPerWeth(dep, reserves);
   return {
     owner: who,
     shares,
-    totalShares: supply,
-    sharePct: ratio(shares, supply),
+    totalShares: pool.supply,
+    sharePct: pool.supply === 0n ? 0 : fromWad((shares * WAD) / pool.supply),
     usdc,
     weth,
-    valueUsdc: Number(formatAmount(usdc, TOKEN_DECIMALS)) + Number(formatAmount(weth, TOKEN_DECIMALS)) * price,
-    reserves: { usdc: r0, weth: r1 },
+    valueUsdc: Number(formatLeg(dep, "usdc", usdc)) + Number(formatLeg(dep, "weth", weth)) * price,
+    reserves,
     price,
   };
 }
@@ -151,28 +154,30 @@ export async function planAddLiquidity(
   if (given <= 0n) throw new LpParamError("amount must be greater than zero");
   const { slippageBps, deadline } = checkOptions(opts);
 
-  const [{ r0, r1, supply }, al0, al1] = await Promise.all([
+  const [{ r0, r1, supply }, alUsdc, alWeth] = await Promise.all([
     readPool(client, dep),
     client.readContract({ address: dep.usdc, abi: erc20Abi, functionName: "allowance", args: [sender, dep.hook] }),
     client.readContract({ address: dep.weth, abi: erc20Abi, functionName: "allowance", args: [sender, dep.hook] }),
   ]);
   if (supply === 0n || r0 === 0n || r1 === 0n) throw new LpParamError("the pool has not been seeded; the first deposit sets the curve and is not done through this tool");
 
-  // Same rounding as the hook: it derives the WETH leg from the USDC leg (floor), so the desired
-  // pair is exactly what it takes. From the WETH side, size USDC first, then re-derive WETH from it.
-  const usdc = hasUsdc ? given : (given * r0) / r1;
-  const weth = (usdc * r1) / r0;
+  // Same rounding as the hook: it derives the token1 leg from the token0 leg (floor), so the desired
+  // pair is exactly what it takes. From the token1 side, size token0 first, then re-derive token1.
+  const [given0, given1] = toPair(dep, { usdc: amount.usdc, weth: amount.weth });
+  const a0 = given0 ?? (given1! * r0) / r1;
+  const a1 = (a0 * r1) / r0;
+  const { usdc, weth } = fromPair(dep, [a0, a1]);
   if (usdc === 0n || weth === 0n) throw new LpParamError("too small: one side rounds to zero at the pool's ratio");
-  const expectedShares = [(usdc * supply) / r0, (weth * supply) / r1].reduce((a, b) => (a < b ? a : b));
+  const expectedShares = [(a0 * supply) / r0, (a1 * supply) / r1].reduce((a, b) => (a < b ? a : b));
   if (expectedShares === 0n) throw new LpParamError("too small: the deposit would mint no shares");
 
   const warnings: string[] = [];
-  for (const [sym, al] of [["USDC", al0], ["WETH", al1]] as const) {
+  for (const [sym, al] of [["USDC", alUsdc], ["WETH", alWeth]] as const) {
     if (al === maxUint256) warnings.push(`This wallet has an UNLIMITED ${sym} approval to the hook. It is not needed: consider revoking it.`);
   }
 
   const transactions: TxRequest[] = [];
-  for (const [token, sym, need, have] of [[dep.usdc, "USDC", usdc, al0], [dep.weth, "WETH", weth, al1]] as const) {
+  for (const [token, sym, need, have] of [[dep.usdc, "USDC", usdc, alUsdc], [dep.weth, "WETH", weth, alWeth]] as const) {
     if (have < need) {
       transactions.push({
         to: token,
@@ -185,12 +190,13 @@ export async function planAddLiquidity(
   }
   const usdcMin = minOutFor(usdc, slippageBps);
   const wethMin = minOutFor(weth, slippageBps);
+  const [amount0Min, amount1Min] = toPair(dep, { usdc: usdcMin, weth: wethMin });
   transactions.push({
     to: dep.hook,
     data: encodeFunctionData({
       abi: liquidityAbi,
       functionName: "addLiquidity",
-      args: [{ amount0Desired: usdc, amount1Desired: weth, amount0Min: usdcMin, amount1Min: wethMin, deadline, tickLower: 0, tickUpper: 0, userInputSalt: zeroHash }],
+      args: [{ amount0Desired: a0, amount1Desired: a1, amount0Min, amount1Min, deadline, tickLower: 0, tickUpper: 0, userInputSalt: zeroHash }],
     }),
     value: 0n,
     gas: LP_GAS.add,
@@ -220,7 +226,7 @@ export async function planRemoveLiquidity(
   }
   const { slippageBps, deadline } = checkOptions(opts);
 
-  const [{ r0, r1, supply }, balance] = await Promise.all([
+  const [pool, balance] = await Promise.all([
     readPool(client, dep),
     client.readContract({ address: dep.hook, abi: liquidityAbi, functionName: "balanceOf", args: [sender] }),
   ]);
@@ -234,10 +240,11 @@ export async function planRemoveLiquidity(
   if (shares <= 0n) throw new LpParamError("too small: that is zero shares");
   if (shares > balance) throw new LpParamError(`only ${balance} shares are held`);
 
-  const { usdc, weth } = withdrawalOut(shares, r0, r1, supply);
+  const { usdc, weth } = redeems(dep, shares, pool);
   if (usdc === 0n && weth === 0n) throw new LpParamError("too small: the burn would return nothing");
   const usdcMin = minOutFor(usdc, slippageBps);
   const wethMin = minOutFor(weth, slippageBps);
+  const [amount0Min, amount1Min] = toPair(dep, { usdc: usdcMin, weth: wethMin });
 
   return {
     from: sender,
@@ -254,7 +261,7 @@ export async function planRemoveLiquidity(
       data: encodeFunctionData({
         abi: liquidityAbi,
         functionName: "removeLiquidity",
-        args: [{ liquidity: shares, amount0Min: usdcMin, amount1Min: wethMin, deadline, tickLower: 0, tickUpper: 0, userInputSalt: zeroHash }],
+        args: [{ liquidity: shares, amount0Min, amount1Min, deadline, tickLower: 0, tickUpper: 0, userInputSalt: zeroHash }],
       }),
       value: 0n,
       gas: LP_GAS.remove,

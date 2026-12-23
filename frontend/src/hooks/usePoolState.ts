@@ -1,23 +1,25 @@
 import { useReadContracts } from "wagmi";
-import { CONTRACTS, IS_LIVE, HOOK_ABI, TREND, type TrendLabel } from "@/config/contracts";
-import { fromWei, fromWad } from "@/lib/units";
+import { CONTRACTS, IS_LIVE, HOOK_ABI, type TrendLabel } from "@/config/contracts";
+import { fromPair, marketTrend, sideToZeroForOne, usdcPerWeth } from "@/lib/poincare-sdk";
+import { fromWad } from "@/lib/units";
 
+const BUY = sideToZeroForOne(CONTRACTS, "buy");
 const hook = { address: CONTRACTS.hook as `0x${string}`, abi: HOOK_ABI } as const;
 
 export type PoolState = {
-  /** USDC reserve (currency0), raw wei */
-  r0: bigint;
-  /** WETH reserve (currency1), raw wei */
-  r1: bigint;
+  /** USDC reserve, raw wei */
+  usdc: bigint;
+  /** WETH reserve, raw wei */
+  weth: bigint;
   /** USDC per WETH */
   price: number;
   kappa: number; // WAD fraction -> number (e.g. 0.03)
   trend: TrendLabel;
   directionalEfficiency: number; // 0..1
-  /** Spread a USDC->WETH swap pays this block (projected when available). */
-  spreadZeroForOne: number;
-  /** Spread a WETH->USDC swap pays this block (projected when available). */
-  spreadOneForZero: number;
+  /** Spread a buy (USDC -> WETH) pays this block (projected when available). */
+  spreadBuy: number;
+  /** Spread a sell (WETH -> USDC) pays this block (projected when available). */
+  spreadSell: number;
   /** Live volatility estimate σ̂ (per-block log-return units). 0 on pre-2026-07 hooks. */
   sigma: number;
   /** Vol-scaled base fee in force (fraction). 0 on pre-2026-07 hooks. */
@@ -39,10 +41,10 @@ export function usePoolState(): PoolState {
       { ...hook, functionName: "kappa" },
       { ...hook, functionName: "trend" },
       { ...hook, functionName: "directionalEfficiency" },
-      { ...hook, functionName: "effectiveSpread", args: [true] },
-      { ...hook, functionName: "effectiveSpread", args: [false] },
-      { ...hook, functionName: "previewSpread", args: [true] },
-      { ...hook, functionName: "previewSpread", args: [false] },
+      { ...hook, functionName: "effectiveSpread", args: [BUY] },
+      { ...hook, functionName: "effectiveSpread", args: [!BUY] },
+      { ...hook, functionName: "previewSpread", args: [BUY] },
+      { ...hook, functionName: "previewSpread", args: [!BUY] },
       { ...hook, functionName: "sigmaWad" },
       { ...hook, functionName: "currentFeeWad" },
       { ...hook, functionName: "paused" },
@@ -53,32 +55,30 @@ export function usePoolState(): PoolState {
   });
 
   const reserves = data?.[0]?.result as readonly [bigint, bigint] | undefined;
-  const r0 = reserves?.[0] ?? 0n;
-  const r1 = reserves?.[1] ?? 0n;
-  const price = r1 > 0n ? fromWei(r0, "USDC") / fromWei(r1, "WETH") : 0;
+  const { usdc, weth } = fromPair(CONTRACTS, reserves ?? [0n, 0n]);
 
   const kappaRaw = (data?.[1]?.result as bigint) ?? 0n;
   const trendIdx = Number((data?.[2]?.result as number | bigint) ?? 0);
   const dRaw = (data?.[3]?.result as bigint) ?? 0n;
 
   // Prefer the this-block projection; fall back to the stored spread on older hooks.
-  const previewZ = data?.[6]?.result as readonly [bigint, bigint] | undefined;
-  const previewO = data?.[7]?.result as readonly [bigint, bigint] | undefined;
-  const sZ = previewZ?.[0] ?? ((data?.[4]?.result as bigint) ?? 0n);
-  const sO = previewO?.[0] ?? ((data?.[5]?.result as bigint) ?? 0n);
-  const feeWad = previewZ?.[1] ?? ((data?.[9]?.result as bigint) ?? 0n);
+  const previewBuy = data?.[6]?.result as readonly [bigint, bigint] | undefined;
+  const previewSell = data?.[7]?.result as readonly [bigint, bigint] | undefined;
+  const sBuy = previewBuy?.[0] ?? ((data?.[4]?.result as bigint) ?? 0n);
+  const sSell = previewSell?.[0] ?? ((data?.[5]?.result as bigint) ?? 0n);
+  const feeWad = previewBuy?.[1] ?? ((data?.[9]?.result as bigint) ?? 0n);
   const feeShare = data?.[11]?.result as number | undefined;
   const spreadShare = data?.[12]?.result as number | undefined;
 
   return {
-    r0,
-    r1,
-    price,
+    usdc,
+    weth,
+    price: usdcPerWeth(CONTRACTS, { usdc, weth }),
     kappa: fromWad(kappaRaw),
-    trend: TREND[trendIdx] ?? "none",
+    trend: marketTrend(CONTRACTS, trendIdx),
     directionalEfficiency: fromWad(dRaw),
-    spreadZeroForOne: fromWad(sZ),
-    spreadOneForZero: fromWad(sO),
+    spreadBuy: fromWad(sBuy),
+    spreadSell: fromWad(sSell),
     sigma: fromWad((data?.[8]?.result as bigint) ?? 0n),
     fee: fromWad(feeWad),
     paused: data?.[10]?.result === true,

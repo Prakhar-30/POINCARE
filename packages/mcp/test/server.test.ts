@@ -41,6 +41,7 @@ const dep = withDca(UNICHAIN_SEPOLIA, DCA);
 
 // A live-like regime: confirmed market down-trend, sellers pay 4.31%.
 const regime = toRegime(
+  dep,
   100n,
   { sPos: 6n * 10n ** 15n, sNeg: 0n, d: (8n * W) / 10n, sigma: W / 100n, kappa: 43101328577184966n, trend: 1 },
   [0n, (3n * W) / 1000n],
@@ -99,8 +100,8 @@ const fake = {
     preview: async () => preview,
     params: () => { throw new Error("unused"); },
     build: {
-      create: async (_from: string, input: Parameters<typeof buildOrderParams>[0]) => {
-        const p = buildOrderParams(input, NOW);
+      create: async (_from: string, input: Parameters<typeof buildOrderParams>[1]) => {
+        const p = buildOrderParams(dep, input, NOW);
         return [buildApproveTx(dep, input.side, p.amountIn), buildCreateOrderTx(dep, p)];
       },
       execute: (id: bigint) => buildExecuteSliceTx(dep, id),
@@ -108,7 +109,7 @@ const fake = {
       closeExpired: (id: bigint) => buildCloseExpiredTx(dep, id),
       pause: (id: bigint) => buildPauseTx(dep, id),
       resume: (id: bigint) => buildResumeTx(dep, id),
-      edit: async (id: bigint, input: DcaEditInput) => buildEditTx(dep, id, buildEditParams(order, input, NOW)),
+      edit: async (id: bigint, input: DcaEditInput) => buildEditTx(dep, id, buildEditParams(dep, order, input, NOW)),
     },
   },
 } as unknown as PoincareClient;

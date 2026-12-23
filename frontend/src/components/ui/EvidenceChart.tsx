@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import type { DetectorPoint } from "@/lib/onchain";
+import { evidenceOf, type DetectorPoint } from "@/lib/onchain";
 import { useIsMobile } from "@/hooks/useMediaQuery";
 import { useWidth } from "@/hooks/useWidth";
 
@@ -7,7 +7,7 @@ import { useWidth } from "@/hooks/useWidth";
  * How close the pool is to confirming an up-trend or a down-trend, against the line where a
  * trend is confirmed; stretches where a spread was charged are shaded. Labels stay plain on
  * purpose: the chart shows what happened, not how it is computed. Series are in chart
- * orientation (hook s_pos = chart down, price is inverted). Geometry is in real pixels.
+ * orientation (see `evidenceOf`). Geometry is in real pixels.
  */
 export function EvidenceChart({
   points,
@@ -49,8 +49,8 @@ export function EvidenceChart({
       }
       return out;
     };
-    const projDown = extend((p) => p.s_pos); // hook s_pos = chart down evidence
-    const projUp = extend((p) => p.s_neg); // hook s_neg = chart up evidence
+    const projDown = extend((p) => evidenceOf(p).down);
+    const projUp = extend((p) => evidenceOf(p).up);
 
     const total = n + PROJ;
     const top = Math.max(
@@ -76,17 +76,17 @@ export function EvidenceChart({
       }
     });
 
-    const last = points[n - 1];
+    const now = evidenceOf(points[n - 1]);
     return {
-      downReal: path(points.map((p) => p.s_pos), 0),
-      upReal: path(points.map((p) => p.s_neg), 0),
-      downProj: path([last.s_pos, ...projDown], n - 1),
-      upProj: path([last.s_neg, ...projUp], n - 1),
+      downReal: path(points.map((p) => evidenceOf(p).down), 0),
+      upReal: path(points.map((p) => evidenceOf(p).up), 0),
+      downProj: path([now.down, ...projDown], n - 1),
+      upProj: path([now.up, ...projUp], n - 1),
       leanBands: bands,
       seamX: x(n - 1),
       yOfH: y(thresholdH),
-      dotDown: { cx: x(n - 1), cy: y(last.s_pos) },
-      dotUp: { cx: x(n - 1), cy: y(last.s_neg) },
+      dotDown: { cx: x(n - 1), cy: y(now.down) },
+      dotUp: { cx: x(n - 1), cy: y(now.up) },
       maxY: top,
     };
   }, [points, thresholdH, W, H, PROJ]);

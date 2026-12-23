@@ -140,7 +140,7 @@ export function Trade() {
     dFloor: cfg.dFloor,
     // "Leaning" only while a side actually pays: the live per-side spreads, not the last logged
     // sample, which can lag the pool and showed "Leaning" beside "No spread" on both sides.
-    kappa: s.loading ? (last?.kappa ?? 0) : Math.max(s.spreadZeroForOne, s.spreadOneForZero),
+    kappa: s.loading ? (last?.kappa ?? 0) : Math.max(s.spreadBuy, s.spreadSell),
   });
 
   // ---- layout measurement ----
@@ -163,21 +163,21 @@ export function Trade() {
   const [impactAck, setImpactAck] = useState(false);
 
   const invalid = !AMOUNT_RE.test(amt);
-  const zeroForOne = side === "buy"; // currency0 = USDC: buying WETH pays USDC
-  const spread = zeroForOne ? s.spreadZeroForOne : s.spreadOneForZero;
-  const q = useTradeQuote(s, invalid ? "" : amt, zeroForOne);
+  const buying = side === "buy";
+  const spread = buying ? s.spreadBuy : s.spreadSell;
+  const q = useTradeQuote(s, invalid ? "" : amt, side);
 
   // minOut in wei, from the wei-exact Lens quote when available (real slippage
   // protection); the float model only backstops older deployments.
-  const { outSym } = legsOf(zeroForOne);
+  const { outSym } = legsOf(side);
   const slipBps = BigInt(Math.round(slip * 100));
   const minOutWei =
     q.outWei !== null ? (q.outWei * (10_000n - slipBps)) / 10_000n : toWei(q.out * (1 - slip / 100), outSym);
   const minOut = fromWei(minOutWei, outSym);
 
-  const paySym = zeroForOne ? "USDC" : "WETH";
-  const getSym = zeroForOne ? "WETH" : "USDC";
-  const payBal = zeroForOne ? bal.usdc : bal.weth;
+  const paySym = buying ? "USDC" : "WETH";
+  const getSym = buying ? "WETH" : "USDC";
+  const payBal = buying ? bal.usdc : bal.weth;
   const amtNum = invalid ? 0 : Number(amt);
   const insufficient = amtNum > payBal + 1e-9;
 
@@ -192,7 +192,7 @@ export function Trade() {
 
   // Price impact on its own, without the fee and spread the executed price also carries.
   const mid = s.price;
-  const cpPrice = q.baseOut > 0 && amtNum > 0 ? (zeroForOne ? amtNum / q.baseOut : q.baseOut / amtNum) : 0;
+  const cpPrice = q.baseOut > 0 && amtNum > 0 ? (buying ? amtNum / q.baseOut : q.baseOut / amtNum) : 0;
   const pureImpact = mid > 0 && cpPrice > 0 ? Math.abs(cpPrice - mid) / mid : 0;
   const highImpact = pureImpact > IMPACT_WARN;
   useEffect(() => setImpactAck(false), [amt, side]);
@@ -223,7 +223,7 @@ export function Trade() {
     setBookSel({ side: lvSide, idx });
   };
 
-  const verb = zeroForOne ? "Buy" : "Sell";
+  const verb = buying ? "Buy" : "Sell";
   const ctaLabel = s.paused
     ? "Swaps paused"
     : busy
@@ -242,7 +242,7 @@ export function Trade() {
 
   async function onTrade() {
     track("swap_submitted", { side });
-    await swap({ amountIn: amt, zeroForOne, minOutWei, quote: q });
+    await swap({ amountIn: amt, side, minOutWei, quote: q });
     bal.refetch();
     setTimeout(reset, 2500);
   }
@@ -266,8 +266,8 @@ export function Trade() {
   const [step, setStep] = useState<(typeof BOOK_STEPS)[number]>(BOOK_STEPS[0]);
   const rowsPerSide = narrow ? 6 : Math.max(4, Math.min(12, Math.floor((panelBox.h - 240) / 2 / 24)));
   const book = useMemo(
-    () => depthOf(fromWei(s.r0, "USDC"), fromWei(s.r1, "WETH"), s.fee, s.spreadZeroForOne, s.spreadOneForZero, step, rowsPerSide),
-    [s.r0, s.r1, s.fee, s.spreadZeroForOne, s.spreadOneForZero, step, rowsPerSide],
+    () => depthOf(fromWei(s.usdc, "USDC"), fromWei(s.weth, "WETH"), s.fee, s.spreadBuy, s.spreadSell, step, rowsPerSide),
+    [s.usdc, s.weth, s.fee, s.spreadBuy, s.spreadSell, step, rowsPerSide],
   );
 
   const PAGE = 18;
@@ -327,7 +327,7 @@ export function Trade() {
         <div className="grid grid-cols-2 gap-1.5 rounded-xl p-1" role="group" aria-label="Order side" style={{ background: "var(--surface-2)" }}>
           {(["buy", "sell"] as const).map((id) => {
             const on = side === id;
-            const sp = id === "buy" ? s.spreadZeroForOne : s.spreadOneForZero;
+            const sp = id === "buy" ? s.spreadBuy : s.spreadSell;
             return (
               <button key={id} type="button" aria-pressed={on} onClick={() => switchSide(id)}
                 className={on ? (id === "buy" ? "btn btn-positive btn-sm" : "btn btn-negative btn-sm") : "btn btn-sm"}
@@ -383,7 +383,7 @@ export function Trade() {
             inputMode="decimal"
             autoComplete="off"
             spellCheck={false}
-            placeholder={zeroForOne ? "1000…" : "0.5…"}
+            placeholder={buying ? "1000…" : "0.5…"}
             aria-invalid={invalid || (insufficient && amtNum > 0)}
             aria-describedby={invalid || (insufficient && amtNum > 0 && !getTokensFirst) ? "ticket-amount-error" : undefined}
             className="w-full text-right num-input"
@@ -468,7 +468,7 @@ export function Trade() {
           </div>
         ) : (
           <div>
-            <button type="submit" disabled={disabled} aria-busy={busy} className={`btn btn-lg btn-block ${zeroForOne ? "btn-positive" : "btn-negative"}`}>
+            <button type="submit" disabled={disabled} aria-busy={busy} className={`btn btn-lg btn-block ${buying ? "btn-positive" : "btn-negative"}`}>
               {busy && <Icon name="spinner" size={17} className="animate-spin" aria-hidden="true" />}
               {status === "success" && <Icon name="check" size={17} aria-hidden="true" />}
               {ctaLabel}
@@ -516,7 +516,7 @@ export function Trade() {
         {panel === "dca" ? (
           <DcaOrders maxHeight={narrow ? 420 : Math.max(160, panelBox.h)} />
         ) : panel === "book" ? (
-          <CurveDepth book={book} spreadBuy={s.spreadZeroForOne} spreadSell={s.spreadOneForZero} onPick={pickLevel} selected={bookSel} />
+          <CurveDepth book={book} spreadBuy={s.spreadBuy} spreadSell={s.spreadSell} onPick={pickLevel} selected={bookSel} />
         ) : (
           <Tape bare fill={!narrow} title="Trades" rows={listRows.slice(0, visible)} onLoadMore={onTapeLoadMore}
             hasMore={visible < listRows.length || tape.hasMore} loadingMore={tape.loadingMore}
@@ -537,7 +537,7 @@ export function Trade() {
 
   return (
     <>
-      <TxSteps stepper={stepper} title={zeroForOne ? "Buying WETH" : "Selling WETH"} />
+      <TxSteps stepper={stepper} title={buying ? "Buying WETH" : "Selling WETH"} />
       <ReviewSheet
         open={reviewOpen}
         title={`Review ${verb.toLowerCase()}`}
@@ -553,7 +553,7 @@ export function Trade() {
         ]}
         note={<>Numbers update live while this is open. If the price moves past your {slip}% slippage before the swap lands, it reverts and only gas is spent.</>}
         confirmLabel={`Confirm ${verb.toLowerCase()}`}
-        confirmClass={zeroForOne ? "btn-positive" : "btn-negative"}
+        confirmClass={buying ? "btn-positive" : "btn-negative"}
         confirmDisabled={disabled}
         onConfirm={onConfirm}
         onClose={() => setReviewOpen(false)}
@@ -618,8 +618,8 @@ function toneOf(risk: RiskState) {
 function TickerBar({ s, risk, ready, spreadCap }: { s: PoolState; risk: RiskState; ready: boolean; spreadCap: number }) {
   const tone = toneOf(risk);
   const sideCost = (sp: number) => (sp > 0 ? { v: `+${fmtPct(sp)}`, c: "var(--honey-ink)" } : { v: "No spread", c: "var(--up-ink)" });
-  const buy = sideCost(s.spreadZeroForOne);
-  const sell = sideCost(s.spreadOneForZero);
+  const buy = sideCost(s.spreadBuy);
+  const sell = sideCost(s.spreadSell);
 
   return (
     <section className="card" aria-label="Market and pool state" style={{ padding: "10px 16px" }}>
@@ -702,7 +702,7 @@ function InlineField({ label, unit, htmlFor, muted, error, footer, children }: {
 
 /** Right above the button: what the hook is doing to this order, and how it compares. */
 function HookCheck({ s, side, spread, q, risk, onDca }: { s: PoolState; side: Side; spread: number; q: TradeQuote; risk: RiskState; onDca?: () => void }) {
-  const other = side === "buy" ? s.spreadOneForZero : s.spreadZeroForOne;
+  const other = side === "buy" ? s.spreadSell : s.spreadBuy;
   const verb = side === "buy" ? "Buying" : "Selling";
   const [icon, tone, bg, border, text] =
     spread > 0

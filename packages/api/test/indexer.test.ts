@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { PublicClient } from "viem";
 import { UNICHAIN_SEPOLIA, withDca } from "@poincaretrade/sdk";
+import { BASE_SHAPED } from "../../sdk/test/fixtures.js";
 import { indexDca, statusOfRow } from "../src/indexer.js";
 
 const DCA = "0x00000000000000000000000000000000000000Dc";
@@ -15,7 +16,7 @@ const onChainOrder = (over: Record<string, unknown> = {}) => ({
   remaining: 0n, amountOut: W / 10n, refunded: 200n * W, minPriceWad: 0n, ...over,
 });
 
-function fakeClient(head: bigint, logsByRange: (from: bigint, to: bigint) => unknown[]) {
+function fakeClient(head: bigint, logsByRange: (from: bigint, to: bigint) => unknown[], order = onChainOrder()) {
   const ranges: [bigint, bigint][] = [];
   const client = {
     getBlockNumber: async () => head,
@@ -23,7 +24,7 @@ function fakeClient(head: bigint, logsByRange: (from: bigint, to: bigint) => unk
       ranges.push([fromBlock, toBlock]);
       return logsByRange(fromBlock, toBlock);
     },
-    readContract: async () => onChainOrder(),
+    readContract: async () => order,
     getBlock: async ({ blockNumber }: { blockNumber: bigint }) => ({ timestamp: 1_700_000_000n + blockNumber }),
   } as unknown as PublicClient;
   return { client, ranges };
@@ -57,6 +58,18 @@ describe("indexDca", () => {
     expect(r.fills[0]).toMatchObject({ order_id: 7, owner: OWNER.toLowerCase(), side: "buy", amount_in: "100", amount_out: "0.05", price: 2000, block_number: 9 });
     expect(r.fills[0].ts).toBe(new Date(1_700_000_009 * 1000).toISOString());
     expect(r.orders[0]).toMatchObject({ order_id: 7, status: "refunded", spent: "200", refunded: "200", created_block: 5, fills: 2 });
+  });
+
+  it("stores the same token units from a Base-shaped pool (WETH first, 6-decimal USDC)", async () => {
+    const USDC = 10n ** 6n;
+    const run = async (order: ReturnType<typeof onChainOrder>, amountIn: bigint, amountOut: bigint) =>
+      indexDca({ publicClient: fakeClient(100n, (from) => (from === 0n ? [slice(9n, 7n, amountIn, amountOut)] : []), order).client, deployment: withDca(BASE_SHAPED, DCA), fromBlock: 0n });
+    const buy = await run(onChainOrder({ zeroForOne: false, amountIn: 400n * USDC, scheduleBudget: 400n * USDC, refunded: 200n * USDC }), 100n * USDC, W / 20n);
+    expect(buy.fills[0]).toMatchObject({ side: "buy", amount_in: "100", amount_out: "0.05", price: 2000 });
+    expect(buy.orders[0]).toMatchObject({ side: "buy", amount_in: "400", spent: "200", refunded: "200", amount_out: "0.1" });
+    const sell = await run(onChainOrder({ zeroForOne: true, amountIn: 2n * W, refunded: W, amountOut: 2_000n * USDC }), W, 2_000n * USDC);
+    expect(sell.fills[0]).toMatchObject({ side: "sell", amount_in: "1", amount_out: "2000", price: 2000 });
+    expect(sell.orders[0]).toMatchObject({ side: "sell", amount_in: "2", spent: "1", amount_out: "2000" });
   });
 
   it("a range with nothing new returns no rows", async () => {

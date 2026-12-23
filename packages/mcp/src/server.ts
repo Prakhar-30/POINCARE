@@ -4,6 +4,7 @@ import {
   type DcaOrder,
   type DcaOrderInput,
   type PoincareClient,
+  type PoincareDeployment,
   type Regime,
   type RegimeEvent,
   type TxRequest,
@@ -14,7 +15,13 @@ import {
   planSliceQuoted,
   progressOf,
   spentOf,
+  LEG_SYMBOL,
+  SHARE_DECIMALS,
+  describeLeg,
   formatAmount,
+  formatLeg,
+  inputLeg,
+  outputLeg,
   MAX_SWAP_SLIPPAGE_BPS,
   trendOnsets,
   wadToBpsUp,
@@ -80,20 +87,19 @@ function toInput(a: OrderArgs): DcaOrderInput {
   };
 }
 
-function orderView(o: DcaOrder) {
-  const tokenIn = o.side === "buy" ? "USDC" : "WETH";
-  const tokenOut = o.side === "buy" ? "WETH" : "USDC";
+function orderView(dep: PoincareDeployment, o: DcaOrder) {
+  const input = (v: bigint) => describeLeg(dep, inputLeg(o.side), v);
   return {
     ...o,
-    tokenIn,
-    tokenOut,
-    amountInFormatted: `${formatAmount(o.amountIn)} ${tokenIn}`,
-    remainingFormatted: `${formatAmount(o.remaining)} ${tokenIn}`,
-    amountOutFormatted: `${formatAmount(o.amountOut)} ${tokenOut}`,
-    spentFormatted: `${formatAmount(spentOf(o))} ${tokenIn}`,
-    refundedFormatted: `${formatAmount(o.refunded)} ${tokenIn}`,
+    tokenIn: LEG_SYMBOL[inputLeg(o.side)],
+    tokenOut: LEG_SYMBOL[outputLeg(o.side)],
+    amountInFormatted: input(o.amountIn),
+    remainingFormatted: input(o.remaining),
+    amountOutFormatted: describeLeg(dep, outputLeg(o.side), o.amountOut),
+    spentFormatted: input(spentOf(o)),
+    refundedFormatted: input(o.refunded),
     progress: progressOf(o),
-    limitPrice: minPriceWadToLimit(o.side, o.minPriceWad),
+    limitPrice: minPriceWadToLimit(dep, o.side, o.minPriceWad),
     startsAt: new Date(Number(o.startTime) * 1000).toISOString(),
     deadlineAt: new Date(Number(o.deadline) * 1000).toISOString(),
   };
@@ -101,8 +107,9 @@ function orderView(o: DcaOrder) {
 
 export function createServer(opts: ServerOptions): McpServer {
   const { poincare, signer } = opts;
+  const dep = poincare.deployment;
   const now = opts.now ?? (() => Math.floor(Date.now() / 1000));
-  const server = new McpServer({ name: "poincare", version: "0.1.3" });
+  const server = new McpServer({ name: "poincare", version: "0.1.4" });
   registerPrompts(server);
 
   type RunResult =
@@ -226,7 +233,7 @@ export function createServer(opts: ServerOptions): McpServer {
     async ({ side: s, amount }) => {
       try {
         const q = await poincare.quote(s, amount);
-        return ok({ ...q, amountOutFormatted: `${formatAmount(q.amountOut)} ${s === "buy" ? "WETH" : "USDC"}` });
+        return ok({ ...q, amountOutFormatted: describeLeg(dep, outputLeg(s), q.amountOut) });
       } catch (e) {
         return fail(e);
       }
@@ -251,10 +258,9 @@ export function createServer(opts: ServerOptions): McpServer {
     async ({ owner, side: s, amount, slippageBps, recipient }) => {
       try {
         const p = await poincare.swap.plan(getAddress(owner), s, amount, { slippageBps, recipient: recipient as Address | undefined, now: now() });
-        const outSym = s === "buy" ? "WETH" : "USDC";
         return ok({
           sent: false,
-          summary: `Pay ${formatAmount(p.amountIn)} ${s === "buy" ? "USDC" : "WETH"}, receive about ${formatAmount(p.quote.amountOut)} ${outSym} (at least ${formatAmount(p.minOut)} ${outSym}). Trend spread on this side: ${(p.quote.spread * 100).toFixed(2)}%, fee ${(p.quote.fee * 100).toFixed(2)}%.`,
+          summary: `Pay ${describeLeg(dep, inputLeg(s), p.amountIn)}, receive about ${describeLeg(dep, outputLeg(s), p.quote.amountOut)} (at least ${describeLeg(dep, outputLeg(s), p.minOut)}). Trend spread on this side: ${(p.quote.spread * 100).toFixed(2)}%, fee ${(p.quote.fee * 100).toFixed(2)}%.`,
           warnings: p.warnings,
           plan: p,
           note: "Unsigned. Sign and send these in order from the owner's wallet before the deadline.",
@@ -281,7 +287,7 @@ export function createServer(opts: ServerOptions): McpServer {
         return ok({
           summary: p.shares === 0n
             ? "This address holds no Poincaré LP shares."
-            : `${(p.sharePct * 100).toFixed(4)}% of the pool: redeems for ${formatAmount(p.usdc)} USDC and ${formatAmount(p.weth)} WETH, about ${p.valueUsdc.toFixed(2)} USDC at ${p.price.toFixed(2)} USDC per WETH.`,
+            : `${(p.sharePct * 100).toFixed(4)}% of the pool: redeems for ${describeLeg(dep, "usdc", p.usdc)} and ${describeLeg(dep, "weth", p.weth)}, about ${p.valueUsdc.toFixed(2)} USDC at ${p.price.toFixed(2)} USDC per WETH.`,
           position: p,
         });
       } catch (e) {
@@ -312,7 +318,7 @@ export function createServer(opts: ServerOptions): McpServer {
         const p = await poincare.lp.planAdd(getAddress(owner), { usdc, weth }, { slippageBps, now: now() });
         return ok({
           sent: false,
-          summary: `Deposit ${formatAmount(p.usdc)} USDC and ${formatAmount(p.weth)} WETH (at least ${formatAmount(p.usdcMin)} and ${formatAmount(p.wethMin)}), for about ${formatAmount(p.expectedShares)} LP shares.`,
+          summary: `Deposit ${describeLeg(dep, "usdc", p.usdc)} and ${describeLeg(dep, "weth", p.weth)} (at least ${formatLeg(dep, "usdc", p.usdcMin)} and ${formatLeg(dep, "weth", p.wethMin)}), for about ${formatAmount(p.expectedShares, SHARE_DECIMALS)} LP shares.`,
           warnings: p.warnings,
           plan: p,
           note: "Unsigned. Sign and send these in order from the owner's wallet before the deadline.",
@@ -342,7 +348,7 @@ export function createServer(opts: ServerOptions): McpServer {
         const p = await poincare.lp.planRemove(getAddress(owner), { percent, shares: shares === undefined ? undefined : BigInt(shares) }, { slippageBps, now: now() });
         return ok({
           sent: false,
-          summary: `Burn ${formatAmount(p.shares)} LP shares for about ${formatAmount(p.usdc)} USDC and ${formatAmount(p.weth)} WETH (at least ${formatAmount(p.usdcMin)} and ${formatAmount(p.wethMin)}).`,
+          summary: `Burn ${formatAmount(p.shares, SHARE_DECIMALS)} LP shares for about ${describeLeg(dep, "usdc", p.usdc)} and ${describeLeg(dep, "weth", p.weth)} (at least ${formatLeg(dep, "usdc", p.usdcMin)} and ${formatLeg(dep, "weth", p.wethMin)}).`,
           warnings: p.warnings,
           plan: p,
           note: "Unsigned. Sign and send it from the LP's wallet before the deadline.",
@@ -369,7 +375,7 @@ export function createServer(opts: ServerOptions): McpServer {
         const t = now();
         const r = await poincare.regime();
         // F-3: no limit given -> the auto limit around the current price, as dca_create_order sets it
-        const p = buildOrderParams(withReferencePrice(toInput(args as OrderArgs), r.price), t);
+        const p = buildOrderParams(dep, withReferencePrice(toInput(args as OrderArgs), r.price), t);
         const start = p.startTime === 0n ? BigInt(t) : p.startTime;
         const sideSpread = args.side === "buy" ? r.raw.spreadBuy : r.raw.spreadSell;
         const first = await planSliceQuoted(
@@ -389,7 +395,7 @@ export function createServer(opts: ServerOptions): McpServer {
         }));
         return ok({
           params: p,
-          perSlice: `${formatAmount(p.amountIn / BigInt(p.slices))} ${args.side === "buy" ? "USDC" : "WETH"}`,
+          perSlice: describeLeg(dep, inputLeg(args.side), p.amountIn / BigInt(p.slices)),
           schedule,
           deadlineAt: new Date(Number(p.deadline) * 1000).toISOString(),
           firstFillNow: {
@@ -446,7 +452,7 @@ export function createServer(opts: ServerOptions): McpServer {
         const o = await poincare.dca.order(BigInt(id));
         if (!o) return fail(new Error(`no DCA order #${id}`));
         const next = await poincare.dca.preview(BigInt(id));
-        return ok({ order: orderView(o), nextFill: { ...next, meaning: DCA_STATUS_TEXT[next.status] } });
+        return ok({ order: orderView(dep, o), nextFill: { ...next, meaning: DCA_STATUS_TEXT[next.status] } });
       } catch (e) {
         return fail(e);
       }
@@ -467,7 +473,7 @@ export function createServer(opts: ServerOptions): McpServer {
         const views = await Promise.all(
           orders.slice(-50).map(async (o) => {
             const next = await poincare.dca.preview(o.id);
-            return { ...orderView(o), nextFill: next.status };
+            return { ...orderView(dep, o), nextFill: next.status };
           }),
         );
         return ok({ count: orders.length, orders: views });

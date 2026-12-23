@@ -49,7 +49,7 @@ async function fetchFromApi(): Promise<PoolSnapshot> {
 
 export function usePoolSnapshot(): { data: PoolSnapshot | null; loading: boolean } {
   const s = usePoolState();
-  const chainOk = s.r1 > 0n && s.price > 0;
+  const chainOk = s.weth > 0n && s.price > 0;
   // Only asked when the browser's own read came back empty.
   const api = useQuery({
     queryKey: ["poolSnapshotApi"],
@@ -61,10 +61,10 @@ export function usePoolSnapshot(): { data: PoolSnapshot | null; loading: boolean
   // Memoised so the object keeps its identity until a figure changes.
   const chain = useMemo<PoolSnapshot | null>(() => {
     if (!chainOk) return null;
-    const usdc = fromWei(s.r0, "USDC");
-    const weth = fromWei(s.r1, "WETH");
-    return { usdc, weth, price: s.price, tvl: usdc + weth * s.price, trend: s.trend, buy: s.spreadZeroForOne, sell: s.spreadOneForZero, source: "chain" };
-  }, [chainOk, s.r0, s.r1, s.price, s.trend, s.spreadZeroForOne, s.spreadOneForZero]);
+    const usdc = fromWei(s.usdc, "USDC");
+    const weth = fromWei(s.weth, "WETH");
+    return { usdc, weth, price: s.price, tvl: usdc + weth * s.price, trend: s.trend, buy: s.spreadBuy, sell: s.spreadSell, source: "chain" };
+  }, [chainOk, s.usdc, s.weth, s.price, s.trend, s.spreadBuy, s.spreadSell]);
   if (chain) return { data: chain, loading: false };
   return { data: api.data ?? null, loading: s.loading || api.isLoading };
 }

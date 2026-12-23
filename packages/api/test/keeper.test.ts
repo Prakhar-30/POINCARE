@@ -1,6 +1,7 @@
 import { UNICHAIN_SEPOLIA, dcaAbi, withDca } from "@poincaretrade/sdk";
 import { decodeFunctionData, type Hex, type PublicClient, type WalletClient } from "viem";
 import { describe, expect, it } from "vitest";
+import { BASE_SHAPED } from "../../sdk/test/fixtures.js";
 import { runKeeper } from "../src/keeper.js";
 
 const W = 10n ** 18n;
@@ -159,5 +160,21 @@ describe("runKeeper", () => {
     expect(c.sent.map((s) => s.id)).toEqual([3n, 4n]);
     expect(run.held.dust).toBe(1);
     expect(run.deferred).toBe(1);
+  });
+
+  it("values slices the same way on a Base-shaped pool (WETH first, 6-decimal USDC)", async () => {
+    const USDC = 10n ** 6n;
+    const orders: Record<string, FakeOrder> = {
+      "1": { zeroForOne: false, scheduleBudget: 9n * USDC, slices: 10 }, //   0.9 USDC slices: dust
+      "2": { zeroForOne: false, scheduleBudget: 20n * USDC, slices: 10 }, //  2 USDC slices
+      "3": { zeroForOne: true, scheduleBudget: W, slices: 10 }, //            0.1 WETH = 350 USDC slices
+      "4": { zeroForOne: false, scheduleBudget: 500n * USDC, slices: 5 }, //  100 USDC slices
+      "5": { zeroForOne: true, scheduleBudget: W / 1000n, slices: 10 }, //    0.0001 WETH = 0.35 USDC slices: dust
+    };
+    const mid = 3_500n * USDC; // USDC base units per WETH, as the Lens returns it on Base
+    const c = fakeChain({ "1": 0, "2": 0, "3": 0, "4": 0, "5": 0 }, { orders, midNow: mid, midPast: mid });
+    const run = await runKeeper({ ...c, deployment: withDca(BASE_SHAPED, DCA) });
+    expect(c.sent.map((s) => s.id)).toEqual([3n, 4n, 2n]);
+    expect(run.held.dust).toBe(2);
   });
 });

@@ -11,7 +11,7 @@ import { humanizeError } from "@/lib/errors";
 import { useStepper } from "@/hooks/useStepper";
 import { useToast } from "@/components/ui/Toast";
 import { fmtNum } from "@/lib/format";
-import { DEFAULT_SWAP_SLIPPAGE_BPS, depositTaken, minOutFor, withdrawalOut } from "@/lib/poincare-sdk";
+import { DEFAULT_SWAP_SLIPPAGE_BPS, depositTaken, minOutFor, toPair, withdrawalOut } from "@/lib/poincare-sdk";
 
 export type LiquidityStatus = "idle" | "busy" | "success" | "error";
 
@@ -61,25 +61,26 @@ export function useLiquidity(onDone?: () => void, hookAddress: string = CONTRACT
     if (!address || !publicClient) return;
     const walletClient = await getSigner();
     if (!walletClient) return;
-    const a0 = toWei(params.usdc || "0", "USDC"); // currency0
-    const a1 = toWei(params.weth || "0", "WETH"); // currency1
+    const usdc = toWei(params.usdc || "0", "USDC");
+    const weth = toWei(params.weth || "0", "WETH");
+    const [a0, a1] = toPair(CONTRACTS, { usdc, weth });
 
     let current = "add";
     try {
-      const al0 = await allowanceOf(publicClient, CONTRACTS.usdc as `0x${string}`, address, hook);
-      const al1 = await allowanceOf(publicClient, CONTRACTS.weth as `0x${string}`, address, hook);
+      const alUsdc = await allowanceOf(publicClient, CONTRACTS.usdc, address, hook);
+      const alWeth = await allowanceOf(publicClient, CONTRACTS.weth, address, hook);
 
       stepper.begin([
-        ...(al0 < a0 ? [{ key: "approve0", label: "Approve USDC" }] : []),
-        ...(al1 < a1 ? [{ key: "approve1", label: "Approve WETH" }] : []),
+        ...(alUsdc < usdc ? [{ key: "approveUsdc", label: "Approve USDC" }] : []),
+        ...(alWeth < weth ? [{ key: "approveWeth", label: "Approve WETH" }] : []),
         { key: "add", label: "Add liquidity" },
       ]);
       setStatus("busy");
 
-      current = "approve0";
-      await approveStep(walletClient, "approve0", CONTRACTS.usdc as `0x${string}`, a0);
-      current = "approve1";
-      await approveStep(walletClient, "approve1", CONTRACTS.weth as `0x${string}`, a1);
+      current = "approveUsdc";
+      await approveStep(walletClient, "approveUsdc", CONTRACTS.usdc, usdc);
+      current = "approveWeth";
+      await approveStep(walletClient, "approveWeth", CONTRACTS.weth, weth);
 
       current = "add";
       stepper.activate("add");
@@ -93,10 +94,10 @@ export function useLiquidity(onDone?: () => void, hookAddress: string = CONTRACT
       // a zero floor lets a sandwich move the ratio against the deposit for free.
       const { r0, r1 } = await readPool();
       const taken = depositTaken(r0, r1, a0, a1);
-      if (taken.usdc === 0n || taken.weth === 0n) throw new Error("Amount too small for the pool's ratio.");
+      if (taken.amount0 === 0n || taken.amount1 === 0n) throw new Error("Amount too small for the pool's ratio.");
       const lpArgs = [{
         amount0Desired: a0, amount1Desired: a1,
-        amount0Min: minOutFor(taken.usdc, DEFAULT_SWAP_SLIPPAGE_BPS), amount1Min: minOutFor(taken.weth, DEFAULT_SWAP_SLIPPAGE_BPS),
+        amount0Min: minOutFor(taken.amount0, DEFAULT_SWAP_SLIPPAGE_BPS), amount1Min: minOutFor(taken.amount1, DEFAULT_SWAP_SLIPPAGE_BPS),
         deadline, tickLower: 0, tickUpper: 0, userInputSalt: zeroHash,
       }] as const;
       const gas = await resolveGas(publicClient, { address: hook, abi: HOOK_LP_ABI, functionName: "addLiquidity", args: lpArgs, account: address }, GAS.addLiquidity);
@@ -107,9 +108,9 @@ export function useLiquidity(onDone?: () => void, hookAddress: string = CONTRACT
 
       const after = before === null ? null : await sharesOf().catch(() => null);
       const minted = before !== null && after !== null && after > before ? Number(after - before) / 1e18 : 0;
-      await recordLpEvent({ tx_hash: hash, wallet: address, kind: "add", shares: minted, amount0: fromWei(a0, "USDC"), amount1: fromWei(a1, "WETH"), value_usdc: params.valueUsdc });
+      await recordLpEvent({ tx_hash: hash, wallet: address, kind: "add", shares: minted, amount0: fromWei(usdc, "USDC"), amount1: fromWei(weth, "WETH"), value_usdc: params.valueUsdc });
       setStatus("success");
-      toast.success("Liquidity added", `${fmtNum(fromWei(a0, "USDC"), 2)} USDC and ${fmtNum(fromWei(a1, "WETH"), 4)} WETH`, `${EXPLORER}/tx/${hash}`);
+      toast.success("Liquidity added", `${fmtNum(fromWei(usdc, "USDC"), 2)} USDC and ${fmtNum(fromWei(weth, "WETH"), 4)} WETH`, `${EXPLORER}/tx/${hash}`);
       onDone?.();
       return hash;
     } catch (e) {
@@ -117,7 +118,7 @@ export function useLiquidity(onDone?: () => void, hookAddress: string = CONTRACT
     }
   }
 
-  async function runRemove(params: { shares: bigint; valueUsdc: number; amount0: number; amount1: number }) {
+  async function runRemove(params: { shares: bigint; valueUsdc: number; usdc: number; weth: number }) {
     if (!address || !publicClient) return;
     const walletClient = await getSigner();
     if (!walletClient) return;
@@ -133,7 +134,7 @@ export function useLiquidity(onDone?: () => void, hookAddress: string = CONTRACT
       const out = withdrawalOut(params.shares, r0, r1, supply);
       const rmArgs = [{
         liquidity: params.shares,
-        amount0Min: minOutFor(out.usdc, DEFAULT_SWAP_SLIPPAGE_BPS), amount1Min: minOutFor(out.weth, DEFAULT_SWAP_SLIPPAGE_BPS),
+        amount0Min: minOutFor(out.amount0, DEFAULT_SWAP_SLIPPAGE_BPS), amount1Min: minOutFor(out.amount1, DEFAULT_SWAP_SLIPPAGE_BPS),
         deadline, tickLower: 0, tickUpper: 0, userInputSalt: zeroHash,
       }] as const;
       const gas = await resolveGas(publicClient, { address: hook, abi: HOOK_LP_ABI, functionName: "removeLiquidity", args: rmArgs, account: address }, GAS.removeLiquidity);
@@ -142,9 +143,9 @@ export function useLiquidity(onDone?: () => void, hookAddress: string = CONTRACT
       stepper.complete("remove");
       stepper.finish(`${EXPLORER}/tx/${hash}`);
 
-      await recordLpEvent({ tx_hash: hash, wallet: address, kind: "remove", shares: Number(params.shares) / 1e18, amount0: params.amount0, amount1: params.amount1, value_usdc: params.valueUsdc });
+      await recordLpEvent({ tx_hash: hash, wallet: address, kind: "remove", shares: Number(params.shares) / 1e18, amount0: params.usdc, amount1: params.weth, value_usdc: params.valueUsdc });
       setStatus("success");
-      toast.success("Liquidity removed", `${fmtNum(params.amount0, 2)} USDC and ${fmtNum(params.amount1, 4)} WETH returned`, `${EXPLORER}/tx/${hash}`);
+      toast.success("Liquidity removed", `${fmtNum(params.usdc, 2)} USDC and ${fmtNum(params.weth, 4)} WETH returned`, `${EXPLORER}/tx/${hash}`);
       onDone?.();
       return hash;
     } catch (e) {

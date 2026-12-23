@@ -2056,7 +2056,6 @@ var liquidityAbi = [
 
 // src/deployments.ts
 import { getAddress } from "viem";
-var TOKEN_DECIMALS = 18;
 var UNICHAIN_SEPOLIA = {
   chainId: 1301,
   name: "Unichain Sepolia",
@@ -2065,9 +2064,16 @@ var UNICHAIN_SEPOLIA = {
   poolManager: getAddress("0x00B036B58a818B1BC34d502D3fE730Db729e62AC"),
   hook: getAddress("0x50060b3dCcDD222767aAdeAAB324343f7C746A88"),
   lens: getAddress("0x58D20C4deC23498A369109BccbeE2D2559B7D4bd"),
+  /**
+   * hookmate's Unichain Sepolia V4Router (its AddressConstants entry for chain 1301), which the
+   * live testnet DCA is bound to. Its deployed bytecode is the router of finding F-2. The SDK
+   * approves exact amounts, so only an approval left behind by a failed or abandoned swap is at
+   * stake: revoke it (approve 0) if a swap does not go through.
+   */
   router: getAddress("0x9cD2b0a732dd5e023a5539921e0FD1c30E198Dba"),
   usdc: getAddress("0x1b4034D6C443Eff3D2e9051A08147eF9eD8EBc70"),
   weth: getAddress("0x26b5D554c8118F247d5FA8a469Ff3a3d3084A449"),
+  decimals: { usdc: 18, weth: 18 },
   deployBlock: 70529644n,
   /** deployments/unichain-sepolia-dca.json */
   dca: getAddress("0xd04B1e9aeF69ab0475309C1fd17E650dFdb02aF1"),
@@ -2092,6 +2098,7 @@ function requireDca(dep) {
 import { formatUnits, parseUnits } from "viem";
 var WAD = 10n ** 18n;
 var BPS = 10000n;
+var SHARE_DECIMALS = 18;
 var fromWad = (x) => Number(formatUnits(x, 18));
 var wadToBpsUp = (x) => Number((x * BPS + WAD - 1n) / WAD);
 function decimalToWad(v) {
@@ -2099,13 +2106,14 @@ function decimalToWad(v) {
   if (!/^\d+(\.\d+)?$/.test(s)) throw new Error(`not a non-negative decimal: ${v}`);
   return parseUnits(s, 18);
 }
-function toAmount(v, decimals = TOKEN_DECIMALS) {
+var wadToDecimal = (w) => formatUnits(w, 18);
+function toAmount(v, decimals) {
   if (typeof v === "bigint") return v;
   const s = typeof v === "number" ? numberToPlain(v) : v.trim();
   if (!/^\d+(\.\d+)?$/.test(s)) throw new Error(`not a non-negative amount: ${v}`);
   return parseUnits(s, decimals);
 }
-var formatAmount = (v, decimals = TOKEN_DECIMALS) => formatUnits(v, decimals);
+var formatAmount = (v, decimals) => formatUnits(v, decimals);
 function numberToPlain(n) {
   if (!Number.isFinite(n) || n < 0) throw new Error(`not a non-negative finite number: ${n}`);
   const s = String(n);
@@ -2114,15 +2122,38 @@ function numberToPlain(n) {
   return fixed.includes(".") ? fixed.replace(/\.?0+$/, "") || "0" : fixed;
 }
 
+// src/pool.ts
+var LEG_SYMBOL = { usdc: "USDC", weth: "WETH" };
+var usdcIsToken0 = (pool) => BigInt(pool.usdc) < BigInt(pool.weth);
+var fromPair = (pool, [a0, a1]) => usdcIsToken0(pool) ? { usdc: a0, weth: a1 } : { usdc: a1, weth: a0 };
+var toPair = (pool, { usdc, weth }) => usdcIsToken0(pool) ? [usdc, weth] : [weth, usdc];
+var inputLeg = (side) => side === "buy" ? "usdc" : "weth";
+var outputLeg = (side) => side === "buy" ? "weth" : "usdc";
+var sideToZeroForOne = (pool, side) => side === "buy" === usdcIsToken0(pool);
+var zeroForOneToSide = (pool, zeroForOne) => zeroForOne === usdcIsToken0(pool) ? "buy" : "sell";
+var parseLeg = (pool, leg, v) => toAmount(v, pool.decimals[leg]);
+var formatLeg = (pool, leg, v) => formatAmount(v, pool.decimals[leg]);
+var describeLeg = (pool, leg, v) => `${formatLeg(pool, leg, v)} ${LEG_SYMBOL[leg]}`;
+var unitsOf = (pool) => ({ usdc: 10n ** BigInt(pool.decimals.usdc), weth: 10n ** BigInt(pool.decimals.weth) });
+function usdcPerWeth(pool, { usdc, weth }) {
+  const unit = unitsOf(pool);
+  return weth === 0n ? 0 : fromWad(usdc * WAD * unit.weth / (weth * unit.usdc));
+}
+var marketPrice = (pool, priceWad) => usdcPerWeth(pool, fromPair(pool, [WAD, priceWad]));
+function wethInUsdc(pool, weth, priceWad) {
+  const at = fromPair(pool, [WAD, priceWad]);
+  return at.weth === 0n ? 0n : weth * at.usdc / at.weth;
+}
+function marketTrend(pool, t) {
+  if (t !== 1 && t !== 2) return "none";
+  return t === 1 === usdcIsToken0(pool) ? "down" : "up";
+}
+function withTrendSide(pool, t) {
+  const trend = marketTrend(pool, t);
+  return trend === "none" ? null : trend === "up" ? "buy" : "sell";
+}
+
 // src/regime.ts
-var sideToZeroForOne = (side) => side === "buy";
-var zeroForOneToSide = (zeroForOne) => zeroForOne ? "buy" : "sell";
-function marketTrend(t) {
-  return t === 1 ? "down" : t === 2 ? "up" : "none";
-}
-function withTrendSide(t) {
-  return t === 1 ? "sell" : t === 2 ? "buy" : null;
-}
 function classify(progress, kappa) {
   if (kappa > 0) return "engaged";
   if (progress >= 0.6) return "building";
@@ -2133,32 +2164,35 @@ async function readRegime(client, dep, opts = {}) {
   const hook = { address: dep.hook, abi: hookAbi };
   const [snap, buy, sell, thresholdH, dFloor, kappaMax, mid] = await Promise.all([
     client.readContract({ ...hook, functionName: "previewDetector", blockNumber: at }),
-    client.readContract({ ...hook, functionName: "previewSpread", args: [true], blockNumber: at }),
-    client.readContract({ ...hook, functionName: "previewSpread", args: [false], blockNumber: at }),
+    client.readContract({ ...hook, functionName: "previewSpread", args: [sideToZeroForOne(dep, "buy")], blockNumber: at }),
+    client.readContract({ ...hook, functionName: "previewSpread", args: [sideToZeroForOne(dep, "sell")], blockNumber: at }),
     client.readContract({ ...hook, functionName: "thresholdH", blockNumber: at }),
     client.readContract({ ...hook, functionName: "dFloor", blockNumber: at }),
     client.readContract({ ...hook, functionName: "kappaMax", blockNumber: at }),
     client.readContract({ address: dep.lens, abi: lensAbi, functionName: "midPriceWad", blockNumber: at })
   ]);
-  return toRegime(at, snap, buy, sell, thresholdH, dFloor, kappaMax, mid);
+  return toRegime(dep, at, snap, buy, sell, thresholdH, dFloor, kappaMax, mid);
 }
-function toRegime(blockNumber, snap, buy, sell, thresholdH, dFloor, kappaMax, midPriceWad) {
+function marketEvidence(pool, { sPos, sNeg }) {
+  const [rise, fall] = [sPos, sNeg].map((x) => fromWad(x > 0n ? x : 0n));
+  return usdcIsToken0(pool) ? { up: fall, down: rise } : { up: rise, down: fall };
+}
+function toRegime(pool, blockNumber, snap, buy, sell, thresholdH, dFloor, kappaMax, midPriceWad) {
   const hookTrend = snap.trend;
   const h = thresholdH > 0n ? fromWad(thresholdH) : 0;
-  const up = fromWad(snap.sNeg > 0n ? snap.sNeg : 0n);
-  const down = fromWad(snap.sPos > 0n ? snap.sPos : 0n);
+  const { up, down } = marketEvidence(pool, snap);
   const progress = h > 0 ? Math.min(1, Math.max(up, down) / h) : 0;
   const kappa = fromWad(snap.kappa);
   const spreadBuy = buy[0];
   const spreadSell = sell[0];
   return {
     blockNumber,
-    price: midPriceWad > 0n ? fromWad(WAD * WAD / midPriceWad) : 0,
-    trend: marketTrend(hookTrend),
+    price: marketPrice(pool, midPriceWad),
+    trend: marketTrend(pool, hookTrend),
     level: classify(progress, kappa),
     gated: snap.d < dFloor,
     evidence: { up, down, threshold: h, progress },
-    withTrendSide: withTrendSide(hookTrend),
+    withTrendSide: withTrendSide(pool, hookTrend),
     chargedSide: spreadBuy > 0n ? "buy" : spreadSell > 0n ? "sell" : null,
     spread: { buy: fromWad(spreadBuy), sell: fromWad(spreadSell) },
     kappa,
@@ -2242,12 +2276,13 @@ async function regimeHistory(client, dep, opts) {
     const logs = await client.getLogs({ address: dep.hook, event: detectorSampleEvent, fromBlock: from, toBlock: end });
     for (const l of logs) {
       const a = l.args;
+      const { up, down } = marketEvidence(dep, a);
       out.push({
         blockNumber: a.blockNumber,
-        price: a.priceWad > 0n ? fromWad(WAD * WAD / a.priceWad) : 0,
-        trend: marketTrend(a.trend),
-        evidenceUp: fromWad(a.sNeg > 0n ? a.sNeg : 0n),
-        evidenceDown: fromWad(a.sPos > 0n ? a.sPos : 0n),
+        price: marketPrice(dep, a.priceWad),
+        trend: marketTrend(dep, a.trend),
+        evidenceUp: up,
+        evidenceDown: down,
         kappa: fromWad(a.kappaWad),
         directionalEfficiency: fromWad(a.dWad),
         sigma: fromWad(a.sigmaWad),
@@ -2272,18 +2307,16 @@ function trendOnsets(samples) {
 
 // src/quote.ts
 async function quoteExactInput(client, dep, side, amountIn) {
-  const zeroForOne = sideToZeroForOne(side);
+  const zeroForOne = sideToZeroForOne(dep, side);
   const [amountOut, [spreadWad, feeWad]] = await Promise.all([
     client.readContract({ address: dep.lens, abi: lensAbi, functionName: "quoteExactInput", args: [zeroForOne, amountIn] }),
     client.readContract({ address: dep.hook, abi: hookAbi, functionName: "previewSpread", args: [zeroForOne] })
   ]);
-  const usdc = side === "buy" ? amountIn : amountOut;
-  const weth = side === "buy" ? amountOut : amountIn;
   return {
     side,
     amountIn,
     amountOut,
-    price: weth > 0n ? Number(usdc) / Number(weth) : 0,
+    price: usdcPerWeth(dep, side === "buy" ? { usdc: amountIn, weth: amountOut } : { usdc: amountOut, weth: amountIn }),
     spread: fromWad(spreadWad),
     fee: fromWad(feeWad)
   };
@@ -2307,7 +2340,7 @@ async function readPoolKey(client, dep) {
   return { currency0: k.currency0, currency1: k.currency1, fee: Number(k.fee), tickSpacing: Number(k.tickSpacing), hooks: k.hooks };
 }
 function swapTokens(dep, side) {
-  return side === "buy" ? { tokenIn: dep.usdc, tokenOut: dep.weth } : { tokenIn: dep.weth, tokenOut: dep.usdc };
+  return { tokenIn: dep[inputLeg(side)], tokenOut: dep[outputLeg(side)] };
 }
 function minOutFor(amountOut, slippageBps) {
   return amountOut * (BPS - BigInt(slippageBps)) / BPS;
@@ -2319,7 +2352,7 @@ function buildSwapApproveTx(dep, side, amount) {
     data: encodeFunctionData({ abi: erc20Abi, functionName: "approve", args: [dep.router, amount] }),
     value: 0n,
     gas: SWAP_GAS.approve,
-    description: `Approve exactly this swap's ${side === "buy" ? "USDC" : "WETH"} for the router`
+    description: `Approve exactly this swap's ${LEG_SYMBOL[inputLeg(side)]} for the router`
   };
 }
 function buildSwapTx(dep, key, p) {
@@ -2328,7 +2361,7 @@ function buildSwapTx(dep, key, p) {
     data: encodeFunctionData({
       abi: routerAbi,
       functionName: "swapExactTokensForTokens",
-      args: [p.amountIn, p.minOut, sideToZeroForOne(p.side), key, "0x", p.recipient, p.deadline]
+      args: [p.amountIn, p.minOut, sideToZeroForOne(dep, p.side), key, "0x", p.recipient, p.deadline]
     }),
     value: 0n,
     gas: SWAP_GAS.swap,
@@ -2389,17 +2422,20 @@ var LpParamError = class extends Error {
     this.name = "LpParamError";
   }
 };
-function depositTaken(r0, r1, usdcDesired, wethDesired) {
-  if (r0 === 0n || r1 === 0n) return { usdc: usdcDesired, weth: wethDesired };
-  const wethOptimal = usdcDesired * r1 / r0;
-  if (wethOptimal <= wethDesired) return { usdc: usdcDesired, weth: wethOptimal };
-  return { usdc: wethDesired * r0 / r1, weth: wethDesired };
+function depositTaken(r0, r1, desired0, desired1) {
+  if (r0 === 0n || r1 === 0n) return { amount0: desired0, amount1: desired1 };
+  const optimal1 = desired0 * r1 / r0;
+  if (optimal1 <= desired1) return { amount0: desired0, amount1: optimal1 };
+  return { amount0: desired1 * r0 / r1, amount1: desired1 };
 }
 function withdrawalOut(shares, r0, r1, supply) {
-  if (supply === 0n) return { usdc: 0n, weth: 0n };
-  return { usdc: shares * r0 / supply, weth: shares * r1 / supply };
+  if (supply === 0n) return { amount0: 0n, amount1: 0n };
+  return { amount0: shares * r0 / supply, amount1: shares * r1 / supply };
 }
-var ratio = (a, b) => b === 0n ? 0 : Number(a * WAD / b) / 1e18;
+function redeems(dep, shares, { r0, r1, supply }) {
+  const { amount0, amount1 } = withdrawalOut(shares, r0, r1, supply);
+  return fromPair(dep, [amount0, amount1]);
+}
 async function readPool(client, dep) {
   const [[r0, r1], supply] = await Promise.all([
     client.readContract({ address: dep.hook, abi: liquidityAbi, functionName: "reserves" }),
@@ -2424,22 +2460,22 @@ function checkOptions(opts) {
 }
 async function readPosition(client, dep, owner) {
   const who2 = checkAddress(owner, "owner");
-  const [{ r0, r1, supply }, shares] = await Promise.all([
+  const [pool, shares] = await Promise.all([
     readPool(client, dep),
     client.readContract({ address: dep.hook, abi: liquidityAbi, functionName: "balanceOf", args: [who2] })
   ]);
-  const usdc = supply === 0n ? 0n : shares * r0 / supply;
-  const weth = supply === 0n ? 0n : shares * r1 / supply;
-  const price = ratio(r0, r1);
+  const { usdc, weth } = redeems(dep, shares, pool);
+  const reserves = fromPair(dep, [pool.r0, pool.r1]);
+  const price = usdcPerWeth(dep, reserves);
   return {
     owner: who2,
     shares,
-    totalShares: supply,
-    sharePct: ratio(shares, supply),
+    totalShares: pool.supply,
+    sharePct: pool.supply === 0n ? 0 : fromWad(shares * WAD / pool.supply),
     usdc,
     weth,
-    valueUsdc: Number(formatAmount(usdc, TOKEN_DECIMALS)) + Number(formatAmount(weth, TOKEN_DECIMALS)) * price,
-    reserves: { usdc: r0, weth: r1 },
+    valueUsdc: Number(formatLeg(dep, "usdc", usdc)) + Number(formatLeg(dep, "weth", weth)) * price,
+    reserves,
     price
   };
 }
@@ -2451,23 +2487,25 @@ async function planAddLiquidity(client, dep, from, amount, opts = {}) {
   const given = hasUsdc ? amount.usdc : amount.weth;
   if (given <= 0n) throw new LpParamError("amount must be greater than zero");
   const { slippageBps, deadline } = checkOptions(opts);
-  const [{ r0, r1, supply }, al0, al1] = await Promise.all([
+  const [{ r0, r1, supply }, alUsdc, alWeth] = await Promise.all([
     readPool(client, dep),
     client.readContract({ address: dep.usdc, abi: erc20Abi, functionName: "allowance", args: [sender, dep.hook] }),
     client.readContract({ address: dep.weth, abi: erc20Abi, functionName: "allowance", args: [sender, dep.hook] })
   ]);
   if (supply === 0n || r0 === 0n || r1 === 0n) throw new LpParamError("the pool has not been seeded; the first deposit sets the curve and is not done through this tool");
-  const usdc = hasUsdc ? given : given * r0 / r1;
-  const weth = usdc * r1 / r0;
+  const [given0, given1] = toPair(dep, { usdc: amount.usdc, weth: amount.weth });
+  const a0 = given0 ?? given1 * r0 / r1;
+  const a1 = a0 * r1 / r0;
+  const { usdc, weth } = fromPair(dep, [a0, a1]);
   if (usdc === 0n || weth === 0n) throw new LpParamError("too small: one side rounds to zero at the pool's ratio");
-  const expectedShares = [usdc * supply / r0, weth * supply / r1].reduce((a, b) => a < b ? a : b);
+  const expectedShares = [a0 * supply / r0, a1 * supply / r1].reduce((a, b) => a < b ? a : b);
   if (expectedShares === 0n) throw new LpParamError("too small: the deposit would mint no shares");
   const warnings = [];
-  for (const [sym, al] of [["USDC", al0], ["WETH", al1]]) {
+  for (const [sym, al] of [["USDC", alUsdc], ["WETH", alWeth]]) {
     if (al === maxUint2562) warnings.push(`This wallet has an UNLIMITED ${sym} approval to the hook. It is not needed: consider revoking it.`);
   }
   const transactions = [];
-  for (const [token, sym, need, have] of [[dep.usdc, "USDC", usdc, al0], [dep.weth, "WETH", weth, al1]]) {
+  for (const [token, sym, need, have] of [[dep.usdc, "USDC", usdc, alUsdc], [dep.weth, "WETH", weth, alWeth]]) {
     if (have < need) {
       transactions.push({
         to: token,
@@ -2480,12 +2518,13 @@ async function planAddLiquidity(client, dep, from, amount, opts = {}) {
   }
   const usdcMin = minOutFor(usdc, slippageBps);
   const wethMin = minOutFor(weth, slippageBps);
+  const [amount0Min, amount1Min] = toPair(dep, { usdc: usdcMin, weth: wethMin });
   transactions.push({
     to: dep.hook,
     data: encodeFunctionData2({
       abi: liquidityAbi,
       functionName: "addLiquidity",
-      args: [{ amount0Desired: usdc, amount1Desired: weth, amount0Min: usdcMin, amount1Min: wethMin, deadline, tickLower: 0, tickUpper: 0, userInputSalt: zeroHash }]
+      args: [{ amount0Desired: a0, amount1Desired: a1, amount0Min, amount1Min, deadline, tickLower: 0, tickUpper: 0, userInputSalt: zeroHash }]
     }),
     value: 0n,
     gas: LP_GAS.add,
@@ -2502,7 +2541,7 @@ async function planRemoveLiquidity(client, dep, from, amount, opts = {}) {
     throw new LpParamError("percent must be greater than 0 and at most 100");
   }
   const { slippageBps, deadline } = checkOptions(opts);
-  const [{ r0, r1, supply }, balance] = await Promise.all([
+  const [pool, balance] = await Promise.all([
     readPool(client, dep),
     client.readContract({ address: dep.hook, abi: liquidityAbi, functionName: "balanceOf", args: [sender] })
   ]);
@@ -2510,10 +2549,11 @@ async function planRemoveLiquidity(client, dep, from, amount, opts = {}) {
   const shares = hasShares ? amount.shares : amount.percent === 100 ? balance : balance * BigInt(Math.round(amount.percent * 100)) / 10000n;
   if (shares <= 0n) throw new LpParamError("too small: that is zero shares");
   if (shares > balance) throw new LpParamError(`only ${balance} shares are held`);
-  const { usdc, weth } = withdrawalOut(shares, r0, r1, supply);
+  const { usdc, weth } = redeems(dep, shares, pool);
   if (usdc === 0n && weth === 0n) throw new LpParamError("too small: the burn would return nothing");
   const usdcMin = minOutFor(usdc, slippageBps);
   const wethMin = minOutFor(weth, slippageBps);
+  const [amount0Min, amount1Min] = toPair(dep, { usdc: usdcMin, weth: wethMin });
   return {
     from: sender,
     shares,
@@ -2529,7 +2569,7 @@ async function planRemoveLiquidity(client, dep, from, amount, opts = {}) {
       data: encodeFunctionData2({
         abi: liquidityAbi,
         functionName: "removeLiquidity",
-        args: [{ liquidity: shares, amount0Min: usdcMin, amount1Min: wethMin, deadline, tickLower: 0, tickUpper: 0, userInputSalt: zeroHash }]
+        args: [{ liquidity: shares, amount0Min, amount1Min, deadline, tickLower: 0, tickUpper: 0, userInputSalt: zeroHash }]
       }),
       value: 0n,
       gas: LP_GAS.remove,
@@ -2698,6 +2738,8 @@ var statusOf = (code) => DCA_STATUS[code] ?? "unknown";
 var MIN_INTERVAL = 60;
 var MAX_SLICES = 1e4;
 var MAX_MIN_PRICE_WAD = (1n << 128n) - 1n;
+var DEFAULT_MAX_SPREAD_BPS = 100;
+var DEFAULT_LIMIT_TOLERANCE_BPS = 1e3;
 var DcaParamError = class extends Error {
   /** The same reason string PoincareDCA reverts with. */
   reason;
@@ -2708,17 +2750,34 @@ var DcaParamError = class extends Error {
   }
 };
 var ZERO = "0x0000000000000000000000000000000000000000";
-function limitToMinPriceWad(side, limitPrice) {
+function limitToMinPriceWad(pool, side, limitPrice) {
   const p = decimalToWad(limitPrice);
   if (p === 0n) throw new DcaParamError("limitPrice", "must be above zero");
-  return side === "buy" ? WAD * WAD / p : p;
+  const unit = unitsOf(pool);
+  const min = side === "buy" ? WAD * WAD * unit.weth / (p * unit.usdc) : p * unit.usdc / unit.weth;
+  if (min === 0n) throw new DcaParamError("limitPrice", "out of range");
+  return min;
 }
-function minPriceWadToLimit(side, minPriceWad) {
+function autoLimitPrice(side, referencePrice, toleranceBps = DEFAULT_LIMIT_TOLERANCE_BPS) {
+  if (!Number.isInteger(toleranceBps) || toleranceBps < 0 || toleranceBps >= 1e4) {
+    throw new DcaParamError("limitTolerance", "0..9999 bps");
+  }
+  const ref = decimalToWad(referencePrice);
+  if (ref === 0n) throw new DcaParamError("referencePrice", "must be above zero");
+  const t = BigInt(toleranceBps);
+  const wad = side === "buy" ? ref * (BPS + t) / BPS : ref * (BPS - t) / BPS;
+  if (wad === 0n) throw new DcaParamError("referencePrice", "too small");
+  return wadToDecimal(wad);
+}
+function isUnprotectedAcrossBlocks(p) {
+  return p.minPriceWad === 0n && p.maxSpreadBps >= 1e4;
+}
+function minPriceWadToLimit(pool, side, minPriceWad) {
   if (minPriceWad === 0n) return null;
-  const v = side === "buy" ? WAD * WAD / minPriceWad : minPriceWad;
-  return Number(v) / 1e18;
+  const unit = unitsOf(pool);
+  return fromWad(side === "buy" ? WAD * WAD * unit.weth / (minPriceWad * unit.usdc) : minPriceWad * unit.weth / unit.usdc);
 }
-function buildOrderParams(input, nowSec = Math.floor(Date.now() / 1e3)) {
+function buildOrderParams(pool, input, nowSec = Math.floor(Date.now() / 1e3)) {
   const now = BigInt(nowSec);
   const startTime = input.startTime === void 0 ? 0n : BigInt(input.startTime);
   const effectiveStart = startTime === 0n ? now : startTime;
@@ -2726,21 +2785,32 @@ function buildOrderParams(input, nowSec = Math.floor(Date.now() / 1e3)) {
   const interval = input.interval;
   const deadline = input.deadline !== void 0 ? BigInt(input.deadline) : input.duration !== void 0 ? effectiveStart + BigInt(Math.max(0, Math.trunc(input.duration))) : effectiveStart + BigInt(Math.max(0, slices)) * BigInt(interval);
   const p = {
-    zeroForOne: sideToZeroForOne(input.side),
-    amountIn: toAmount(input.amount),
+    zeroForOne: sideToZeroForOne(pool, input.side),
+    amountIn: parseLeg(pool, inputLeg(input.side), input.amount),
     slices,
     interval,
     startTime,
     deadline,
-    maxSpreadBps: input.maxSpreadBps ?? 1e4,
+    maxSpreadBps: input.maxSpreadBps ?? DEFAULT_MAX_SPREAD_BPS,
     pauseOnTrend: input.pauseOnTrend ?? false,
     catchUp: input.catchUp ?? true,
     maxSlippageBps: input.maxSlippageBps ?? 50,
-    minPriceWad: input.limitPrice === void 0 ? 0n : limitToMinPriceWad(input.side, input.limitPrice),
+    minPriceWad: orderMinPriceWad(pool, input),
     recipient: input.recipient ? getAddress4(input.recipient) : ZERO
   };
   validateOrderParams(p, now, void 0, input.minSlice);
   return p;
+}
+function withReferencePrice(input, price) {
+  if (input.limitPrice !== void 0 || input.referencePrice !== void 0) return input;
+  if (!Number.isFinite(price) || price <= 0) return input;
+  return { ...input, referencePrice: price };
+}
+function orderMinPriceWad(pool, input) {
+  if (input.limitPrice === null) return 0n;
+  if (input.limitPrice !== void 0) return limitToMinPriceWad(pool, input.side, input.limitPrice);
+  if (input.referencePrice === void 0) return 0n;
+  return limitToMinPriceWad(pool, input.side, autoLimitPrice(input.side, input.referencePrice, input.limitToleranceBps));
 }
 function validateOrderParams(p, nowSec, dca, minSlice) {
   const start = p.startTime === 0n ? nowSec : p.startTime;
@@ -2762,8 +2832,8 @@ function validateSize(budget, slices, minPriceWad, minSlice) {
   }
 }
 var inBps = (v) => Number.isInteger(v) && v >= 0 && v <= 1e4;
-function toDcaOrder(id, o) {
-  return { ...o, id, side: zeroForOneToSide(o.zeroForOne) };
+function toDcaOrder(pool, id, o) {
+  return { ...o, id, side: zeroForOneToSide(pool, o.zeroForOne) };
 }
 function slotInfo(o, now) {
   const interval = BigInt(o.interval);
@@ -2774,8 +2844,8 @@ function slotInfo(o, now) {
   return { slot, lastSlot, nextSlotAt: now < o.startTime ? o.startTime : next < o.deadline ? next : 0n };
 }
 function sliceAmount(o, slot, lastSlot) {
-  const base = o.scheduleBudget / BigInt(o.slices);
-  let amt = base;
+  const base2 = o.scheduleBudget / BigInt(o.slices);
+  let amt = base2;
   if (o.catchUp) {
     const slotsLeft = lastSlot - slot + 1n;
     const even = (o.remaining + slotsLeft - 1n) / slotsLeft;
@@ -2784,7 +2854,7 @@ function sliceAmount(o, slot, lastSlot) {
   if (o.scheduleFilled + 1 >= o.slices || amt > o.remaining) amt = o.remaining;
   return amt;
 }
-function buildEditParams(o, input, nowSec = Math.floor(Date.now() / 1e3)) {
+function buildEditParams(pool, o, input, nowSec = Math.floor(Date.now() / 1e3)) {
   const now = BigInt(nowSec);
   if (o.cancelled || o.remaining === 0n) throw new DcaParamError("closed", "the order is no longer open");
   const slices = input.slices ?? o.slices;
@@ -2801,7 +2871,7 @@ function buildEditParams(o, input, nowSec = Math.floor(Date.now() / 1e3)) {
     pauseOnTrend: input.pauseOnTrend ?? o.pauseOnTrend,
     catchUp: input.catchUp ?? o.catchUp,
     maxSlippageBps: input.maxSlippageBps ?? o.maxSlippageBps,
-    minPriceWad: input.limitPrice === void 0 ? o.minPriceWad : input.limitPrice === null ? 0n : limitToMinPriceWad(o.side, input.limitPrice)
+    minPriceWad: input.limitPrice === void 0 ? o.minPriceWad : input.limitPrice === null ? 0n : limitToMinPriceWad(pool, o.side, input.limitPrice)
   };
   validateOrderParams(
     {
@@ -2887,8 +2957,13 @@ var PROTECTIONS = {
   "spread-guard": { maxSpreadBps: 0, pauseOnTrend: false, catchUp: true },
   /** Also hold while a trend runs with this side, before the spread has even ramped. */
   "trend-pause": { maxSpreadBps: 0, pauseOnTrend: true, catchUp: true },
-  /** Buy every period whatever the spread, like a plain recurring buy. */
-  "always": { maxSpreadBps: 1e4, pauseOnTrend: false, catchUp: true }
+  /**
+   * Buy every period through an ordinary trend, like a plain recurring buy, but hold while this
+   * side's spread is above DEFAULT_MAX_SPREAD_BPS (1%). With no cap a pool pushed in the block
+   * before a slot fills the slice at the pushed price (battle test F-3); the push arms the spread
+   * and the cap holds the slice. To pay any spread, set `maxSpreadBps: 10_000` on the order.
+   */
+  "always": { maxSpreadBps: DEFAULT_MAX_SPREAD_BPS, pauseOnTrend: false, catchUp: true }
 };
 var PROTECTION_TEXT = {
   "spread-guard": {
@@ -2901,20 +2976,23 @@ var PROTECTION_TEXT = {
   },
   always: {
     title: "Always fill",
-    detail: "Fills every period whatever the spread, like a plain recurring order on an exchange."
+    detail: "Fills every period through an ordinary trend, like a plain recurring order on an exchange. Waits only while the trend spread on your side is above 1%, which is also what a pushed pool looks like; later fills catch up."
   }
 };
 function recurringOrder(r) {
   const interval = typeof r.frequency === "number" ? r.frequency : FREQUENCIES[r.frequency];
-  const per = toAmount(r.amountPerBuy);
+  const times = BigInt(Math.max(0, Math.trunc(r.count)));
+  const per = r.amountPerBuy;
   return {
     side: r.side,
-    amount: per * BigInt(Math.max(0, Math.trunc(r.count))),
+    amount: typeof per === "bigint" ? per * times : wadToDecimal(decimalToWad(per) * times),
     slices: r.count,
     interval,
     startTime: r.startTime,
     ...PROTECTIONS[r.protection ?? "spread-guard"],
     limitPrice: r.limitPrice,
+    referencePrice: r.referencePrice,
+    limitToleranceBps: r.limitToleranceBps,
     maxSlippageBps: r.maxSlippageBps,
     recipient: r.recipient,
     minSlice: r.minSlice
@@ -2932,6 +3010,8 @@ function twapOrder(t) {
     duration: t.durationSec,
     ...PROTECTIONS[t.protection ?? "spread-guard"],
     limitPrice: t.limitPrice,
+    referencePrice: t.referencePrice,
+    limitToleranceBps: t.limitToleranceBps,
     maxSlippageBps: t.maxSlippageBps,
     recipient: t.recipient,
     minSlice: t.minSlice
@@ -2956,11 +3036,11 @@ var DCA_GAS = {
   resume: 80000n,
   editOrder: 150000n
 };
-var inputToken = (dep, side) => side === "buy" ? dep.usdc : dep.weth;
+var inputToken = (dep, side) => dep[inputLeg(side)];
 async function getOrder(client, dep, id) {
   const o = await client.readContract({ address: requireDca(dep), abi: dcaAbi, functionName: "getOrder", args: [id] });
   if (o.owner === "0x0000000000000000000000000000000000000000") return null;
-  return toDcaOrder(id, o);
+  return toDcaOrder(dep, id, o);
 }
 async function getOrdersOf(client, dep, owner) {
   const ids = await client.readContract({ address: requireDca(dep), abi: dcaAbi, functionName: "ordersOf", args: [owner] });
@@ -3006,7 +3086,7 @@ function buildApproveTx(dep, side, amount) {
     data: encodeFunctionData3({ abi: erc20Abi, functionName: "approve", args: [requireDca(dep), amount] }),
     value: 0n,
     gas: DCA_GAS.approve,
-    description: `Approve ${side === "buy" ? "USDC" : "WETH"} for the DCA contract`
+    description: `Approve ${LEG_SYMBOL[inputLeg(side)]} for the DCA contract`
   };
 }
 function buildCreateOrderTx(dep, p) {
@@ -3071,7 +3151,7 @@ function buildEditTx(dep, id, p) {
 }
 var buildCloseExpiredTx = simple("closeExpired", "Refund expired");
 async function planCreateOrder(client, dep, owner, p, opts = {}) {
-  const side = p.zeroForOne ? "buy" : "sell";
+  const side = zeroForOneToSide(dep, p.zeroForOne);
   const allowance = await allowanceFor(client, dep, owner, side, opts.atBlock);
   return [...allowance < p.amountIn ? [buildApproveTx(dep, side, p.amountIn)] : [], buildCreateOrderTx(dep, p)];
 }
@@ -3107,10 +3187,15 @@ function orderIdFromReceipt(dep, receipt) {
 
 // src/client.ts
 import { createPublicClient, http } from "viem";
-import { unichainSepolia } from "viem/chains";
+import { base, unichainSepolia } from "viem/chains";
+function chainOf(dep) {
+  const chain = [unichainSepolia, base].find((c) => c.id === dep.chainId);
+  if (!chain) throw new Error(`no viem chain for chain id ${dep.chainId}: pass your own publicClient`);
+  return chain;
+}
 function createPoincareClient(opts = {}) {
   const deployment = opts.deployment ?? UNICHAIN_SEPOLIA;
-  const publicClient = opts.publicClient ?? createPublicClient({ chain: unichainSepolia, transport: http(opts.rpcUrl ?? deployment.rpcUrl) });
+  const publicClient = opts.publicClient ?? createPublicClient({ chain: chainOf(deployment), transport: http(opts.rpcUrl ?? deployment.rpcUrl) });
   const wallet = opts.walletClient;
   const needWallet = () => {
     if (!wallet) throw new Error("this call sends a transaction: pass walletClient to createPoincareClient");
@@ -3122,6 +3207,7 @@ function createPoincareClient(opts = {}) {
     if (lastBlock === void 0 || r.blockNumber > lastBlock) lastBlock = r.blockNumber;
     return r;
   };
+  const withAutoLimit = async (input) => input.limitPrice !== void 0 || input.referencePrice !== void 0 ? input : withReferencePrice(input, (await readRegime(publicClient, deployment)).price);
   const owner = () => {
     const a = needWallet().account?.address;
     if (!a) throw new Error("the wallet client has no account");
@@ -3130,6 +3216,8 @@ function createPoincareClient(opts = {}) {
   return {
     deployment,
     publicClient,
+    /** Sign and send one built transaction (swap, LP or DCA) and wait for it; throws on a revert. */
+    send,
     /** The regime the next swap of this block would see. */
     regime: () => readRegime(publicClient, deployment),
     /** Report regime changes (trend started/ended/flipped, evidence building, spread engaged/released). */
@@ -3137,20 +3225,20 @@ function createPoincareClient(opts = {}) {
     /** The hook's DetectorSample trace for a block range. */
     history: (fromBlock, toBlock) => regimeHistory(publicClient, deployment, { fromBlock, toBlock }),
     /** Exact-input quote; `amount` in input-token units (USDC to buy, WETH to sell). */
-    quote: (side, amount) => quoteExactInput(publicClient, deployment, side, toAmount(amount)),
+    quote: (side, amount) => quoteExactInput(publicClient, deployment, side, parseLeg(deployment, inputLeg(side), amount)),
     /** The pool key, read from the hook. */
     poolKey: () => readPoolKey(publicClient, deployment),
     swap: {
       /** Quote + slippage floor + unsigned transactions (exact approve if needed, then the swap). Sends nothing. */
-      plan: (from, side, amount, opts2) => planSwap(publicClient, deployment, from, side, toAmount(amount), opts2)
+      plan: (from, side, amount, opts2) => planSwap(publicClient, deployment, from, side, parseLeg(deployment, inputLeg(side), amount), opts2)
     },
     lp: {
       /** An address's LP shares and what they redeem for right now. */
       position: (owner2) => readPosition(publicClient, deployment, owner2),
       /** Unsigned deposit at the pool's ratio: give one side (usdc or weth), the other is sized for you. */
       planAdd: (from, amount, opts2) => planAddLiquidity(publicClient, deployment, from, {
-        usdc: amount.usdc === void 0 ? void 0 : toAmount(amount.usdc),
-        weth: amount.weth === void 0 ? void 0 : toAmount(amount.weth)
+        usdc: amount.usdc === void 0 ? void 0 : parseLeg(deployment, "usdc", amount.usdc),
+        weth: amount.weth === void 0 ? void 0 : parseLeg(deployment, "weth", amount.weth)
       }, opts2),
       /** Unsigned withdrawal: a percentage (1..100) or an exact share count. */
       planRemove: (from, amount, opts2) => planRemoveLiquidity(publicClient, deployment, from, amount, opts2)
@@ -3160,10 +3248,13 @@ function createPoincareClient(opts = {}) {
       ordersOf: (address) => getOrdersOf(publicClient, deployment, address),
       openOrderIds: () => getOpenOrderIds(publicClient, deployment),
       preview: (id) => previewSlice(publicClient, deployment, id),
-      params: (input) => buildOrderParams(input),
+      /** Pure: no auto limit unless `input` carries `referencePrice` (see withReferencePrice). */
+      params: (input) => buildOrderParams(deployment, input),
       /** Unsigned transactions, for any signer. */
       build: {
-        create: (from, input) => planCreateOrder(publicClient, deployment, from, buildOrderParams(input)),
+        /** With no `limitPrice` (and no `referencePrice`), the limit is set DEFAULT_LIMIT_TOLERANCE_BPS
+         *  from the current price; pass `limitPrice: null` for none. */
+        create: async (from, input) => planCreateOrder(publicClient, deployment, from, buildOrderParams(deployment, await withAutoLimit(input))),
         execute: (id) => buildExecuteSliceTx(deployment, id),
         cancel: (id) => buildCancelTx(deployment, id),
         closeExpired: (id) => buildCloseExpiredTx(deployment, id),
@@ -3173,12 +3264,13 @@ function createPoincareClient(opts = {}) {
         edit: async (id, input) => {
           const o = await getOrder(publicClient, deployment, id);
           if (!o) throw new Error(`no DCA order #${id}`);
-          return buildEditTx(deployment, id, buildEditParams(o, input));
+          return buildEditTx(deployment, id, buildEditParams(deployment, o, input));
         }
       },
       /** Approve (exact amount, if needed) and create; resolves to the new order id. */
       create: async (input) => {
-        const txs = await planCreateOrder(publicClient, deployment, owner(), buildOrderParams(input), { atBlock: lastBlock });
+        const params = buildOrderParams(deployment, await withAutoLimit(input));
+        const txs = await planCreateOrder(publicClient, deployment, owner(), params, { atBlock: lastBlock });
         let receipt;
         for (const tx of txs) receipt = await send(tx);
         return orderIdFromReceipt(deployment, receipt);
@@ -3191,7 +3283,7 @@ function createPoincareClient(opts = {}) {
       edit: async (id, input) => {
         const o = await getOrder(publicClient, deployment, id);
         if (!o) throw new Error(`no DCA order #${id}`);
-        return send(buildEditTx(deployment, id, buildEditParams(o, input)));
+        return send(buildEditTx(deployment, id, buildEditParams(deployment, o, input)));
       }
     }
   };
@@ -3203,12 +3295,15 @@ export {
   DCA_STATUS,
   DCA_STATUS_TEXT,
   DEFAULT_ALERT_EVENTS,
+  DEFAULT_LIMIT_TOLERANCE_BPS,
+  DEFAULT_MAX_SPREAD_BPS,
   DEFAULT_SWAP_DEADLINE_SEC,
   DEFAULT_SWAP_SLIPPAGE_BPS,
   DcaNotDeployedError,
   DcaParamError,
   FREQUENCIES,
   FREQUENCY_LABEL,
+  LEG_SYMBOL,
   LP_GAS,
   LpParamError,
   MAX_MIN_PRICE_WAD,
@@ -3218,15 +3313,16 @@ export {
   MIN_INTERVAL,
   PROTECTIONS,
   PROTECTION_TEXT,
+  SHARE_DECIMALS,
   SWAP_GAS,
   SwapParamError,
-  TOKEN_DECIMALS,
   TxRevertedError,
   UNICHAIN_SEPOLIA,
   WAD,
   alertPayload,
   alertsBetween,
   allowanceFor,
+  autoLimitPrice,
   buildApproveTx,
   buildCancelTx,
   buildCloseExpiredTx,
@@ -3239,27 +3335,36 @@ export {
   buildResumeTx,
   buildSwapApproveTx,
   buildSwapTx,
+  chainOf,
   classify,
   createPoincareClient,
   currentAlerts,
   dcaAbi,
   decimalToWad,
   depositTaken,
+  describeLeg,
   diffRegime,
   erc20Abi,
   formatAmount,
+  formatLeg,
+  fromPair,
   fromWad,
   getOpenOrderIds,
   getOrder,
   getOrdersOf,
   hookAbi,
+  inputLeg,
+  isUnprotectedAcrossBlocks,
   lensAbi,
   limitToMinPriceWad,
   liquidityAbi,
+  marketPrice,
   marketTrend,
   minOutFor,
   minPriceWadToLimit,
   orderIdFromReceipt,
+  outputLeg,
+  parseLeg,
   parseSnapshot,
   planAddLiquidity,
   planCreateOrder,
@@ -3287,15 +3392,22 @@ export {
   swapTokens,
   toAmount,
   toDcaOrder,
+  toPair,
   toRegime,
   toSnapshot,
   trendOnsets,
   twapOrder,
   twapSlices,
+  unitsOf,
+  usdcIsToken0,
+  usdcPerWeth,
   validateOrderParams,
   wadToBpsUp,
+  wadToDecimal,
   watchRegime,
+  wethInUsdc,
   withDca,
+  withReferencePrice,
   withTrendSide,
   withdrawalOut,
   zeroForOneToSide

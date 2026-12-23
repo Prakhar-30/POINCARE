@@ -1,4 +1,5 @@
-import { type Regime, type RegimeLevel, type Side, diffRegime } from "./regime.js";
+import { type Regime, type RegimeLevel, diffRegime } from "./regime.js";
+import type { Side } from "./pool.js";
 
 /**
  * Regime alerts: decide, from two readings of the pool, what is worth telling someone about.

@@ -14,7 +14,7 @@ import { dcaAbi } from "./abi/dca.js";
 import { erc20Abi } from "./abi/erc20.js";
 import { type DcaEditParams, type DcaOrder, type DcaOrderParams, type DcaStatus, statusOf, toDcaOrder } from "./dca.js";
 import { type PoincareDeployment, requireDca } from "./deployments.js";
-import type { Side } from "./regime.js";
+import { LEG_SYMBOL, type Side, inputLeg, zeroForOneToSide } from "./pool.js";
 
 /**
  * Explicit gas limits. Testnet eth_estimateGas mis-simulates calls that run through the hook,
@@ -45,7 +45,7 @@ export type SlicePreview = {
   nextSlotAt: bigint;
 };
 
-const inputToken = (dep: PoincareDeployment, side: Side): Address => (side === "buy" ? dep.usdc : dep.weth);
+const inputToken = (dep: PoincareDeployment, side: Side): Address => dep[inputLeg(side)];
 
 // ---------------------------------------------------------------------------------------------
 // reads
@@ -54,7 +54,7 @@ const inputToken = (dep: PoincareDeployment, side: Side): Address => (side === "
 export async function getOrder(client: PublicClient, dep: PoincareDeployment, id: bigint): Promise<DcaOrder | null> {
   const o = await client.readContract({ address: requireDca(dep), abi: dcaAbi, functionName: "getOrder", args: [id] });
   if (o.owner === "0x0000000000000000000000000000000000000000") return null;
-  return toDcaOrder(id, o);
+  return toDcaOrder(dep, id, o);
 }
 
 export async function getOrdersOf(client: PublicClient, dep: PoincareDeployment, owner: Address): Promise<DcaOrder[]> {
@@ -119,7 +119,7 @@ export function buildApproveTx(dep: PoincareDeployment, side: Side, amount: bigi
     data: encodeFunctionData({ abi: erc20Abi, functionName: "approve", args: [requireDca(dep), amount] }),
     value: 0n,
     gas: DCA_GAS.approve,
-    description: `Approve ${side === "buy" ? "USDC" : "WETH"} for the DCA contract`,
+    description: `Approve ${LEG_SYMBOL[inputLeg(side)]} for the DCA contract`,
   };
 }
 
@@ -196,7 +196,7 @@ export async function planCreateOrder(
   p: DcaOrderParams,
   opts: { atBlock?: bigint } = {},
 ): Promise<TxRequest[]> {
-  const side: Side = p.zeroForOne ? "buy" : "sell";
+  const side = zeroForOneToSide(dep, p.zeroForOne);
   const allowance = await allowanceFor(client, dep, owner, side, opts.atBlock);
   return [...(allowance < p.amountIn ? [buildApproveTx(dep, side, p.amountIn)] : []), buildCreateOrderTx(dep, p)];
 }

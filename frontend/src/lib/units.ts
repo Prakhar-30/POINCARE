@@ -1,11 +1,11 @@
 import { formatUnits, parseUnits } from "viem";
 import { TOKENS, type TokenSym } from "@/config/contracts";
+import type { Side } from "@/lib/poincare-sdk";
 
 /**
  * All token-amount conversions go through here so the token's actual decimals are
  * used everywhere. Never `parseUnits(x, 18)` or `Number(x) / 1e18` in feature code:
- * USDC is 6 decimals and WETH is 18, so a hardcoded 18
- * fails silently (off by 1e12).
+ * USDC is 6 decimals and WETH is 18, so a hardcoded 18 fails silently (off by 1e12).
  */
 
 /** Human string/number -> wei for a token. Clamps precision to the token's decimals. */
@@ -26,9 +26,9 @@ export function fromWei(wei: bigint, sym: TokenSym): number {
   return Number(formatUnits(wei, TOKENS[sym].decimals));
 }
 
-/** The input/output token symbols for a swap direction (currency0 = USDC). */
-export function legsOf(zeroForOne: boolean): { inSym: TokenSym; outSym: TokenSym } {
-  return zeroForOne ? { inSym: "USDC", outSym: "WETH" } : { inSym: "WETH", outSym: "USDC" };
+/** The input/output token symbols of a side. */
+export function legsOf(side: Side): { inSym: TokenSym; outSym: TokenSym } {
+  return side === "buy" ? { inSym: "USDC", outSym: "WETH" } : { inSym: "WETH", outSym: "USDC" };
 }
 
 /** WAD (1e18) fixed-point fraction -> number. WAD is the hook's fixed-point scale for

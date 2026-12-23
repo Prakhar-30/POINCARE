@@ -17,14 +17,19 @@ import {
   buildResumeTx,
   dcaAbi,
   getOrder,
-  formatAmount,
+  formatLeg,
   getOrdersOf,
+  inputLeg,
   orderIdFromReceipt,
+  outputLeg,
+  parseLeg,
   previewSlice,
+  sideToZeroForOne,
   withDca,
   type DcaEditInput,
   type DcaOrder,
   type DcaOrderInput,
+  type Leg,
   type PoincareDeployment,
   type SlicePreview,
   type TxRequest,
@@ -48,8 +53,9 @@ export const DCA_DEPLOYMENT: PoincareDeployment | null = hasDca
         hook: CONTRACTS.hook as `0x${string}`,
         lens: CONTRACTS.lens as `0x${string}`,
         router: CONTRACTS.router as `0x${string}`,
-        usdc: CONTRACTS.usdc as `0x${string}`,
-        weth: CONTRACTS.weth as `0x${string}`,
+        usdc: CONTRACTS.usdc,
+        weth: CONTRACTS.weth,
+        decimals: CONTRACTS.decimals,
         deployBlock: CONTRACTS.deployBlock,
       },
       CONTRACTS.dca as `0x${string}`,
@@ -60,7 +66,7 @@ export const DCA_DEPLOYMENT: PoincareDeployment | null = hasDca
  *  when the deployment declares one (v2 contracts); the builders then refuse smaller slices the
  *  way createOrder / editOrder would. */
 export const dcaMinSliceFor = (side: "buy" | "sell"): bigint | undefined =>
-  DCA_DEPLOYMENT?.dcaMinSlice?.[side === "buy" ? "usdc" : "weth"];
+  DCA_DEPLOYMENT?.dcaMinSlice?.[inputLeg(side)];
 
 export type DcaOrderWithNext = DcaOrder & { next: SlicePreview };
 
@@ -151,8 +157,8 @@ export function useDcaFills(orders: DcaOrderWithNext[] | undefined) {
       for (const l of fresh) {
         const id = l.args.id!;
         const side = sideOf.get(id) ?? "buy";
-        const amountIn = Number(formatAmount(l.args.amountIn!));
-        const amountOut = Number(formatAmount(l.args.amountOut!));
+        const amountIn = Number(formatLeg(dep, inputLeg(side), l.args.amountIn!));
+        const amountOut = Number(formatLeg(dep, outputLeg(side), l.args.amountOut!));
         fills.push({
           orderId: id, side, amountIn, amountOut, spreadBps: Number(l.args.spreadBps!),
           price: side === "buy" ? (amountOut > 0 ? amountIn / amountOut : 0) : amountIn > 0 ? amountOut / amountIn : 0,
@@ -172,24 +178,23 @@ async function orNull<T>(fn: () => Promise<T>): Promise<T | null> {
   }
 }
 
-/** A decimal from the database (number or string, possibly in exponent form) as 18-decimal units. */
-function units(v: string | number): bigint {
+/** A decimal from the database (number or string, possibly in exponent form) as a token's base units. */
+function units(v: string | number, leg: Leg): bigint {
   const n = Number(v);
   if (!Number.isFinite(n) || n <= 0) return 0n;
-  const s = typeof v === "string" && /^\d+(\.\d+)?$/.test(v) ? v : n.toFixed(18);
-  const [i, d = ""] = s.split(".");
-  return BigInt(i) * 10n ** 18n + BigInt((d + "0".repeat(18)).slice(0, 18));
+  return parseLeg(CONTRACTS, leg, typeof v === "string" && /^\d+(\.\d+)?$/.test(v) ? v : n);
 }
 
 /** A closed order from the index, in the shape the plans list renders (no chain call). */
 function fromDbRow(r: DcaOrderDbRow): DcaOrderWithNext {
-  const amountIn = units(r.amount_in);
+  const input = inputLeg(r.side);
+  const amountIn = units(r.amount_in, input);
   return {
     id: BigInt(r.order_id),
     owner: r.owner as `0x${string}`,
     recipient: r.recipient as `0x${string}`,
     side: r.side,
-    zeroForOne: r.side === "buy",
+    zeroForOne: sideToZeroForOne(CONTRACTS, r.side),
     pauseOnTrend: r.pause_on_trend,
     catchUp: r.catch_up,
     cancelled: r.status === "cancelled",
@@ -205,9 +210,9 @@ function fromDbRow(r: DcaOrderDbRow): DcaOrderWithNext {
     lastSlotPlusOne: 0n,
     amountIn,
     scheduleBudget: amountIn,
-    remaining: units(r.remaining),
-    amountOut: units(r.amount_out),
-    refunded: units(r.refunded),
+    remaining: units(r.remaining, input),
+    amountOut: units(r.amount_out, outputLeg(r.side)),
+    refunded: units(r.refunded, input),
     minPriceWad: 0n,
     next: { status: r.status === "cancelled" ? "cancelled" : "filled", amountIn: 0n, quoteOut: 0n, minOut: 0n, spreadBps: 0, slot: 0n, nextSlotAt: 0n },
   };
@@ -265,9 +270,9 @@ export function useDcaActions() {
   const create = (input: DcaOrderInput) =>
     guarded(async () => {
       const dep = DCA_DEPLOYMENT!;
-      const params = buildOrderParams(input);
+      const params = buildOrderParams(dep, input);
       const inSym = input.side === "buy" ? "USDC" : "WETH";
-      const amount = `${fmtNum(Number(formatAmount(params.amountIn)), inSym === "WETH" ? 4 : 2)} ${inSym}`;
+      const amount = `${fmtNum(Number(formatLeg(dep, inputLeg(input.side), params.amountIn)), inSym === "WETH" ? 4 : 2)} ${inSym}`;
       const needApprove = (await allowanceFor(publicClient!, dep, address!, input.side, lastBlock.current)) < params.amountIn;
       stepper.begin([
         ...(needApprove ? [{ key: "approve", label: `Approve ${amount} for the DCA contract` }] : []),
@@ -335,7 +340,7 @@ export function useDcaActions() {
     resume: (id: bigint) => manage("resume", id, (dep) => buildResumeTx(dep, id)),
     /** Validated like editOrder before anything is signed (throws DcaParamError otherwise). */
     edit: (o: DcaOrder, input: DcaEditInput) => {
-      const params = buildEditParams(o, input);
+      const params = buildEditParams(CONTRACTS, o, input);
       return manage("edit", o.id, (dep) => buildEditTx(dep, o.id, params));
     },
     busy,

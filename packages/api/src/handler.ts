@@ -3,6 +3,7 @@ import {
   DcaNotDeployedError,
   DcaParamError,
   DEFAULT_SWAP_SLIPPAGE_BPS,
+  LEG_SYMBOL,
   MAX_SWAP_SLIPPAGE_BPS,
   SwapParamError,
   LpParamError,
@@ -10,11 +11,14 @@ import {
   type DcaOrder,
   type DcaOrderInput,
   type PoincareClient,
+  type PoincareDeployment,
   type Side,
   buildEditParams,
   buildEditTx,
   buildOrderParams,
+  inputLeg,
   minPriceWadToLimit,
+  outputLeg,
   planSliceQuoted,
   progressOf,
   spentOf,
@@ -101,7 +105,7 @@ export function createApiHandler(opts: { poincare: PoincareClient; now?: () => n
     ["GET", /^\/dca\/orders$/, async (_m, url) => {
       const owner = addressParam(url.searchParams.get("owner"), "owner");
       const orders = await poincare.dca.ordersOf(owner);
-      const views = await Promise.all(orders.slice(-100).map(async (o) => ({ ...view(o), nextFill: (await poincare.dca.preview(o.id)).status })));
+      const views = await Promise.all(orders.slice(-100).map(async (o) => ({ ...view(poincare.deployment, o), nextFill: (await poincare.dca.preview(o.id)).status })));
       return { owner, count: orders.length, orders: views };
     }],
     ["GET", /^\/dca\/orders\/(\d+)$/, async (m) => {
@@ -109,14 +113,14 @@ export function createApiHandler(opts: { poincare: PoincareClient; now?: () => n
       const o = await poincare.dca.order(id);
       if (!o) throw new HttpError(404, `no DCA order #${id}`);
       const next = await poincare.dca.preview(id);
-      return { order: view(o), nextFill: { ...next, meaning: DCA_STATUS_TEXT[next.status] } };
+      return { order: view(poincare.deployment, o), nextFill: { ...next, meaning: DCA_STATUS_TEXT[next.status] } };
     }],
     ["POST", /^\/dca\/plan$/, async (_m, _u, body) => {
       const t = now();
       const r = await poincare.regime();
       // F-3: no limit given -> the auto limit around the current price, as /dca/tx/create sets it
       const input = withReferencePrice(orderInput(body), r.price);
-      const p = buildOrderParams(input, t);
+      const p = buildOrderParams(poincare.deployment, input, t);
       const start = p.startTime === 0n ? BigInt(t) : p.startTime;
       const first = await planSliceQuoted(
         {
@@ -172,7 +176,7 @@ export function createApiHandler(opts: { poincare: PoincareClient; now?: () => n
     ["POST", /^\/dca\/tx\/edit$/, async (_m, _u, body) => {
       const id = idParam(body?.id);
       const o = await openOrder(id);
-      return { transactions: [buildEditTx(poincare.deployment, id, buildEditParams(o, editInput(body), now()))] };
+      return { transactions: [buildEditTx(poincare.deployment, id, buildEditParams(poincare.deployment, o, editInput(body), now()))] };
     }],
   ];
 
@@ -233,14 +237,14 @@ function summarize(r: Awaited<ReturnType<PoincareClient["regime"]>>): string {
   return `${trend}; ${charge}; evidence ${Math.round(r.evidence.progress * 100)}%; mid ${r.price.toFixed(2)} USDC/WETH.`;
 }
 
-function view(o: DcaOrder) {
+function view(dep: PoincareDeployment, o: DcaOrder) {
   return {
     ...o,
     spent: spentOf(o),
     progress: progressOf(o),
-    limitPrice: minPriceWadToLimit(o.side, o.minPriceWad),
-    tokenIn: o.side === "buy" ? "USDC" : "WETH",
-    tokenOut: o.side === "buy" ? "WETH" : "USDC",
+    limitPrice: minPriceWadToLimit(dep, o.side, o.minPriceWad),
+    tokenIn: LEG_SYMBOL[inputLeg(o.side)],
+    tokenOut: LEG_SYMBOL[outputLeg(o.side)],
   };
 }
 

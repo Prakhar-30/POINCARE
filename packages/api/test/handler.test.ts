@@ -33,6 +33,7 @@ const OWNER = "0x00000000000000000000000000000000000000a1";
 const dep = withDca(UNICHAIN_SEPOLIA, DCA);
 
 const regime = toRegime(
+  dep,
   100n,
   { sPos: 6n * 10n ** 15n, sNeg: 0n, d: (8n * W) / 10n, sigma: W / 100n, kappa: 43101328577184966n, trend: 1 },
   [0n, (3n * W) / 1000n],
@@ -91,8 +92,8 @@ const poincare = {
     ordersOf: async () => [order],
     preview: async () => preview,
     build: {
-      create: async (_from: string, input: Parameters<typeof buildOrderParams>[0]) => {
-        const p = buildOrderParams(input, NOW);
+      create: async (_from: string, input: Parameters<typeof buildOrderParams>[1]) => {
+        const p = buildOrderParams(dep, input, NOW);
         return [buildApproveTx(dep, input.side, p.amountIn), buildCreateOrderTx(dep, p)];
       },
       execute: (id: bigint) => buildExecuteSliceTx(dep, id),

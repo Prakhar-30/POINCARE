@@ -39,6 +39,18 @@ await dca.dca.resume(id);
 Every write also exists unsigned under `dca.build.*` (`{ to, data, value, gas }`) for browser wallets,
 multisigs and agents. Prices are USDC per WETH; `buy` pays USDC for WETH, `sell` pays WETH for USDC.
 
+## Token order and decimals
+
+v4 sorts a pool's two tokens by address, so USDC can be either one, and USDC has 6 decimals on Base.
+Pass amounts as decimal strings and read results through the SDK, which converts from the deployment:
+`formatLeg(deployment, "usdc", amount)`, `fromPair` / `toPair` for on-chain pairs, `sideToZeroForOne`,
+and `marketPrice` for a raw `priceWad`.
+
+**Upgrading from 0.1.x:** `buildOrderParams`, `buildEditParams`, `toRegime`, `toDcaOrder`,
+`limitToMinPriceWad` and `minPriceWadToLimit` take the deployment first; `toAmount` and `formatAmount`
+need the token's decimals; `depositTaken` and `withdrawalOut` return `{ amount0, amount1 }`; a
+deployment you define yourself needs `decimals`. The `createPoincareClient` methods are unchanged.
+
 ## Regime alerts
 
 `poincare-alerts` sends a message to Discord, Slack, Telegram or your own signed webhook when a trend

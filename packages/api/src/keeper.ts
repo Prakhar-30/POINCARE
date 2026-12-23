@@ -5,10 +5,14 @@ import {
   buildExecuteSliceTx,
   dcaAbi,
   getOpenOrderIds,
+  inputLeg,
   lensAbi,
+  parseLeg,
   previewSlice,
   requireDca,
   sendTx,
+  wethInUsdc,
+  zeroForOneToSide,
 } from "@poincaretrade/sdk";
 import type { Hash, PublicClient, WalletClient } from "viem";
 
@@ -35,11 +39,9 @@ export const KEEPER_DEFAULTS = {
   maxPriceMoveBps: 150,
   /** How far back (blocks) the recent reference prices are read. Unichain makes ~1 block/s. */
   priceLookbackBlocks: [15n, 60n, 120n] as readonly bigint[],
-  /** Skip orders whose planned slice is worth less than this (USDC, 18 decimals). */
-  minSliceUsdc: 10n ** 18n,
+  /** Skip orders whose planned slice is worth less than this, in USDC. */
+  minSliceUsdc: "1",
 };
-
-const WAD = 10n ** 18n;
 
 /**
  * One keeper pass over the open DCA orders. For each order it asks the CONTRACT whether the next
@@ -72,13 +74,14 @@ export async function runKeeper(opts: {
   maxTx?: number;
   maxPriceMoveBps?: number;
   priceLookbackBlocks?: readonly bigint[];
-  minSliceUsdc?: bigint;
+  /** USDC (a string or number), or base units (a bigint). */
+  minSliceUsdc?: string | number | bigint;
 }): Promise<KeeperRun> {
   const { publicClient, walletClient, deployment } = opts;
   const maxTx = opts.maxTx ?? KEEPER_DEFAULTS.maxTx;
   const maxMove = opts.maxPriceMoveBps ?? KEEPER_DEFAULTS.maxPriceMoveBps;
   const lookback = opts.priceLookbackBlocks ?? KEEPER_DEFAULTS.priceLookbackBlocks;
-  const minSlice = opts.minSliceUsdc ?? KEEPER_DEFAULTS.minSliceUsdc;
+  const minSlice = parseLeg(deployment, "usdc", opts.minSliceUsdc ?? KEEPER_DEFAULTS.minSliceUsdc);
   const account = walletClient.account;
   if (!account) throw new Error("keeper wallet has no account");
   const dca = requireDca(deployment);
@@ -120,7 +123,7 @@ export async function runKeeper(opts: {
     if (mid !== undefined && (run.priceMoveBps ?? Infinity) <= maxMove) {
       for (const r of ready) {
         try {
-          const usdc = await plannedSliceUsdc(publicClient, dca, r.id, mid);
+          const usdc = await plannedSliceUsdc(publicClient, deployment, r.id, mid);
           if (usdc < minSlice) hold("dust");
           else fill.push({ ...r, usdc });
         } catch (e) {
@@ -196,12 +199,9 @@ export async function priceGuard(
   return { mid, reference, moveBps: Number((diff * 10_000n) / reference) };
 }
 
-/**
- * USDC value of one planned slice of an order (the current schedule's even share), at `mid`
- * (token1 per token0, WAD). token0 is USDC on this deployment, both tokens 18 decimals.
- */
-async function plannedSliceUsdc(client: PublicClient, dca: `0x${string}`, id: bigint, mid: bigint): Promise<bigint> {
-  const o = await client.readContract({ address: dca, abi: dcaAbi, functionName: "getOrder", args: [id] });
+/** USDC value (base units) of one planned slice (the current schedule's even share) at the hook's price `mid`. */
+async function plannedSliceUsdc(client: PublicClient, dep: PoincareDeployment, id: bigint, mid: bigint): Promise<bigint> {
+  const o = await client.readContract({ address: requireDca(dep), abi: dcaAbi, functionName: "getOrder", args: [id] });
   const share = BigInt(o.scheduleBudget) / BigInt(o.slices === 0 ? 1 : o.slices);
-  return o.zeroForOne ? share : mid === 0n ? 0n : (share * WAD) / mid;
+  return inputLeg(zeroForOneToSide(dep, o.zeroForOne)) === "usdc" ? share : wethInUsdc(dep, share, mid);
 }

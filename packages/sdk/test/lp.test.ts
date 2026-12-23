@@ -108,16 +108,16 @@ describe("planRemoveLiquidity", () => {
 describe("hook mirrors", () => {
   it("depositTaken takes the limiting side, like the hook", () => {
     // ratio 2,250 USDC per WETH; offering extra WETH: the USDC side limits
-    expect(depositTaken(R0, R1, 2_250n * E18, 5n * E18)).toEqual({ usdc: 2_250n * E18, weth: E18 });
+    expect(depositTaken(R0, R1, 2_250n * E18, 5n * E18)).toEqual({ amount0: 2_250n * E18, amount1: E18 });
     // offering extra USDC: the WETH side limits
-    expect(depositTaken(R0, R1, 9_000n * E18, E18)).toEqual({ usdc: 2_250n * E18, weth: E18 });
+    expect(depositTaken(R0, R1, 9_000n * E18, E18)).toEqual({ amount0: 2_250n * E18, amount1: E18 });
     // empty pool: taken as offered
-    expect(depositTaken(0n, 0n, 5n, 7n)).toEqual({ usdc: 5n, weth: 7n });
+    expect(depositTaken(0n, 0n, 5n, 7n)).toEqual({ amount0: 5n, amount1: 7n });
   });
 
   it("withdrawalOut is pro rata and floors", () => {
-    expect(withdrawalOut(100n * E18, R0, R1, SUPPLY)).toEqual({ usdc: 22_500n * E18, weth: 10n * E18 });
-    expect(withdrawalOut(1n, 3n, 3n, 2n)).toEqual({ usdc: 1n, weth: 1n });
-    expect(withdrawalOut(1n, R0, R1, 0n)).toEqual({ usdc: 0n, weth: 0n });
+    expect(withdrawalOut(100n * E18, R0, R1, SUPPLY)).toEqual({ amount0: 22_500n * E18, amount1: 10n * E18 });
+    expect(withdrawalOut(1n, 3n, 3n, 2n)).toEqual({ amount0: 1n, amount1: 1n });
+    expect(withdrawalOut(1n, R0, R1, 0n)).toEqual({ amount0: 0n, amount1: 0n });
   });
 });

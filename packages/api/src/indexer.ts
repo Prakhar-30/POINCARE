@@ -1,7 +1,7 @@
-import { type DcaOrder, type PoincareDeployment, dcaAbi, formatAmount, getOrder, requireDca, spentOf } from "@poincaretrade/sdk";
+import { type DcaOrder, type PoincareDeployment, dcaAbi, formatLeg, getOrder, inputLeg, outputLeg, requireDca, spentOf, usdcPerWeth } from "@poincaretrade/sdk";
 import type { PublicClient } from "viem";
 
-/** One slice fill, as stored in public.dca_fills (amounts in human units, 18-decimal tokens). */
+/** One slice fill, as stored in public.dca_fills (amounts in token units). */
 export type DcaFillRow = {
   dca: string;
   order_id: number;
@@ -56,20 +56,21 @@ export function statusOfRow(o: Pick<DcaOrder, "cancelled" | "remaining" | "refun
   return o.refunded > 0n ? "refunded" : "completed";
 }
 
-export function orderRow(dca: string, o: DcaOrder, updatedBlock: bigint, createdBlock: bigint | null): DcaOrderRow {
+export function orderRow(dep: PoincareDeployment, o: DcaOrder, updatedBlock: bigint, createdBlock: bigint | null): DcaOrderRow {
+  const input = (v: bigint) => formatLeg(dep, inputLeg(o.side), v);
   return {
-    dca: lower(dca),
+    dca: lower(requireDca(dep)),
     order_id: Number(o.id),
     owner: lower(o.owner),
     recipient: lower(o.recipient),
     side: o.side,
     status: statusOfRow(o),
     paused: o.paused,
-    amount_in: formatAmount(o.amountIn),
-    spent: formatAmount(spentOf(o)),
-    remaining: formatAmount(o.remaining),
-    refunded: formatAmount(o.refunded),
-    amount_out: formatAmount(o.amountOut),
+    amount_in: input(o.amountIn),
+    spent: input(spentOf(o)),
+    remaining: input(o.remaining),
+    refunded: input(o.refunded),
+    amount_out: formatLeg(dep, outputLeg(o.side), o.amountOut),
     fills: o.filled,
     slices: o.filled - o.scheduleFilled + o.slices,
     interval_sec: o.interval,
@@ -135,17 +136,17 @@ export async function indexDca(opts: {
     const a = l.args as { id: bigint; slot: bigint; amountIn: bigint; amountOut: bigint; spreadBps: bigint };
     const o = orders.get(a.id);
     if (!o) continue;
-    const inN = Number(formatAmount(a.amountIn));
-    const outN = Number(formatAmount(a.amountOut));
+    const amountIn = formatLeg(deployment, inputLeg(o.side), a.amountIn);
+    const amountOut = formatLeg(deployment, outputLeg(o.side), a.amountOut);
     fills.push({
       dca: lower(dca),
       order_id: Number(a.id),
       owner: lower(o.owner),
       side: o.side,
       slot: Number(a.slot),
-      amount_in: formatAmount(a.amountIn),
-      amount_out: formatAmount(a.amountOut),
-      price: o.side === "buy" ? (outN > 0 ? inN / outN : 0) : inN > 0 ? outN / inN : 0,
+      amount_in: amountIn,
+      amount_out: amountOut,
+      price: usdcPerWeth(deployment, o.side === "buy" ? { usdc: a.amountIn, weth: a.amountOut } : { usdc: a.amountOut, weth: a.amountIn }),
       spread_bps: Number(a.spreadBps),
       block_number: Number(l.blockNumber),
       ts: iso(blockTs.get(l.blockNumber) ?? 0n),
@@ -158,6 +159,6 @@ export async function indexDca(opts: {
     fromBlock,
     toBlock,
     fills,
-    orders: [...orders.values()].map((o) => orderRow(dca, o, toBlock, touched.get(o.id) ?? null)),
+    orders: [...orders.values()].map((o) => orderRow(deployment, o, toBlock, touched.get(o.id) ?? null)),
   };
 }

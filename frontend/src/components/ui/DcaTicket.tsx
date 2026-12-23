@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { hasDca } from "@/config/contracts";
+import { CONTRACTS, hasDca } from "@/config/contracts";
 import type { PoolState } from "@/hooks/usePoolState";
 import { dcaMinSliceFor, useDcaActions } from "@/hooks/useDca";
 import {
@@ -7,7 +7,8 @@ import {
   DcaParamError,
   FREQUENCY_LABEL,
   buildOrderParams,
-  formatAmount,
+  formatLeg,
+  inputLeg,
   planSlice,
   recurringOrder,
   twapOrder,
@@ -84,7 +85,7 @@ export function DcaTicket({
   const getSym = side === "buy" ? "WETH" : "USDC";
   const dp = (sym: string) => (sym === "WETH" ? 4 : 2);
   const one = side === "buy" ? "buy" : "sell"; // a sell plan says "each sell", never "each buy"
-  const sideSpread = side === "buy" ? s.spreadZeroForOne : s.spreadOneForZero;
+  const sideSpread = side === "buy" ? s.spreadBuy : s.spreadSell;
   const trendWithSide = (s.trend === "up" && side === "buy") || (s.trend === "down" && side === "sell");
 
   // Every plan carries a limit and a spread cap. Slippage only covers a move inside the slice's own
@@ -104,7 +105,7 @@ export function DcaTicket({
   const plan = useMemo(() => {
     const now = Math.floor(Date.now() / 1000);
     try {
-      const p = buildOrderParams(input, now);
+      const p = buildOrderParams(CONTRACTS, input, now);
       const first = firstBuy(p, side, now, toBpsUp(sideSpread), trendWithSide);
       return { ok: true as const, p, first, now, error: null };
     } catch (e) {
@@ -113,7 +114,7 @@ export function DcaTicket({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [kind, side, perBuy, freq, count, total, windowSec, protection, effLimit, slip, catchUp, sideSpread, trendWithSide]);
 
-  const totalNum = plan.ok ? Number(formatAmount(plan.p.amountIn)) : 0;
+  const totalNum = plan.ok ? Number(formatLeg(CONTRACTS, inputLeg(side), plan.p.amountIn)) : 0;
   const perNum = plan.ok ? totalNum / plan.p.slices : 0;
   const empty = !(totalNum > 0);
   const { isConnected } = useAccount();
@@ -295,7 +296,7 @@ function Review({
   const { isConnected } = useAccount();
   const dp = (sym: string) => (sym === "WETH" ? 4 : 2);
   const one = side === "buy" ? "buy" : "sell";
-  const sideSpread = side === "buy" ? s.spreadZeroForOne : s.spreadOneForZero;
+  const sideSpread = side === "buy" ? s.spreadBuy : s.spreadSell;
   const start = plan.startTime === 0n ? BigInt(now) : plan.startTime;
   const times = Array.from({ length: Math.min(plan.slices, 3) }, (_, i) => start + BigInt(i * plan.interval));
   // The guarded presets wait the spread out; "Always fill" pays today's spread on every buy.
@@ -432,7 +433,7 @@ function SideToggle({ side, s, onChange }: { side: Side; s: PoolState; onChange:
     <div className="grid grid-cols-2 gap-1.5 rounded-xl p-1" role="group" aria-label="DCA side" style={{ background: "var(--surface-2)" }}>
       {(["buy", "sell"] as const).map((id) => {
         const on = side === id;
-        const sp = id === "buy" ? s.spreadZeroForOne : s.spreadOneForZero;
+        const sp = id === "buy" ? s.spreadBuy : s.spreadSell;
         return (
           <button key={id} type="button" aria-pressed={on} onClick={() => onChange(id)}
             className={on ? (id === "buy" ? "btn btn-positive btn-sm" : "btn btn-negative btn-sm") : "btn btn-sm"}

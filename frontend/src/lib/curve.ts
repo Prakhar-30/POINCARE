@@ -1,3 +1,5 @@
+import type { Side } from "@/lib/poincare-sdk";
+
 // Local float model of the on-chain pricing pipeline (a = b = 0 base):
 //   effIn   = amountIn * (1 - fee)     vol-scaled base fee, charged on input
 //   baseOut = constant-product(effIn)
@@ -27,31 +29,31 @@ export type Quote = {
 };
 
 /**
- * @param r0 USDC reserve (human), r1 WETH reserve (human)
+ * @param usdc USDC reserve (human), weth WETH reserve (human)
  * @param amountIn human input amount
- * @param zeroForOne true = pay USDC, receive WETH (buy WETH)
- * @param spread directional spread fraction for this direction (from the hook)
+ * @param spread directional spread fraction for this side (from the hook)
  * @param fee vol-scaled base fee fraction (from the hook; 0 on older deployments)
  */
-export function quote(r0: number, r1: number, amountIn: number, zeroForOne: boolean, spread: number, fee = 0): Quote {
-  const mid = r1 > 0 ? r0 / r1 : 0; // USDC per WETH
-  if (!amountIn || amountIn <= 0 || r0 <= 0 || r1 <= 0) {
+export function quote(usdc: number, weth: number, amountIn: number, side: Side, spread: number, fee = 0): Quote {
+  const buy = side === "buy";
+  const mid = weth > 0 ? usdc / weth : 0; // USDC per WETH
+  if (!amountIn || amountIn <= 0 || usdc <= 0 || weth <= 0) {
     return { out: 0, baseOut: 0, feeOut: 0, execPrice: mid, impact: 0, spread, fee, withTrend: spread > 0, notionalUsdc: 0, lvrToLps: 0, savedVsFee: 0 };
   }
 
-  const k = r0 * r1;
-  const cpOut = (amt: number) => (zeroForOne ? r1 - k / (r0 + amt) : r0 - k / (r1 + amt));
+  const k = usdc * weth;
+  const cpOut = (amt: number) => (buy ? weth - k / (usdc + amt) : usdc - k / (weth + amt));
   const baseOut = cpOut(amountIn);
   const out = cpOut(amountIn * (1 - fee)) * (1 - spread);
   const feeOut = baseOut * (1 - NORMAL_FEE);
 
-  const execPrice = zeroForOne ? amountIn / out : out / amountIn;
+  const execPrice = buy ? amountIn / out : out / amountIn;
   const impact = mid > 0 ? Math.abs(execPrice - mid) / mid : 0;
 
-  const notionalUsdc = zeroForOne ? amountIn : amountIn * mid;
-  const lvrToLps = zeroForOne ? baseOut * spread * mid : baseOut * spread;
+  const notionalUsdc = buy ? amountIn : amountIn * mid;
+  const lvrToLps = buy ? baseOut * spread * mid : baseOut * spread;
   const savedVsFeeOutTok = out - feeOut; // output-token units
-  const savedVsFee = zeroForOne ? savedVsFeeOutTok * mid : savedVsFeeOutTok;
+  const savedVsFee = buy ? savedVsFeeOutTok * mid : savedVsFeeOutTok;
 
   return { out, baseOut, feeOut, execPrice, impact, spread, fee, withTrend: spread > 0, notionalUsdc, lvrToLps, savedVsFee };
 }

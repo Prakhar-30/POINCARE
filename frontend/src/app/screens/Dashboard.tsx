@@ -123,8 +123,8 @@ export function Dashboard() {
       lpShares={pos.shares}
       lpValue={lpValue}
       sharePct={pos.sharePct}
-      underlying0={pos.underlying0}
-      underlying1={pos.underlying1}
+      redeemsUsdc={pos.redeemsUsdc}
+      redeemsWeth={pos.redeemsWeth}
       netDeposited={lp.count ? lp.netDeposited : null}
       historyComplete={historyCovers(lp, pos.shares)}
       lvrShare={totals ? totals.lvr_avoided * pos.sharePct : null}
@@ -300,11 +300,11 @@ function MarketPanel({
   cfg: ReturnType<typeof useDetectorConfig>;
   series: ReturnType<typeof useDetectorSeries>;
 }) {
-  const regime = liveRegimeOf(s.spreadZeroForOne, s.spreadOneForZero);
+  const regime = liveRegimeOf(s.spreadBuy, s.spreadSell);
   const kappaMax = cfg.kappaMax || 0.05;
   const side = (sp: number) => (sp > 0 ? { v: `+${fmtPct(sp)}`, c: "var(--honey-ink)" } : { v: "No spread", c: "var(--up-ink)" });
-  const buy = side(s.spreadZeroForOne);
-  const sell = side(s.spreadOneForZero);
+  const buy = side(s.spreadBuy);
+  const sell = side(s.spreadSell);
 
   return (
     <section className="card" aria-labelledby="market-title" style={{ padding: 0 }}>
@@ -367,10 +367,10 @@ function Meter({ frac, color, marker, label }: { frac: number; color: string; ma
 // Your assets
 
 function AssetsCard({
-  usdc, weth, price, lpShares, lpValue, sharePct, underlying0, underlying1, netDeposited, historyComplete, lvrShare, total, hide,
+  usdc, weth, price, lpShares, lpValue, sharePct, redeemsUsdc, redeemsWeth, netDeposited, historyComplete, lvrShare, total, hide,
 }: {
   usdc: number; weth: number; price: number; lpShares: number; lpValue: number; sharePct: number;
-  underlying0: number; underlying1: number; netDeposited: number | null; historyComplete: boolean; lvrShare: number | null; total: number; hide: boolean;
+  redeemsUsdc: number; redeemsWeth: number; netDeposited: number | null; historyComplete: boolean; lvrShare: number | null; total: number; hide: boolean;
 }) {
   const money = (n: number) => (hide ? MASK : fmtUsd(n, { dp: 2, compact: n >= 1e6 }));
   const rows = [
@@ -437,7 +437,7 @@ function AssetsCard({
         {lpShares > 0 ? (
           <dl className="flex flex-col" style={{ gap: 6 }}>
             <Line label="Share of pool" value={fmtPct(sharePct, sharePct < 0.01 ? 3 : 2)} />
-            <Line label="Redeems for" value={hide ? MASK : `${fmtNum(underlying0, 2)} USDC + ${fmtNum(underlying1, 4)} WETH`} />
+            <Line label="Redeems for" value={hide ? MASK : `${fmtNum(redeemsUsdc, 2)} USDC + ${fmtNum(redeemsWeth, 4)} WETH`} />
             {netDeposited !== null && <Line label={historyComplete ? "Net deposited" : "Deposited via this app"} value={money(netDeposited)} />}
             {pnl !== null && (
               <Line label="P&L vs deposited" value={hide ? MASK : `${pnl >= 0 ? "+" : "−"}${fmtUsd(Math.abs(pnl), { dp: 2 })}`} ink={pnl >= 0 ? "var(--up-ink)" : "var(--down-ink)"} />
@@ -648,10 +648,10 @@ function Empty({ text, cta, to }: { text: string; cta: string; to: "trade" | "po
 // Pool overview
 
 function PoolCard({ s, totals, cfg }: { s: ReturnType<typeof usePoolState>; totals: ReturnType<typeof usePoolTotals>["data"]; cfg: ReturnType<typeof useDetectorConfig> }) {
-  const r0 = fromWei(s.r0, "USDC");
-  const r1 = fromWei(s.r1, "WETH");
-  const tvl = r0 + r1 * s.price;
-  const usdcShare = tvl > 0 ? r0 / tvl : 0.5;
+  const usdc = fromWei(s.usdc, "USDC");
+  const weth = fromWei(s.weth, "WETH");
+  const tvl = usdc + weth * s.price;
+  const usdcShare = tvl > 0 ? usdc / tvl : 0.5;
   return (
     <section className="card flex flex-col" aria-labelledby="pool-title" style={{ padding: 0 }}>
       <PanelHead id="pool-title" title="Pool overview">
@@ -661,7 +661,7 @@ function PoolCard({ s, totals, cfg }: { s: ReturnType<typeof usePoolState>; tota
         </a>
       </PanelHead>
       <div className="grid grid-cols-2 px-5 pt-4" style={{ gap: 14 }}>
-        <PoolStat label="Total value locked" value={s.loading ? <Skel /> : fmtUsd(tvl, { compact: true })} sub={`${fmtNum(r1, 2)} WETH · ${compactFmt.format(r0)} USDC`} />
+        <PoolStat label="Total value locked" value={s.loading ? <Skel /> : fmtUsd(tvl, { compact: true })} sub={`${fmtNum(weth, 2)} WETH · ${compactFmt.format(usdc)} USDC`} />
         <PoolStat label={volumeStatOf(totals)?.label ?? "24h volume"} value={totals ? fmtUsd(volumeStatOf(totals)!.value, { compact: true }) : <Skel />} sub={`${fmtNum(totals?.swap_count ?? 0, 0)} swaps all time`} />
       </div>
       <div className="m-5 mt-4 rounded-xl p-3.5" style={{ background: "var(--green-bg)", border: "1px solid var(--green-border)" }}>

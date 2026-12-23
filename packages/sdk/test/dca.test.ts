@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { UNICHAIN_SEPOLIA } from "../src/deployments.js";
 import {
   DCA_STATUS,
   DEFAULT_MAX_SPREAD_BPS,
@@ -74,7 +75,7 @@ describe("v2 contract rules", () => {
   const MAX128 = (1n << 128n) - 1n;
 
   it("caps the limit price at 2^128 - 1, like PoincareDCA._validateSize", () => {
-    const p = buildOrderParams({ side: "sell", amount: "4", slices: 4, interval: H }, NOW);
+    const p = buildOrderParams(UNICHAIN_SEPOLIA, { side: "sell", amount: "4", slices: 4, interval: H }, NOW);
     expect(() => validateOrderParams({ ...p, minPriceWad: MAX128 + 1n }, NOW)).toThrow(DcaParamError);
     try {
       validateOrderParams({ ...p, minPriceWad: MAX128 + 1n }, NOW);
@@ -86,14 +87,14 @@ describe("v2 contract rules", () => {
 
   it("enforces the minimum slice when one is given", () => {
     const min = 10n ** 18n;
-    expect(() => buildOrderParams({ side: "buy", amount: 10n * min - 1n, slices: 10, interval: H, minSlice: min }, NOW)).toThrow(
+    expect(() => buildOrderParams(UNICHAIN_SEPOLIA, { side: "buy", amount: 10n * min - 1n, slices: 10, interval: H, minSlice: min }, NOW)).toThrow(
       /slice size/,
     );
-    expect(() => buildOrderParams({ side: "buy", amount: 10n * min, slices: 10, interval: H, minSlice: min }, NOW)).not.toThrow();
+    expect(() => buildOrderParams(UNICHAIN_SEPOLIA, { side: "buy", amount: 10n * min, slices: 10, interval: H, minSlice: min }, NOW)).not.toThrow();
     // no minimum (the v1 contract): unchanged behaviour
-    expect(() => buildOrderParams({ side: "buy", amount: 10n, slices: 10, interval: H }, NOW)).not.toThrow();
+    expect(() => buildOrderParams(UNICHAIN_SEPOLIA, { side: "buy", amount: 10n, slices: 10, interval: H }, NOW)).not.toThrow();
     // edits check the remaining budget against it too
-    expect(() => buildEditParams(order(), { slices: 5, minSlice: 1n * E }, NOW)).toThrow(/slice size/);
+    expect(() => buildEditParams(UNICHAIN_SEPOLIA, order(), { slices: 5, minSlice: 1n * E }, NOW)).toThrow(/slice size/);
   });
 
   it("planSlice: a same-block move against the order holds it, unless slippage is unbounded", () => {
@@ -115,7 +116,7 @@ describe("v2 contract rules", () => {
 
 describe("buildOrderParams", () => {
   it("fills defaults and converts units", () => {
-    const p = buildOrderParams({ side: "buy", amount: "1000", slices: 10, interval: H }, NOW);
+    const p = buildOrderParams(UNICHAIN_SEPOLIA, { side: "buy", amount: "1000", slices: 10, interval: H }, NOW);
     expect(p.zeroForOne).toBe(true);
     expect(p.amountIn).toBe(1000n * E);
     expect(p.startTime).toBe(0n);
@@ -131,11 +132,11 @@ describe("buildOrderParams", () => {
   });
 
   it("F-3: derives a limit from the reference price, 10% worse for the order's side", () => {
-    const buy = buildOrderParams({ side: "buy", amount: "1000", slices: 10, interval: H, referencePrice: "2000" }, NOW);
-    expect(buy.minPriceWad).toBe(limitToMinPriceWad("buy", "2200")); // pays at most 2,200
-    const sell = buildOrderParams({ side: "sell", amount: "1", slices: 4, interval: H, referencePrice: "2000" }, NOW);
+    const buy = buildOrderParams(UNICHAIN_SEPOLIA, { side: "buy", amount: "1000", slices: 10, interval: H, referencePrice: "2000" }, NOW);
+    expect(buy.minPriceWad).toBe(limitToMinPriceWad(UNICHAIN_SEPOLIA, "buy", "2200")); // pays at most 2,200
+    const sell = buildOrderParams(UNICHAIN_SEPOLIA, { side: "sell", amount: "1", slices: 4, interval: H, referencePrice: "2000" }, NOW);
     expect(sell.minPriceWad).toBe(2_000n * 9n / 10n * E); // accepts at least 1,800
-    const tight = buildOrderParams({ side: "sell", amount: "1", slices: 4, interval: H, referencePrice: 2000, limitToleranceBps: 100 }, NOW);
+    const tight = buildOrderParams(UNICHAIN_SEPOLIA, { side: "sell", amount: "1", slices: 4, interval: H, referencePrice: 2000, limitToleranceBps: 100 }, NOW);
     expect(tight.minPriceWad).toBe(1_980n * E);
     expect(autoLimitPrice("buy", "2000.5")).toBe("2200.55");
     expect(autoLimitPrice("sell", "2000", 0)).toBe("2000");
@@ -144,9 +145,10 @@ describe("buildOrderParams", () => {
   });
 
   it("F-3: an explicit limit wins over the reference price, and null / 10000 opt out", () => {
-    const own = buildOrderParams({ side: "sell", amount: "1", slices: 4, interval: H, referencePrice: "2000", limitPrice: "1500" }, NOW);
+    const own = buildOrderParams(UNICHAIN_SEPOLIA, { side: "sell", amount: "1", slices: 4, interval: H, referencePrice: "2000", limitPrice: "1500" }, NOW);
     expect(own.minPriceWad).toBe(1_500n * E);
     const off = buildOrderParams(
+      UNICHAIN_SEPOLIA,
       { side: "sell", amount: "1", slices: 4, interval: H, referencePrice: "2000", limitPrice: null, maxSpreadBps: 10_000 },
       NOW,
     );
@@ -159,7 +161,7 @@ describe("buildOrderParams", () => {
 
   it("rejects exactly what the contract rejects, with its reason strings", () => {
     const bad = (over: object, reason: string) => {
-      const run = () => buildOrderParams({ side: "sell", amount: "1", slices: 4, interval: H, ...over }, NOW);
+      const run = () => buildOrderParams(UNICHAIN_SEPOLIA, { side: "sell", amount: "1", slices: 4, interval: H, ...over }, NOW);
       expect(run).toThrow(DcaParamError);
       try { run(); } catch (e) { expect((e as DcaParamError).reason).toBe(reason); }
     };
@@ -177,23 +179,23 @@ describe("buildOrderParams", () => {
 
   it("refuses the DCA contract itself as recipient", () => {
     const dca = "0x00000000000000000000000000000000000000dc";
-    const p = buildOrderParams({ side: "buy", amount: "10", slices: 2, interval: H, recipient: dca }, NOW);
+    const p = buildOrderParams(UNICHAIN_SEPOLIA, { side: "buy", amount: "10", slices: 2, interval: H, recipient: dca }, NOW);
     expect(() => validateOrderParams(p, NOW, dca)).toThrow("recipient");
   });
 });
 
 describe("limit price", () => {
   it("a buy's max price becomes a floor of WETH per USDC", () => {
-    const w = limitToMinPriceWad("buy", "2000");
+    const w = limitToMinPriceWad(UNICHAIN_SEPOLIA, "buy", "2000");
     expect(w).toBe(WAD * WAD / (2000n * WAD));
-    expect(minPriceWadToLimit("buy", w)).toBeCloseTo(2000, 6);
+    expect(minPriceWadToLimit(UNICHAIN_SEPOLIA, "buy", w)).toBeCloseTo(2000, 6);
   });
   it("a sell's min price is USDC per WETH directly", () => {
-    expect(limitToMinPriceWad("sell", 2500.5)).toBe(25005n * 10n ** 17n);
-    expect(minPriceWadToLimit("sell", 0n)).toBeNull();
+    expect(limitToMinPriceWad(UNICHAIN_SEPOLIA, "sell", 2500.5)).toBe(25005n * 10n ** 17n);
+    expect(minPriceWadToLimit(UNICHAIN_SEPOLIA, "sell", 0n)).toBeNull();
   });
   it("rejects a zero limit", () => {
-    expect(() => limitToMinPriceWad("buy", 0)).toThrow(DcaParamError);
+    expect(() => limitToMinPriceWad(UNICHAIN_SEPOLIA, "buy", 0)).toThrow(DcaParamError);
   });
 });
 
@@ -288,24 +290,24 @@ describe("buildEditParams (mirrors PoincareDCA.editOrder)", () => {
   const live = order({ filled: 1, remaining: 3n * E, lastSlotPlusOne: 1n });
 
   it("keeps what is not edited and re-anchors at now", () => {
-    const p = buildEditParams(live, { slices: 6 }, NOW);
+    const p = buildEditParams(UNICHAIN_SEPOLIA, live, { slices: 6 }, NOW);
     expect(p).toMatchObject({ slices: 6, interval: H, startTime: 0n, maxSpreadBps: 10_000, catchUp: false });
     expect(p.deadline).toBe(NOW + 6n * BigInt(H));
   });
 
   it("limit price: set, keep, remove", () => {
-    expect(buildEditParams(live, { limitPrice: "2000" }, NOW).minPriceWad).toBe((WAD * WAD) / (2000n * WAD));
+    expect(buildEditParams(UNICHAIN_SEPOLIA, live, { limitPrice: "2000" }, NOW).minPriceWad).toBe((WAD * WAD) / (2000n * WAD));
     const limited = order({ ...live, minPriceWad: 7n });
-    expect(buildEditParams(limited, {}, NOW).minPriceWad).toBe(7n);
-    expect(buildEditParams(limited, { limitPrice: null }, NOW).minPriceWad).toBe(0n);
+    expect(buildEditParams(UNICHAIN_SEPOLIA, limited, {}, NOW).minPriceWad).toBe(7n);
+    expect(buildEditParams(UNICHAIN_SEPOLIA, limited, { limitPrice: null }, NOW).minPriceWad).toBe(0n);
   });
 
   it("validates against the remaining budget, with the contract's reasons", () => {
     const reason = (f: () => unknown) => { try { f(); return "ok"; } catch (e) { return (e as DcaParamError).reason; } };
-    expect(reason(() => buildEditParams(order({ remaining: 3n }), { slices: 4 }, NOW))).toBe("amountIn below slices");
-    expect(reason(() => buildEditParams(live, { interval: 30 }, NOW))).toBe("interval");
-    expect(reason(() => buildEditParams(live, { slices: 4, deadline: NOW + 60n }, NOW))).toBe("deadline");
-    expect(reason(() => buildEditParams(order({ cancelled: true }), {}, NOW))).toBe("closed");
+    expect(reason(() => buildEditParams(UNICHAIN_SEPOLIA, order({ remaining: 3n }), { slices: 4 }, NOW))).toBe("amountIn below slices");
+    expect(reason(() => buildEditParams(UNICHAIN_SEPOLIA, live, { interval: 30 }, NOW))).toBe("interval");
+    expect(reason(() => buildEditParams(UNICHAIN_SEPOLIA, live, { slices: 4, deadline: NOW + 60n }, NOW))).toBe("deadline");
+    expect(reason(() => buildEditParams(UNICHAIN_SEPOLIA, order({ cancelled: true }), {}, NOW))).toBe("closed");
   });
 });
 

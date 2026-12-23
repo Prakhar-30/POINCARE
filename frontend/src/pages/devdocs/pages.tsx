@@ -76,7 +76,7 @@ export const PAGES: DocPage[] = [
           ["Prices", <>USDC per WETH, so "up" means the chart goes up</>],
           ["Sides", <>{mono("buy")} pays USDC for WETH; {mono("sell")} pays WETH for USDC</>],
           ["Amounts in", <>Decimal strings in the input token: {mono("\"100\"")} USDC, {mono("\"0.05\"")} WETH</>],
-          ["Amounts out", "bigints with 18 decimals in the SDK; decimal strings over HTTP and MCP"],
+          ["Amounts out", <>bigints in base units: 6 decimals for USDC, 18 for WETH and LP shares. {mono("formatLeg")} in the SDK turns one into token units; the MCP tools also return formatted text</>],
           ["Spreads", <>Fractions in the SDK ({mono("0.0431")} = 4.31%), basis points on chain and in orders</>],
         ]} />
         <Callout kind="note" title="Network">Poincaré runs on Base (chain 8453). You need WETH or USDC in your wallet, plus a little ETH for gas.</Callout>
@@ -132,7 +132,7 @@ console.log(r.trend, r.level, r.chargedSide, r.spread);
               { label: "SDK", lang: "ts", code: `import { buildOrderParams, recurringOrder } from "@poincaretrade/sdk";
 
 const input = recurringOrder({ side: "buy", amountPerBuy: "100", frequency: "1h", count: 10 });
-const params = buildOrderParams(input);            // throws DcaParamError with the contract's reason
+const params = buildOrderParams(poincare.deployment, input); // throws DcaParamError with the contract's reason
 const txs = await poincare.dca.build.create(owner, input);   // [approve, createOrder], unsigned` },
               { label: "HTTP", lang: "sh", code: `curl -X POST ${API_BASE}/dca/plan -H 'content-type: application/json' \\
   -d '{"side":"buy","amount":"1000","slices":10,"intervalSec":3600,"maxSpreadBps":0}'` },
@@ -525,61 +525,40 @@ export function isFromPoincare(rawBody: string, headers: Record<string, string |
         ]} />
         <H2>With the SDK</H2>
         <P>
-          The SDK watches the regime block by block. Liquidity goes through the hook itself, so the example declares the two
-          functions it needs. Every transaction carries an explicit gas limit, because RPC gas estimation mis-simulates
-          calls through the hook.
+          The SDK watches the regime block by block and builds the deposits and withdrawals, with minimums from the live
+          reserves and exact approvals. Every transaction carries an explicit gas limit, because RPC gas estimation
+          mis-simulates calls through the hook.
         </P>
-        <CodeBlock lang="ts" title="lp-strategy.ts" code={`import { createPoincareClient, BASE, erc20Abi } from "@poincaretrade/sdk";
-import { createWalletClient, http, parseAbi, zeroHash } from "viem";
+        <CodeBlock lang="ts" title="lp-strategy.ts" code={`import { createPoincareClient, type TxRequest } from "@poincaretrade/sdk";
+import { createWalletClient, http } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { base } from "viem/chains";
 
 const PIN_BLOCKS = 20n; // the spread sits at its cap this long before we act
-const TRIM = 50n;       // percent of our LP shares to take out
+const TRIM = 50;        // percent of our LP shares to take out
 
 const account = privateKeyToAccount(process.env.KEY as \`0x\${string}\`); // a dedicated bot key
 const wallet = createWalletClient({ account, chain: base, transport: http() });
 const poincare = createPoincareClient({ walletClient: wallet });
-const pub = poincare.publicClient;
-const { hook, usdc, weth } = BASE;
-
-const lpAbi = parseAbi([
-  "function balanceOf(address) view returns (uint256)",
-  "function addLiquidity((uint256 amount0Desired, uint256 amount1Desired, uint256 amount0Min, uint256 amount1Min, uint256 deadline, int24 tickLower, int24 tickUpper, bytes32 userInputSalt) params) payable",
-  "function removeLiquidity((uint256 liquidity, uint256 amount0Min, uint256 amount1Min, uint256 deadline, int24 tickLower, int24 tickUpper, bytes32 userInputSalt) params)",
-]);
-const deadline = () => BigInt(Math.floor(Date.now() / 1000) + 1200);
 
 let pinnedSince: bigint | null = null;
-let out = { usdc: 0n, weth: 0n }; // what we withdrew this trend, to add back
+let trimmed = 0n; // USDC withdrawn this trend, to add back
+
+async function sendAll(transactions: TxRequest[]) {
+  for (const tx of transactions) await poincare.send(tx);
+}
 
 async function trim() {
-  const shares = await pub.readContract({ address: hook, abi: lpAbi, functionName: "balanceOf", args: [account.address] });
-  const before = await balances();
-  const hash = await wallet.writeContract({ address: hook, abi: lpAbi, functionName: "removeLiquidity", gas: 2_500_000n,
-    args: [{ liquidity: (shares * TRIM) / 100n, amount0Min: 0n, amount1Min: 0n, deadline: deadline(), tickLower: 0, tickUpper: 0, userInputSalt: zeroHash }] });
-  await pub.waitForTransactionReceipt({ hash });
-  const after = await balances();
-  out = { usdc: after.usdc - before.usdc, weth: after.weth - before.weth };
+  const plan = await poincare.lp.planRemove(account.address, { percent: TRIM });
+  await sendAll(plan.transactions);
+  trimmed = plan.usdc;
 }
 
-async function addBack(price: number) {
-  // deposits go in at the pool's ratio: size the WETH leg from the USDC leg at today's price
-  const usdcIn = out.usdc;
-  const wethIn = BigInt(Math.floor((Number(usdcIn) / price)));
-  for (const [token, amount] of [[usdc, usdcIn], [weth, wethIn]] as const) {
-    const h = await wallet.writeContract({ address: token, abi: erc20Abi, functionName: "approve", args: [hook, amount], gas: 150_000n });
-    await pub.waitForTransactionReceipt({ hash: h });
-  }
-  const hash = await wallet.writeContract({ address: hook, abi: lpAbi, functionName: "addLiquidity", gas: 3_000_000n,
-    args: [{ amount0Desired: usdcIn, amount1Desired: wethIn, amount0Min: 0n, amount1Min: 0n, deadline: deadline(), tickLower: 0, tickUpper: 0, userInputSalt: zeroHash }] });
-  await pub.waitForTransactionReceipt({ hash });
-  out = { usdc: 0n, weth: 0n };
-}
-
-async function balances() {
-  const read = (token: \`0x\${string}\`) => pub.readContract({ address: token, abi: erc20Abi, functionName: "balanceOf", args: [account.address] });
-  return { usdc: await read(usdc), weth: await read(weth) };
+async function addBack() {
+  // give the USDC side; the WETH side is sized at the pool's ratio
+  const plan = await poincare.lp.planAdd(account.address, { usdc: trimmed });
+  await sendAll(plan.transactions);
+  trimmed = 0n;
 }
 
 poincare.watchRegime({
@@ -587,14 +566,13 @@ poincare.watchRegime({
     const pinned = r.kappaMax > 0 && r.kappa >= r.kappaMax * 0.999;
     if (!pinned) { pinnedSince = null; return; }
     pinnedSince ??= r.blockNumber;
-    if (out.usdc === 0n && r.blockNumber - pinnedSince >= PIN_BLOCKS) await trim();
+    if (trimmed === 0n && r.blockNumber - pinnedSince >= PIN_BLOCKS) await trim();
   },
-  onEvent: async (e, r) => {
-    if (e.type === "trend-ended" && out.usdc > 0n) await addBack(r.price);
+  onEvent: async (e) => {
+    if (e.type === "trend-ended" && trimmed > 0n) await addBack();
   },
   onError: (err) => console.error(err),
 });`} />
-        <P>The minimum amounts are left at zero to keep the example short; a real bot should set them from a quote.</P>
         <H2>With the HTTP API</H2>
         <P>
           The API never holds keys: a scheduled job reads <Code>/regime</Code>, keeps the same counters, and when it is time
@@ -833,11 +811,12 @@ const edit = await poincare.dca.build.edit(id, { slices: 8 });`} />
         <Callout kind="warning" title="Gas and RPC lag">Every built transaction carries an explicit gas limit: RPC gas estimation mis-simulates calls through the hook. After a transaction, the client pins its next allowance read to that block, so a lagging public RPC replica cannot make it skip an approval.</Callout>
         <H2>Reference</H2>
         <Table head={["Export", "What it is"]} rows={[
-          [mono("createPoincareClient"), "regime, watchRegime, history, quote, poolKey, swap.plan, lp.{position, planAdd, planRemove}, and dca.{order, ordersOf, openOrderIds, preview, create, execute, pause, resume, edit, cancel, closeExpired, build.*}"],
+          [mono("createPoincareClient"), "regime, watchRegime, history, quote, poolKey, send, swap.plan, lp.{position, planAdd, planRemove}, and dca.{order, ordersOf, openOrderIds, preview, create, execute, pause, resume, edit, cancel, closeExpired, build.*}"],
           [mono("planSwap · readPoolKey · minOutFor"), "Unsigned swaps; the pool key read from the hook; the slippage floor"],
           [mono("readPosition · planAddLiquidity · planRemoveLiquidity"), "LP position and unsigned deposits and withdrawals"],
           [mono("depositTaken · withdrawalOut"), "Offline mirror of what the hook takes on a deposit and returns on a withdrawal"],
           [mono("recurringOrder · twapOrder"), "Plan builders; FREQUENCIES 5m 15m 1h 4h 1d 1w; PROTECTIONS spread-guard · trend-pause · always"],
+          [mono("sideToZeroForOne · fromPair · toPair · marketPrice"), "Token order and decimals: v4 sorts a pool's tokens by address, and these turn on-chain pairs and prices into USDC, WETH and USDC per WETH"],
           [mono("buildOrderParams · buildEditParams"), "Validate like createOrder / editOrder; throw DcaParamError with the contract's reason"],
           [mono("planSlice · planSliceQuoted · sliceAmount · slotInfo"), "Offline mirror of the contract's slice rules; planSliceQuoted also checks the limit price"],
           [mono("spentOf · progressOf · statusOf"), "Order helpers; DCA_STATUS_TEXT explains every status"],

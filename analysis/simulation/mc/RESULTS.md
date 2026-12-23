@@ -103,7 +103,7 @@ Research tests R1–R9 (`test/attack/`): 38 tests, fuzz at 200 and 1,000 runs wi
 
 ### Not covered
 
-- The deployed router bytecode on Base and Unichain was not compared with lib/hookmate (no network access here).
+- The deployed router bytecode was compared after the campaign (2026-12-22): hookmate's routers on Base and Unichain Sepolia are both identical to the vulnerable lib/hookmate build. Use PoincareRouter on Base.
 - The full 200,000-episode budget from DESIGN was not run; this campaign is about 14,000 episodes.
 - S8: I3 is not asserted on swaps inside re-entries. S9: no ΔLP counterfactual. S14: no DCA on weird-token pools.
 - S7 same-block bound is asserted at (1 − slip)²; measured shortfall stayed within 1× slip.

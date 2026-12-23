@@ -1,6 +1,6 @@
 # Poincaré attack research: AMMs, v4 hooks, DCA and keepers (2026-12-21)
 
-Codebase: `/home/claude/poincare` (read-only). Scope follows the brief. The areas that Olympix (2026-07) and SFS-Labs (2026-10) already reviewed, with their fixes and regression tests (`test/regression/OlympixFindings.t.sol`, `SfsLabsFindings.t.sol`), are taken as covered. `lib/` (OpenZeppelin `BaseCustomCurve` settlement) is out of scope in `SECURITY.md`. This file looks at the code those reviews never saw: the v2 controls, v3 revenue and pause, `PoincareDCA`, `PoincareLaunchFactory` and launch config, and the planned move to Base mainnet (commit `1bd96a5`). The repo's own December rounds (`SECURITY.md` "Security review rounds", "Post-review audit") also cover these areas, and anything listed there as accepted is marked as known.
+Scope follows the brief. The areas that Olympix (2026-07) and SFS-Labs (2026-10) already reviewed, with their fixes and regression tests (`test/regression/OlympixFindings.t.sol`, `SfsLabsFindings.t.sol`), are taken as covered. `lib/` (OpenZeppelin `BaseCustomCurve` settlement) is out of scope in `SECURITY.md`. This file looks at the code those reviews never saw: the v2 controls, v3 revenue and pause, `PoincareDCA`, `PoincareLaunchFactory` and launch config, and the planned move to Base mainnet (commit `1bd96a5`). The repo's own December rounds (`SECURITY.md` "Security review rounds", "Post-review audit") also cover these areas, and anything listed there as accepted is marked as known.
 
 ## 1. Incidents and root causes
 

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useAccount } from "wagmi";
-import { hasDca } from "@/config/contracts";
+import { CONTRACTS, hasDca } from "@/config/contracts";
 import { ConnectCta } from "@/components/ui/ConnectCta";
 import { dcaMinSliceFor, useDcaActions, useDcaOrders, type DcaOrderWithNext } from "@/hooks/useDca";
 import {
@@ -9,7 +9,9 @@ import {
   FREQUENCIES,
   FREQUENCY_LABEL,
   buildEditParams,
-  formatAmount,
+  formatLeg,
+  inputLeg,
+  outputLeg,
   progressOf,
   spentOf,
   type DcaEditInput,
@@ -76,7 +78,7 @@ function OrderRow({ o, actions }: { o: DcaOrderWithNext; actions: Actions }) {
   const label = refundedEnd ? "Refunded" : STATUS_LABEL[status];
   // fills before the latest edit + the current schedule = the plan as it stands now
   const planned = o.filled - o.scheduleFilled + o.slices;
-  const left = `${fmtNum(Number(formatAmount(o.remaining)), dp(inSym))} ${inSym}`;
+  const left = `${fmtNum(Number(formatLeg(CONTRACTS, inputLeg(o.side), o.remaining)), dp(inSym))} ${inSym}`;
   const busy = actions.busy;
 
   return (
@@ -102,9 +104,9 @@ function OrderRow({ o, actions }: { o: DcaOrderWithNext; actions: Actions }) {
         {o.filled}/{planned} {noun} · {open
           ? <><b style={{ color: "var(--text-2)" }}>{left}</b> left</>
           : o.refunded > 0n
-            ? <><b style={{ color: "var(--text-2)" }}>{fmtNum(Number(formatAmount(o.refunded)), dp(inSym))} {inSym}</b> refunded</>
-            : <>all {fmtNum(Number(formatAmount(o.amountIn)), dp(inSym))} {inSym} {o.side === "buy" ? "spent" : "sold"}</>}
-        {o.amountOut > 0n && <> · got {fmtNum(Number(formatAmount(o.amountOut)), dp(outSym))} {outSym}</>}
+            ? <><b style={{ color: "var(--text-2)" }}>{fmtNum(Number(formatLeg(CONTRACTS, inputLeg(o.side), o.refunded)), dp(inSym))} {inSym}</b> refunded</>
+            : <>all {fmtNum(Number(formatLeg(CONTRACTS, inputLeg(o.side), o.amountIn)), dp(inSym))} {inSym} {o.side === "buy" ? "spent" : "sold"}</>}
+        {o.amountOut > 0n && <> · got {fmtNum(Number(formatLeg(CONTRACTS, outputLeg(o.side), o.amountOut)), dp(outSym))} {outSym}</>}
         {avgPrice(o) > 0 && <> · avg {fmtNum(avgPrice(o), 2)}</>}
       </div>
       {live && mode === "view" && <div style={{ fontSize: 12, color: "var(--text-3)", marginTop: 2 }}>{nextText(o)}</div>}
@@ -185,13 +187,13 @@ function EditPlan({ o, busy, onClose, onSave }: { o: DcaOrderWithNext; busy: boo
   };
   const check = useMemo(() => {
     try {
-      return { ok: true as const, p: buildEditParams(o, input) };
+      return { ok: true as const, p: buildEditParams(CONTRACTS, o, input) };
     } catch (e) {
       return { ok: false as const, reason: e instanceof DcaParamError ? e.reason : "invalid" };
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [o, count, freq, protection]);
-  const per = check.ok ? Number(formatAmount(o.remaining)) / check.p.slices : 0;
+  const per = check.ok ? Number(formatLeg(CONTRACTS, inputLeg(o.side), o.remaining)) / check.p.slices : 0;
   const ends = check.ok ? new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }).format(new Date(Number(check.p.deadline) * 1000)) : "";
 
   return (
@@ -199,7 +201,7 @@ function EditPlan({ o, busy, onClose, onSave }: { o: DcaOrderWithNext; busy: boo
       aria-label={`Edit order ${o.id}`} noValidate
       onSubmit={(e) => { e.preventDefault(); if (check.ok && !busy) void onSave(input); }}>
       <p style={{ fontSize: 12, color: "var(--text-2)", lineHeight: 1.45 }}>
-        Re-plan the <b>{fmtNum(Number(formatAmount(o.remaining)), dp)} {inSym}</b> left, starting now. Side and budget stay the same
+        Re-plan the <b>{fmtNum(Number(formatLeg(CONTRACTS, inputLeg(o.side), o.remaining)), dp)} {inSym}</b> left, starting now. Side and budget stay the same
         {o.paused ? "; the plan stays paused until you resume it" : ""}.
       </p>
 
@@ -283,8 +285,8 @@ const STATUS_TONE: Record<DcaStatus, { ink: string; bg: string }> = {
 
 /** Average executed price, USDC per WETH, over the fills so far (what exchanges show per plan). */
 function avgPrice(o: DcaOrderWithNext): number {
-  const spent = Number(formatAmount(spentOf(o)));
-  const got = Number(formatAmount(o.amountOut));
+  const spent = Number(formatLeg(CONTRACTS, inputLeg(o.side), spentOf(o)));
+  const got = Number(formatLeg(CONTRACTS, outputLeg(o.side), o.amountOut));
   if (!(spent > 0) || !(got > 0)) return 0;
   return o.side === "buy" ? spent / got : got / spent;
 }

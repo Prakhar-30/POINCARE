@@ -28,7 +28,7 @@ create table if not exists public.swaps (
   block_number  bigint,
   ts            timestamptz not null default now(),
   trader        text not null,                   -- wallet address
-  zero_for_one  boolean not null,                -- input is currency0 (USDC)
+  zero_for_one  boolean not null,                -- input is currency0 (USDC on testnet, WETH on Base); read `side` instead
   side          text not null,                   -- 'buy_weth' | 'sell_weth'
   amount_in     numeric not null,                -- human units of input token
   amount_out    numeric not null,                -- human units of output token

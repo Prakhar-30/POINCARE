@@ -78,14 +78,14 @@ export function Pool() {
   const [plotRef, plotBox] = useBox<HTMLDivElement>();
 
   const price = pos.price || s.price;
-  const tvl = pos.poolValueUsdc || pos.r0 + pos.r1 * price;
-  const regime = liveRegimeOf(s.spreadZeroForOne, s.spreadOneForZero);
+  const tvl = pos.poolValueUsdc || pos.usdc + pos.weth * price;
+  const regime = liveRegimeOf(s.spreadBuy, s.spreadSell);
   const vol = volumeStatOf(totals);
 
   // What-if scenarios put the full spread cap on the with-trend side: an up-trend charges buyers
   // of WETH, a down-trend charges sellers. Labelled as a preview wherever it is drawn.
-  const spreadBuy = scenario === "live" ? s.spreadZeroForOne : scenario === "up" ? cfg.kappaMax : 0;
-  const spreadSell = scenario === "live" ? s.spreadOneForZero : scenario === "down" ? cfg.kappaMax : 0;
+  const spreadBuy = scenario === "live" ? s.spreadBuy : scenario === "up" ? cfg.kappaMax : 0;
+  const spreadSell = scenario === "live" ? s.spreadSell : scenario === "down" ? cfg.kappaMax : 0;
   const range = RANGES.find((r) => r.id === rangeId)!.frac;
   const leaning = spreadBuy > 0 || spreadSell > 0;
   const side = (sp: number) => (sp > 0 ? { v: `+${fmtPct(sp)}`, c: "var(--honey-ink)" } : { v: "Free", c: "var(--up-ink)" });
@@ -124,8 +124,8 @@ export function Pool() {
         <Cell label={vol?.label ?? "24h volume"}><b style={{ fontSize: 13, color: "var(--text)" }}>{vol ? fmtUsd(vol.value, { compact: true }) : <Skel />}</b></Cell>
         <Cell label="LVR kept for LPs"><b style={{ fontSize: 13, color: "var(--green-label)" }}>{!totals ? <Skel /> : totals.swap_count > 0 ? fmtUsd(totals.lvr_avoided, { compact: true }) : "—"}</b></Cell>
         <Divider />
-        <Cell label="Buy side"><b style={{ fontSize: 13, color: side(s.spreadZeroForOne).c }}>{side(s.spreadZeroForOne).v}</b></Cell>
-        <Cell label="Sell side"><b style={{ fontSize: 13, color: side(s.spreadOneForZero).c }}>{side(s.spreadOneForZero).v}</b></Cell>
+        <Cell label="Buy side"><b style={{ fontSize: 13, color: side(s.spreadBuy).c }}>{side(s.spreadBuy).v}</b></Cell>
+        <Cell label="Sell side"><b style={{ fontSize: 13, color: side(s.spreadSell).c }}>{side(s.spreadSell).v}</b></Cell>
         <Cell label="Base fee"><b style={{ fontSize: 13, color: "var(--text)" }}>{fmtPct(s.fee)}</b></Cell>
         <Divider />
         <Cell label="Your position">
@@ -156,7 +156,7 @@ export function Pool() {
       </PanelHead>
       <div className="px-5 pt-3 pb-3 flex flex-col flex-1 min-h-0">
         <div ref={plotRef} className={narrow ? undefined : "flex-1 min-h-0"}>
-          <LiquidityDepth x={pos.r0} y={pos.r1} fee={s.fee} spreadBuy={spreadBuy} spreadSell={spreadSell} range={range}
+          <LiquidityDepth x={pos.usdc} y={pos.weth} fee={s.fee} spreadBuy={spreadBuy} spreadSell={spreadSell} range={range}
             height={narrow ? 240 : Math.max(200, plotBox.h - 30)} />
         </div>
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 pt-2.5 mt-1" style={{ borderTop: "1px solid var(--divider)" }}>
@@ -169,13 +169,13 @@ export function Pool() {
 
   // ------------------------------------------------------------------ ticket
   // Phones show no ticker above the form, so the facts a depositor weighs ride in its summary.
-  const liveSpread = Math.max(s.spreadZeroForOne, s.spreadOneForZero);
+  const liveSpread = Math.max(s.spreadBuy, s.spreadSell);
   const poolFacts = (
     <>
       <Detail label="Base fee" value={fmtPct(s.fee)} />
       <Detail label="Trend spread now" value={
         <span className="rounded-full px-2" style={{ fontWeight: 650, lineHeight: "22px", color: liveSpread > 0 ? "var(--honey-ink)" : "var(--up-ink)", background: liveSpread > 0 ? "var(--warn-bg)" : "var(--green-bg)" }}>
-          {liveSpread > 0 ? `+${fmtPct(liveSpread)} on ${s.spreadZeroForOne > 0 ? "buys" : "sells"}` : "None charged"}
+          {liveSpread > 0 ? `+${fmtPct(liveSpread)} on ${s.spreadBuy > 0 ? "buys" : "sells"}` : "None charged"}
         </span>} />
       <Detail label="LVR kept for LPs" value={!totals ? "—" : totals.swap_count > 0 ? <span style={{ color: "var(--green-label)" }}>{fmtUsd(totals.lvr_avoided, { compact: true })}</span> : "—"} />
     </>
@@ -205,7 +205,7 @@ export function Pool() {
 
   // ------------------------------------------------------------------ details (tabbed)
   const cell = { padding: "9px 14px", fontSize: 12, borderBottom: "1px solid var(--divider-2)", whiteSpace: "nowrap" as const };
-  const usdcShare = tvl > 0 ? pos.r0 / tvl : 0.5;
+  const usdcShare = tvl > 0 ? pos.usdc / tvl : 0.5;
 
   const positionTab = (
     <div className="grid p-5" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 280px), 1fr))", gap: 20 }}>
@@ -224,8 +224,8 @@ export function Pool() {
       <div>
         <h3 style={{ fontSize: 12, fontWeight: 600, color: "var(--muted)", marginBottom: 8 }}>Redeems for</h3>
         <dl className="flex flex-col" style={{ gap: 7 }}>
-          <Detail label="USDC" value={pos.shares > 0 ? big(pos.underlying0, 2) : "—"} />
-          <Detail label="WETH" value={pos.shares > 0 ? big(pos.underlying1, 4) : "—"} />
+          <Detail label="USDC" value={pos.shares > 0 ? big(pos.redeemsUsdc, 2) : "—"} />
+          <Detail label="WETH" value={pos.shares > 0 ? big(pos.redeemsWeth, 4) : "—"} />
           <Detail label="At pool price" value={`${fmtNum(price, 2)} USDC`} />
         </dl>
       </div>
@@ -244,8 +244,8 @@ export function Pool() {
           <span style={{ flex: 1, background: "var(--honey)" }} />
         </div>
         {[
-          { sym: "USDC", amt: big(pos.r0, 2), value: pos.r0, share: usdcShare, color: "var(--lav)" },
-          { sym: "WETH", amt: big(pos.r1, 4), value: pos.r1 * price, share: 1 - usdcShare, color: "var(--honey)" },
+          { sym: "USDC", amt: big(pos.usdc, 2), value: pos.usdc, share: usdcShare, color: "var(--lav)" },
+          { sym: "WETH", amt: big(pos.weth, 4), value: pos.weth * price, share: 1 - usdcShare, color: "var(--honey)" },
         ].map((r) => (
           <div key={r.sym} className="flex items-center justify-between gap-3" style={{ padding: "10px 0", borderBottom: "1px solid var(--divider-2)" }}>
             <span className="flex items-center gap-2.5">
@@ -503,9 +503,9 @@ function RemovePanel({ pos, lp, pinned, sticky }: { pos: ReturnType<typeof usePo
   const [pct, setPct] = useState(50);
   const { isConnected } = useAccount();
 
-  const out0 = pos.underlying0 * (pct / 100);
-  const out1 = pos.underlying1 * (pct / 100);
-  const valueUsdc = out0 + out1 * pos.price;
+  const outUsdc = pos.redeemsUsdc * (pct / 100);
+  const outWeth = pos.redeemsWeth * (pct / 100);
+  const valueUsdc = outUsdc + outWeth * pos.price;
   const busy = lp.status === "busy";
   const disabled = busy || pos.shares <= 0 || pct <= 0;
 
@@ -514,7 +514,7 @@ function RemovePanel({ pos, lp, pinned, sticky }: { pos: ReturnType<typeof usePo
     // (toFixed(18)) can land a few wei ABOVE the balance, which made a 100% removal revert.
     const shares = pct >= 100 ? pos.sharesWei : (pos.sharesWei * BigInt(pct)) / 100n;
     track("liquidity_removed");
-    await lp.remove({ shares, valueUsdc, amount0: out0, amount1: out1 });
+    await lp.remove({ shares, valueUsdc, usdc: outUsdc, weth: outWeth });
     pos.refetch();
     setTimeout(lp.reset, 2500);
   }
@@ -558,8 +558,8 @@ function RemovePanel({ pos, lp, pinned, sticky }: { pos: ReturnType<typeof usePo
         ))}
       </div>
       <dl className="mt-4 flex flex-col gap-2 pt-3" style={{ borderTop: "1px solid var(--divider)" }}>
-        <Detail label="You receive · USDC" value={big(out0, 2)} />
-        <Detail label="You receive · WETH" value={big(out1, 4)} />
+        <Detail label="You receive · USDC" value={big(outUsdc, 2)} />
+        <Detail label="You receive · WETH" value={big(outWeth, 4)} />
         <Detail label="Value" value={fmtUsd(valueUsdc, { dp: 2, compact: valueUsdc >= 1e6 })} />
       </dl>
     </TicketBody>

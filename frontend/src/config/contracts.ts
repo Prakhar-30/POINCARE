@@ -1,3 +1,5 @@
+import { toPair } from "@/lib/poincare-sdk";
+
 // Poincaré on Base mainnet. Source of truth is deployments/base.json at the repo root;
 // once the contracts are deployed, fill the empty addresses below (and nothing else).
 
@@ -17,9 +19,10 @@ type Deployment = {
    *  always msg.sender. Not hookmate's V4Router: its `swap(bytes,uint256)` checks the payer at a
    *  fixed calldata offset, so a leftover approval to it can be spent by anyone (finding F-2). */
   router: string;
-  // currency0 < currency1 (v4 sort). On Base WETH (0x42…) sorts below USDC (0x83…).
-  usdc: string;
-  weth: string;
+  // v4 sorts a pool's tokens by address; the order is derived from these (SDK pool.ts), never assumed
+  usdc: `0x${string}`;
+  weth: `0x${string}`;
+  decimals: { usdc: number; weth: number };
   /** Block the hook was deployed at; the floor for on-chain log paging. */
   deployBlock: bigint;
   /** PoincareDCA periphery. Empty until deployed: the DCA UI then shows itself as not live yet.
@@ -44,6 +47,7 @@ const DEPLOYMENT: Deployment = {
   router: "", // deploy PoincareRouter (script/DeployPoincareRouter.s.sol, deployments/base-router.json); not hookmate's Base V4Router
   usdc: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
   weth: "0x4200000000000000000000000000000000000006",
+  decimals: { usdc: 6, weth: 18 },
   deployBlock: 0n,
   dca: "",
   previousHook: "",
@@ -66,12 +70,15 @@ export const CHAIN_NAME = DEPLOYMENT.name;
 
 const addressOverride = (v: string | undefined, fallback: string) => (/^0x[0-9a-fA-F]{40}$/.test(v?.trim() ?? "") ? v!.trim() : fallback);
 
+const [currency0, currency1] = toPair(DEPLOYMENT, DEPLOYMENT);
+
+/** Also the pool's `PoolTokens`: pass it to the SDK's order- and decimals-aware helpers. */
 export const CONTRACTS = {
   ...DEPLOYMENT,
   dca: addressOverride(import.meta.env.VITE_POINCARE_DCA_ADDRESS, DEPLOYMENT.dca),
   launchFactory: addressOverride(import.meta.env.VITE_POINCARE_LAUNCH_FACTORY, DEPLOYMENT.launchFactory),
-  currency0: DEPLOYMENT.weth,
-  currency1: DEPLOYMENT.usdc,
+  currency0,
+  currency1,
   fee: 0x800000, // DYNAMIC_FEE_FLAG
   tickSpacing: 60,
 } as const;
@@ -82,8 +89,8 @@ export const hasLaunchFactory = CONTRACTS.launchFactory.length === 42;
 
 /** PoolKey tuple for router/manager calls: (currency0, currency1, fee, tickSpacing, hooks). */
 export const POOL_KEY = {
-  currency0: CONTRACTS.currency0 as `0x${string}`,
-  currency1: CONTRACTS.currency1 as `0x${string}`,
+  currency0,
+  currency1,
   fee: CONTRACTS.fee,
   tickSpacing: CONTRACTS.tickSpacing,
   hooks: CONTRACTS.hook as `0x${string}`,
@@ -118,22 +125,15 @@ export const ROUTER_ABI = [
   },
 ] as const;
 
-// reserves() returns (r0, r1) = (WETH, USDC) on Base. Always convert through
-// TOKENS[...].decimals (lib/units.ts), never a hardcoded 1e18: USDC is 6 decimals.
+// Always convert amounts through these decimals (lib/units.ts), never a hardcoded 1e18.
 export const TOKENS = {
-  WETH: { address: CONTRACTS.weth, symbol: "WETH", decimals: 18, color: "var(--eth)" },
-  USDC: { address: CONTRACTS.usdc, symbol: "USDC", decimals: 6, color: "var(--usdc)" },
+  WETH: { address: CONTRACTS.weth, symbol: "WETH", decimals: CONTRACTS.decimals.weth, color: "var(--eth)" },
+  USDC: { address: CONTRACTS.usdc, symbol: "USDC", decimals: CONTRACTS.decimals.usdc, color: "var(--usdc)" },
 } as const;
 export type TokenSym = keyof typeof TOKENS;
 
 export const EXPLORER = DEPLOYMENT.explorer;
 
-// Cusum.Trend enum is 0=None, 1=Up, 2=Down, but it runs on the hook's internal price
-// (reserve1/reserve0 = WETH/USDC), the inverse of the UI's USDC/WETH chart price. The
-// hook's "Up" is therefore a falling chart and vice-versa, so the label is inverted here
-// to match what the user sees. The spread getters are direction-based
-// (effectiveSpread(zeroForOne)) and already correct; only the label needs flipping.
-export const TREND = ["none", "down", "up"] as const;
 export type TrendLabel = "none" | "up" | "down";
 
 /** Minimal ABI for the PoincareHook public read surface + LP entrypoints. */

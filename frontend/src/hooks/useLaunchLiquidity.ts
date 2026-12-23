@@ -90,10 +90,10 @@ export function useLaunchLiquidity(onDone?: () => void) {
       if (p.firstDeposit && (r0 > 0n || r1 > 0n)) throw new Error("Someone added liquidity first and set the price. Review the pool again before depositing.");
       // minimums from the live reserves less 0.5%; on a fresh pool the full amounts
       const taken = depositTaken(r0, r1, a0, a1);
-      if (taken.usdc === 0n || taken.weth === 0n) throw new Error("Amount too small for the pool's ratio.");
+      if (taken.amount0 === 0n || taken.amount1 === 0n) throw new Error("Amount too small for the pool's ratio.");
       const args = [{
         amount0Desired: a0, amount1Desired: a1,
-        amount0Min: minOutFor(taken.usdc, DEFAULT_SWAP_SLIPPAGE_BPS), amount1Min: minOutFor(taken.weth, DEFAULT_SWAP_SLIPPAGE_BPS),
+        amount0Min: minOutFor(taken.amount0, DEFAULT_SWAP_SLIPPAGE_BPS), amount1Min: minOutFor(taken.amount1, DEFAULT_SWAP_SLIPPAGE_BPS),
         deadline: deadline(), tickLower: 0, tickUpper: 0, userInputSalt: zeroHash,
       }] as const;
       const value = c0 === NATIVE ? a0 : 0n; // the hook refunds what the ratio leaves unused
@@ -118,7 +118,7 @@ export function useLaunchLiquidity(onDone?: () => void) {
       const out = withdrawalOut(shares, r0, r1, supply);
       const args = [{
         liquidity: shares,
-        amount0Min: minOutFor(out.usdc, DEFAULT_SWAP_SLIPPAGE_BPS), amount1Min: minOutFor(out.weth, DEFAULT_SWAP_SLIPPAGE_BPS),
+        amount0Min: minOutFor(out.amount0, DEFAULT_SWAP_SLIPPAGE_BPS), amount1Min: minOutFor(out.amount1, DEFAULT_SWAP_SLIPPAGE_BPS),
         deadline: deadline(), tickLower: 0, tickUpper: 0, userInputSalt: zeroHash,
       }] as const;
       const call = { address: hook, abi: HOOK_LP_ABI, functionName: "removeLiquidity", args } as const;

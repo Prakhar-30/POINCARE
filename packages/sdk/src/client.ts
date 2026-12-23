@@ -1,13 +1,13 @@
-import { createPublicClient, http, type Address, type PublicClient, type TransactionReceipt, type WalletClient } from "viem";
-import { unichainSepolia } from "viem/chains";
+import { createPublicClient, http, type Address, type Chain, type PublicClient, type TransactionReceipt, type WalletClient } from "viem";
+import { base, unichainSepolia } from "viem/chains";
 import { type DcaEditInput, type DcaOrderInput, buildEditParams, buildOrderParams, withReferencePrice } from "./dca.js";
 import * as dca from "./dcaClient.js";
 import { type PoincareDeployment, UNICHAIN_SEPOLIA } from "./deployments.js";
 import { quoteExactInput } from "./quote.js";
 import { type SwapOptions, planSwap, readPoolKey } from "./swap.js";
 import { type LpOptions, planAddLiquidity, planRemoveLiquidity, readPosition } from "./lp.js";
-import { type Regime, type RegimeEvent, type Side, readRegime, regimeHistory, watchRegime } from "./regime.js";
-import { toAmount } from "./units.js";
+import { type Regime, type RegimeEvent, readRegime, regimeHistory, watchRegime } from "./regime.js";
+import { type Side, inputLeg, parseLeg } from "./pool.js";
 
 export type PoincareClientOptions = {
   deployment?: PoincareDeployment;
@@ -19,6 +19,13 @@ export type PoincareClientOptions = {
   walletClient?: WalletClient;
 };
 
+/** The viem chain of a deployment. */
+export function chainOf(dep: PoincareDeployment): Chain {
+  const chain = [unichainSepolia, base].find((c) => c.id === dep.chainId);
+  if (!chain) throw new Error(`no viem chain for chain id ${dep.chainId}: pass your own publicClient`);
+  return chain as Chain;
+}
+
 /**
  * One object with everything: regime reads and watching, quotes, and DCA orders. Reads need no
  * wallet. Writes go through `walletClient` when one is given; every write also exists as an
@@ -28,7 +35,7 @@ export function createPoincareClient(opts: PoincareClientOptions = {}) {
   const deployment = opts.deployment ?? UNICHAIN_SEPOLIA;
   const publicClient =
     opts.publicClient ??
-    (createPublicClient({ chain: unichainSepolia, transport: http(opts.rpcUrl ?? deployment.rpcUrl) }) as PublicClient);
+    (createPublicClient({ chain: chainOf(deployment), transport: http(opts.rpcUrl ?? deployment.rpcUrl) }) as PublicClient);
   const wallet = opts.walletClient;
 
   const needWallet = (): WalletClient => {
@@ -58,6 +65,9 @@ export function createPoincareClient(opts: PoincareClientOptions = {}) {
     deployment,
     publicClient,
 
+    /** Sign and send one built transaction (swap, LP or DCA) and wait for it; throws on a revert. */
+    send,
+
     /** The regime the next swap of this block would see. */
     regime: (): Promise<Regime> => readRegime(publicClient, deployment),
     /** Report regime changes (trend started/ended/flipped, evidence building, spread engaged/released). */
@@ -65,14 +75,14 @@ export function createPoincareClient(opts: PoincareClientOptions = {}) {
     /** The hook's DetectorSample trace for a block range. */
     history: (fromBlock: bigint, toBlock?: bigint) => regimeHistory(publicClient, deployment, { fromBlock, toBlock }),
     /** Exact-input quote; `amount` in input-token units (USDC to buy, WETH to sell). */
-    quote: (side: Side, amount: string | number | bigint) => quoteExactInput(publicClient, deployment, side, toAmount(amount)),
+    quote: (side: Side, amount: string | number | bigint) => quoteExactInput(publicClient, deployment, side, parseLeg(deployment, inputLeg(side), amount)),
     /** The pool key, read from the hook. */
     poolKey: () => readPoolKey(publicClient, deployment),
 
     swap: {
       /** Quote + slippage floor + unsigned transactions (exact approve if needed, then the swap). Sends nothing. */
       plan: (from: Address, side: Side, amount: string | number | bigint, opts?: SwapOptions) =>
-        planSwap(publicClient, deployment, from, side, toAmount(amount), opts),
+        planSwap(publicClient, deployment, from, side, parseLeg(deployment, inputLeg(side), amount), opts),
     },
 
     lp: {
@@ -81,8 +91,8 @@ export function createPoincareClient(opts: PoincareClientOptions = {}) {
       /** Unsigned deposit at the pool's ratio: give one side (usdc or weth), the other is sized for you. */
       planAdd: (from: Address, amount: { usdc?: string | number | bigint; weth?: string | number | bigint }, opts?: LpOptions) =>
         planAddLiquidity(publicClient, deployment, from, {
-          usdc: amount.usdc === undefined ? undefined : toAmount(amount.usdc),
-          weth: amount.weth === undefined ? undefined : toAmount(amount.weth),
+          usdc: amount.usdc === undefined ? undefined : parseLeg(deployment, "usdc", amount.usdc),
+          weth: amount.weth === undefined ? undefined : parseLeg(deployment, "weth", amount.weth),
         }, opts),
       /** Unsigned withdrawal: a percentage (1..100) or an exact share count. */
       planRemove: (from: Address, amount: { percent?: number; shares?: bigint }, opts?: LpOptions) =>
@@ -95,14 +105,14 @@ export function createPoincareClient(opts: PoincareClientOptions = {}) {
       openOrderIds: () => dca.getOpenOrderIds(publicClient, deployment),
       preview: (id: bigint) => dca.previewSlice(publicClient, deployment, id),
       /** Pure: no auto limit unless `input` carries `referencePrice` (see withReferencePrice). */
-      params: (input: DcaOrderInput) => buildOrderParams(input),
+      params: (input: DcaOrderInput) => buildOrderParams(deployment, input),
 
       /** Unsigned transactions, for any signer. */
       build: {
         /** With no `limitPrice` (and no `referencePrice`), the limit is set DEFAULT_LIMIT_TOLERANCE_BPS
          *  from the current price; pass `limitPrice: null` for none. */
         create: async (from: Address, input: DcaOrderInput) =>
-          dca.planCreateOrder(publicClient, deployment, from, buildOrderParams(await withAutoLimit(input))),
+          dca.planCreateOrder(publicClient, deployment, from, buildOrderParams(deployment, await withAutoLimit(input))),
         execute: (id: bigint) => dca.buildExecuteSliceTx(deployment, id),
         cancel: (id: bigint) => dca.buildCancelTx(deployment, id),
         closeExpired: (id: bigint) => dca.buildCloseExpiredTx(deployment, id),
@@ -112,13 +122,13 @@ export function createPoincareClient(opts: PoincareClientOptions = {}) {
         edit: async (id: bigint, input: DcaEditInput) => {
           const o = await dca.getOrder(publicClient, deployment, id);
           if (!o) throw new Error(`no DCA order #${id}`);
-          return dca.buildEditTx(deployment, id, buildEditParams(o, input));
+          return dca.buildEditTx(deployment, id, buildEditParams(deployment, o, input));
         },
       },
 
       /** Approve (exact amount, if needed) and create; resolves to the new order id. */
       create: async (input: DcaOrderInput): Promise<bigint> => {
-        const params = buildOrderParams(await withAutoLimit(input));
+        const params = buildOrderParams(deployment, await withAutoLimit(input));
         const txs = await dca.planCreateOrder(publicClient, deployment, owner(), params, { atBlock: lastBlock });
         let receipt;
         for (const tx of txs) receipt = await send(tx);
@@ -132,7 +142,7 @@ export function createPoincareClient(opts: PoincareClientOptions = {}) {
       edit: async (id: bigint, input: DcaEditInput) => {
         const o = await dca.getOrder(publicClient, deployment, id);
         if (!o) throw new Error(`no DCA order #${id}`);
-        return send(dca.buildEditTx(deployment, id, buildEditParams(o, input)));
+        return send(dca.buildEditTx(deployment, id, buildEditParams(deployment, o, input)));
       },
     },
   };

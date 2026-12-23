@@ -6,6 +6,7 @@ import { recordSwap } from "@/lib/db";
 import { resolveGas, GAS, nextNonce, waitForSuccess } from "@/lib/gas";
 import { humanizeError } from "@/lib/errors";
 import { fromWei, legsOf, toWei } from "@/lib/units";
+import { sideToZeroForOne, swapTokens, type Side } from "@/lib/poincare-sdk";
 import { useStepper } from "@/hooks/useStepper";
 import { useToast } from "@/components/ui/Toast";
 import { fmtNum } from "@/lib/format";
@@ -33,14 +34,15 @@ export function useSwap() {
   };
 
   const swap = once(runSwap);
-  async function runSwap(params: { amountIn: string; zeroForOne: boolean; minOutWei: bigint; quote: TradeQuote }) {
+  async function runSwap(params: { amountIn: string; side: Side; minOutWei: bigint; quote: TradeQuote }) {
     if (!address || !publicClient) return;
     const walletClient = await getSigner();
     if (!walletClient) return;
-    const { amountIn, zeroForOne, minOutWei, quote } = params;
-    const { inSym, outSym } = legsOf(zeroForOne);
-    const tokenIn = (zeroForOne ? CONTRACTS.usdc : CONTRACTS.weth) as `0x${string}`;
-    const tokenOut = (zeroForOne ? CONTRACTS.weth : CONTRACTS.usdc) as `0x${string}`;
+    const { amountIn, side, minOutWei, quote } = params;
+    const buy = side === "buy";
+    const zeroForOne = sideToZeroForOne(CONTRACTS, side);
+    const { inSym, outSym } = legsOf(side);
+    const { tokenIn, tokenOut } = swapTokens(CONTRACTS, side);
     const router = CONTRACTS.router as `0x${string}`;
     const amountInWei = toWei(amountIn, inSym);
     const outDp = outSym === "WETH" ? 5 : 2;
@@ -94,7 +96,7 @@ export function useSwap() {
       // Executed price from the legs; fall back to the quote if the balance diff failed.
       const execPrice =
         actualOut > 0
-          ? zeroForOne
+          ? buy
             ? amtIn / actualOut // pay USDC, receive WETH
             : actualOut / amtIn // pay WETH, receive USDC
           : quote.execPrice;
@@ -104,14 +106,14 @@ export function useSwap() {
         block_number: Number(receipt.blockNumber),
         trader: address,
         zero_for_one: zeroForOne,
-        side: zeroForOne ? "buy_weth" : "sell_weth",
+        side: buy ? "buy_weth" : "sell_weth",
         amount_in: amtIn,
         amount_out: actualOut > 0 ? actualOut : quote.out,
         price: execPrice,
         notional_usdc: quote.notionalUsdc,
         kappa: quote.spread,
-        // UI convention: buying WETH (zeroForOne) pushes the USDC/WETH chart up -> "up"
-        trend: quote.withTrend ? (zeroForOne ? "up" : "down") : "none",
+        // UI convention: buying WETH pushes the USDC/WETH chart up -> "up"
+        trend: quote.withTrend ? (buy ? "up" : "down") : "none",
         spread_frac: quote.spread,
         with_trend: quote.withTrend,
         lvr_captured_usdc: quote.lvrToLps,

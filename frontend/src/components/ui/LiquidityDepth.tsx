@@ -23,9 +23,9 @@ type Props = {
   /** WETH reserve (human units). */
   y: number;
   fee: number;
-  /** Spread on buys of WETH (zeroForOne). */
+  /** Spread on buys of WETH. */
   spreadBuy: number;
-  /** Spread on sells of WETH (oneForZero). */
+  /** Spread on sells of WETH. */
   spreadSell: number;
   /** Half-width of the price window as a fraction of the pool price, e.g. 0.05 for ±5%. */
   range: number;

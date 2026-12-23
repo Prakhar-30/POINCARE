@@ -5,7 +5,7 @@ import { routerAbi } from "./abi/router.js";
 import type { TxRequest } from "./dcaClient.js";
 import type { PoincareDeployment } from "./deployments.js";
 import { type Quote, quoteExactInput } from "./quote.js";
-import { type Side, sideToZeroForOne } from "./regime.js";
+import { LEG_SYMBOL, type PoolTokens, type Side, inputLeg, outputLeg, sideToZeroForOne } from "./pool.js";
 import { BPS } from "./units.js";
 
 /** Explicit gas limits: testnet eth_estimateGas mis-simulates calls that run through the hook. */
@@ -64,8 +64,8 @@ export async function readPoolKey(client: PublicClient, dep: PoincareDeployment)
   return { currency0: k.currency0, currency1: k.currency1, fee: Number(k.fee), tickSpacing: Number(k.tickSpacing), hooks: k.hooks };
 }
 
-export function swapTokens(dep: PoincareDeployment, side: Side): { tokenIn: Address; tokenOut: Address } {
-  return side === "buy" ? { tokenIn: dep.usdc, tokenOut: dep.weth } : { tokenIn: dep.weth, tokenOut: dep.usdc };
+export function swapTokens(dep: PoolTokens, side: Side): { tokenIn: Address; tokenOut: Address } {
+  return { tokenIn: dep[inputLeg(side)], tokenOut: dep[outputLeg(side)] };
 }
 
 /** Floor = quote * (1 - slippage), rounded down. */
@@ -81,7 +81,7 @@ export function buildSwapApproveTx(dep: PoincareDeployment, side: Side, amount: 
     data: encodeFunctionData({ abi: erc20Abi, functionName: "approve", args: [dep.router, amount] }),
     value: 0n,
     gas: SWAP_GAS.approve,
-    description: `Approve exactly this swap's ${side === "buy" ? "USDC" : "WETH"} for the router`,
+    description: `Approve exactly this swap's ${LEG_SYMBOL[inputLeg(side)]} for the router`,
   };
 }
 
@@ -95,7 +95,7 @@ export function buildSwapTx(
     data: encodeFunctionData({
       abi: routerAbi,
       functionName: "swapExactTokensForTokens",
-      args: [p.amountIn, p.minOut, sideToZeroForOne(p.side), key, "0x", p.recipient, p.deadline],
+      args: [p.amountIn, p.minOut, sideToZeroForOne(dep, p.side), key, "0x", p.recipient, p.deadline],
     }),
     value: 0n,
     gas: SWAP_GAS.swap,

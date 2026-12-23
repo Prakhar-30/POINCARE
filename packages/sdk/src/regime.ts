@@ -2,37 +2,8 @@ import type { PublicClient } from "viem";
 import { hookAbi } from "./abi/hook.js";
 import { lensAbi } from "./abi/lens.js";
 import type { PoincareDeployment } from "./deployments.js";
-import { WAD, fromWad } from "./units.js";
-
-// ---------------------------------------------------------------------------------------------
-// Orientation. The hook's detector runs on its own price, token1 per token0 = WETH per USDC.
-// Everything this SDK returns is in MARKET orientation instead, USDC per WETH, the price charts
-// show: a hook "Up" trend is a falling market. This file is the one place that inversion lives.
-// ---------------------------------------------------------------------------------------------
-
-/** Cusum.Trend as the hook stores it: 0 None, 1 Up, 2 Down (hook orientation). */
-export type HookTrend = 0 | 1 | 2;
-/** Trend of the USDC-per-WETH market price. */
-export type MarketTrend = "none" | "up" | "down";
-/** buy = pay USDC for WETH (zeroForOne); sell = pay WETH for USDC. */
-export type Side = "buy" | "sell";
-
-export const sideToZeroForOne = (side: Side): boolean => side === "buy";
-export const zeroForOneToSide = (zeroForOne: boolean): Side => (zeroForOne ? "buy" : "sell");
-
-export function marketTrend(t: HookTrend | number): MarketTrend {
-  return t === 1 ? "down" : t === 2 ? "up" : "none";
-}
-
-/**
- * The side a trend makes "with-trend": the side the hook charges its spread on once kappa
- * ramps. Mirrors PoincareHook._spreadGiven: hook Up is pushed by oneForZero (sells of WETH),
- * hook Down by zeroForOne (buys of WETH). In market terms: buyers push an up-trend, sellers a
- * down-trend.
- */
-export function withTrendSide(t: HookTrend | number): Side | null {
-  return t === 1 ? "sell" : t === 2 ? "buy" : null;
-}
+import { type HookTrend, type MarketTrend, type PoolTokens, type Side, marketPrice, marketTrend, sideToZeroForOne, usdcIsToken0, withTrendSide } from "./pool.js";
+import { fromWad } from "./units.js";
 
 // ---------------------------------------------------------------------------------------------
 // Snapshot
@@ -95,20 +66,27 @@ export async function readRegime(client: PublicClient, dep: PoincareDeployment, 
   const hook = { address: dep.hook, abi: hookAbi } as const;
   const [snap, buy, sell, thresholdH, dFloor, kappaMax, mid] = await Promise.all([
     client.readContract({ ...hook, functionName: "previewDetector", blockNumber: at }),
-    client.readContract({ ...hook, functionName: "previewSpread", args: [true], blockNumber: at }),
-    client.readContract({ ...hook, functionName: "previewSpread", args: [false], blockNumber: at }),
+    client.readContract({ ...hook, functionName: "previewSpread", args: [sideToZeroForOne(dep, "buy")], blockNumber: at }),
+    client.readContract({ ...hook, functionName: "previewSpread", args: [sideToZeroForOne(dep, "sell")], blockNumber: at }),
     client.readContract({ ...hook, functionName: "thresholdH", blockNumber: at }),
     client.readContract({ ...hook, functionName: "dFloor", blockNumber: at }),
     client.readContract({ ...hook, functionName: "kappaMax", blockNumber: at }),
     client.readContract({ address: dep.lens, abi: lensAbi, functionName: "midPriceWad", blockNumber: at }),
   ]);
-  return toRegime(at, snap, buy, sell, thresholdH, dFloor, kappaMax, mid);
+  return toRegime(dep, at, snap, buy, sell, thresholdH, dFloor, kappaMax, mid);
 }
 
 type Snap = { sPos: bigint; sNeg: bigint; d: bigint; sigma: bigint; kappa: bigint; trend: number };
 
+/** CUSUM evidence in market orientation: the hook's sPos accumulates rises of ITS price (token1 per token0). */
+function marketEvidence(pool: PoolTokens, { sPos, sNeg }: { sPos: bigint; sNeg: bigint }): { up: number; down: number } {
+  const [rise, fall] = [sPos, sNeg].map((x) => fromWad(x > 0n ? x : 0n));
+  return usdcIsToken0(pool) ? { up: fall, down: rise } : { up: rise, down: fall };
+}
+
 /** Pure assembly of a Regime from raw reads (exported for tests and custom transports). */
 export function toRegime(
+  pool: PoolTokens,
   blockNumber: bigint,
   snap: Snap,
   buy: readonly [bigint, bigint],
@@ -120,21 +98,19 @@ export function toRegime(
 ): Regime {
   const hookTrend = snap.trend as HookTrend;
   const h = thresholdH > 0n ? fromWad(thresholdH) : 0;
-  // hook sPos accumulates RISING WETH-per-USDC returns = a falling market, and vice versa
-  const up = fromWad(snap.sNeg > 0n ? snap.sNeg : 0n);
-  const down = fromWad(snap.sPos > 0n ? snap.sPos : 0n);
+  const { up, down } = marketEvidence(pool, snap);
   const progress = h > 0 ? Math.min(1, Math.max(up, down) / h) : 0;
   const kappa = fromWad(snap.kappa);
   const spreadBuy = buy[0];
   const spreadSell = sell[0];
   return {
     blockNumber,
-    price: midPriceWad > 0n ? fromWad((WAD * WAD) / midPriceWad) : 0,
-    trend: marketTrend(hookTrend),
+    price: marketPrice(pool, midPriceWad),
+    trend: marketTrend(pool, hookTrend),
     level: classify(progress, kappa),
     gated: snap.d < dFloor,
     evidence: { up, down, threshold: h, progress },
-    withTrendSide: withTrendSide(hookTrend),
+    withTrendSide: withTrendSide(pool, hookTrend),
     chargedSide: spreadBuy > 0n ? "buy" : spreadSell > 0n ? "sell" : null,
     spread: { buy: fromWad(spreadBuy), sell: fromWad(spreadSell) },
     kappa,
@@ -287,12 +263,13 @@ export async function regimeHistory(
         blockNumber: bigint; priceWad: bigint; sPos: bigint; sNeg: bigint; dWad: bigint;
         sigmaWad: bigint; kappaWad: bigint; trend: number; feeWad: bigint;
       };
+      const { up, down } = marketEvidence(dep, a);
       out.push({
         blockNumber: a.blockNumber,
-        price: a.priceWad > 0n ? fromWad((WAD * WAD) / a.priceWad) : 0,
-        trend: marketTrend(a.trend),
-        evidenceUp: fromWad(a.sNeg > 0n ? a.sNeg : 0n),
-        evidenceDown: fromWad(a.sPos > 0n ? a.sPos : 0n),
+        price: marketPrice(dep, a.priceWad),
+        trend: marketTrend(dep, a.trend),
+        evidenceUp: up,
+        evidenceDown: down,
         kappa: fromWad(a.kappaWad),
         directionalEfficiency: fromWad(a.dWad),
         sigma: fromWad(a.sigmaWad),

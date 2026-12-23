@@ -2,6 +2,7 @@ import { useReadContract } from "wagmi";
 import { CONTRACTS, LENS_ABI, hasLens } from "@/config/contracts";
 import { quote, type Quote } from "@/lib/curve";
 import { fromWei, legsOf, toWei } from "@/lib/units";
+import { sideToZeroForOne, type Side } from "@/lib/poincare-sdk";
 import type { PoolState } from "@/hooks/usePoolState";
 
 export type TradeQuote = Quote & {
@@ -20,28 +21,27 @@ export type TradeQuote = Quote & {
  * 0-fee constant-product, vs a 0.3%-fee pool), counterfactuals the chain
  * cannot answer.
  */
-export function useTradeQuote(s: PoolState, amountIn: string, zeroForOne: boolean): TradeQuote {
-  const { inSym } = legsOf(zeroForOne);
+export function useTradeQuote(s: PoolState, amountIn: string, side: Side): TradeQuote {
+  const { inSym, outSym } = legsOf(side);
   const amt = Number(amountIn) || 0;
   const inWei = amt > 0 ? toWei(amountIn, inSym) : 0n;
 
-  const spread = zeroForOne ? s.spreadZeroForOne : s.spreadOneForZero;
-  const local = quote(fromWei(s.r0, "USDC"), fromWei(s.r1, "WETH"), amt, zeroForOne, spread, s.fee);
+  const spread = side === "buy" ? s.spreadBuy : s.spreadSell;
+  const local = quote(fromWei(s.usdc, "USDC"), fromWei(s.weth, "WETH"), amt, side, spread, s.fee);
 
   const lens = useReadContract({
     address: CONTRACTS.lens as `0x${string}`,
     abi: LENS_ABI,
     functionName: "quoteExactInput",
-    args: [zeroForOne, inWei],
+    args: [sideToZeroForOne(CONTRACTS, side), inWei],
     query: { enabled: hasLens && inWei > 0n, refetchInterval: 4000 },
   });
 
   const outWei = hasLens && typeof lens.data === "bigint" ? lens.data : null;
   if (outWei === null) return { ...local, outWei: null, source: "local" };
 
-  const { outSym } = legsOf(zeroForOne);
   const out = fromWei(outWei, outSym);
-  const execPrice = out > 0 ? (zeroForOne ? amt / out : out / amt) : local.execPrice;
+  const execPrice = out > 0 ? (side === "buy" ? amt / out : out / amt) : local.execPrice;
   const mid = s.price;
   const impact = mid > 0 && execPrice > 0 ? Math.abs(execPrice - mid) / mid : local.impact;
   return { ...local, out, execPrice, impact, outWei, source: "lens" };

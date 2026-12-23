@@ -803,11 +803,11 @@ selectors pinned to hookmate's bytecode, PoincareDCA unchanged on it),
 it), `test/periphery/DeployRouterScripts.t.sol` (5: the deploy wiring run locally), and
 `test_R6_fix_*` (2) beside the REPRO. The Unichain Sepolia SDK entry and DCA stay on
 `0x9cD2b0a7…8Dba`, hookmate's `AddressConstants` router for chain 1301 (the DCA's router is
-immutable). That makes it likely, not proven, to be the same vulnerable router: the repo holds
-hookmate's init code, not the code deployed at that address, and no chain was read for this
-fix. The testnet DCA itself is not exposed (allowance reset to 0); a wallet's leftover approval
-to that router would be. Check the deployed runtime against `V4RouterDeployer.initcode()` before
-relying on it, and move the testnet to a PoincareRouter on the next redeploy.
+immutable). It is the same vulnerable router: its deployed runtime was compared with the build from
+`V4RouterDeployer.initcode()` on 2026-12-22 and is identical, as is hookmate's router on Base
+(`0x15c40591096E938FE2A62515A7f4B8f4349D1DEE`), so neither may be used for mainnet. The testnet DCA
+itself is not exposed (allowance reset to 0); a wallet's leftover approval to that router is, and
+should be revoked. Move the testnet to a PoincareRouter on the next redeploy.
 
 ## Existing coverage
 

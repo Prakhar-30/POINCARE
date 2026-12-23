@@ -21,10 +21,10 @@ function Migrate({ hook, onWithdrawn }: { hook: string; onWithdrawn: () => void 
       <section role="status" className="card flex flex-wrap items-center justify-between gap-3" style={{ padding: "12px 16px" }}>
         <p style={{ margin: 0, maxWidth: "65ch", fontSize: 13, lineHeight: 1.5, color: "var(--text-2)" }}>
           <b style={{ color: "var(--text)" }}>Your liquidity is still in the previous pool.</b> Withdraw{" "}
-          {fmtNum(old.underlying0, 2)} USDC and {fmtNum(old.underlying1, 4)} WETH, then deposit them here.
+          {fmtNum(old.redeemsUsdc, 2)} USDC and {fmtNum(old.redeemsWeth, 4)} WETH, then deposit them here.
         </p>
         <button type="button" className="btn btn-secondary" disabled={busy} aria-busy={busy}
-          onClick={() => void lp.remove({ shares: old.sharesWei, valueUsdc: old.valueUsdc, amount0: old.underlying0, amount1: old.underlying1 })}>
+          onClick={() => void lp.remove({ shares: old.sharesWei, valueUsdc: old.valueUsdc, usdc: old.redeemsUsdc, weth: old.redeemsWeth })}>
           {busy ? "Confirming…" : "Withdraw from previous pool"}
         </button>
       </section>

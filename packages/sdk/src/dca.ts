@@ -1,6 +1,6 @@
 import { getAddress, type Address } from "viem";
-import { type Side, sideToZeroForOne, zeroForOneToSide } from "./regime.js";
-import { BPS, WAD, decimalToWad, toAmount } from "./units.js";
+import { type PoolTokens, type Side, inputLeg, parseLeg, sideToZeroForOne, unitsOf, zeroForOneToSide } from "./pool.js";
+import { BPS, WAD, decimalToWad, fromWad, wadToDecimal } from "./units.js";
 
 /**
  * Pure DCA logic: building and validating order parameters, and an exact off-chain mirror of
@@ -156,13 +156,16 @@ export class DcaParamError extends Error {
 const ZERO = "0x0000000000000000000000000000000000000000" as const;
 
 /**
- * Limit price (USDC per WETH) -> PoincareDCA.minPriceWad (output per 1 input, WAD).
+ * Limit price (USDC per WETH) -> PoincareDCA.minPriceWad (output per input in base units, WAD).
  * A buy pays USDC and receives WETH, so its floor is WETH per USDC = 1 / price.
  */
-export function limitToMinPriceWad(side: Side, limitPrice: string | number): bigint {
+export function limitToMinPriceWad(pool: PoolTokens, side: Side, limitPrice: string | number): bigint {
   const p = decimalToWad(limitPrice);
   if (p === 0n) throw new DcaParamError("limitPrice", "must be above zero");
-  return side === "buy" ? (WAD * WAD) / p : p;
+  const unit = unitsOf(pool);
+  const min = side === "buy" ? (WAD * WAD * unit.weth) / (p * unit.usdc) : (p * unit.usdc) / unit.weth;
+  if (min === 0n) throw new DcaParamError("limitPrice", "out of range"); // 0 would mean "no limit" on chain
+  return min;
 }
 
 /**
@@ -181,11 +184,6 @@ export function autoLimitPrice(side: Side, referencePrice: string | number, tole
   return wadToDecimal(wad);
 }
 
-const wadToDecimal = (w: bigint): string => {
-  const frac = (w % WAD).toString().padStart(18, "0").replace(/0+$/, "");
-  return frac ? `${w / WAD}.${frac}` : `${w / WAD}`;
-};
-
 /**
  * True when an order has neither a limit price nor a spread cap. Such an order is bounded only
  * by `maxSlippageBps`, which does not cover a move made in an earlier block, so a public-schedule
@@ -196,14 +194,14 @@ export function isUnprotectedAcrossBlocks(p: { minPriceWad: bigint; maxSpreadBps
 }
 
 /** The inverse of limitToMinPriceWad, for display. */
-export function minPriceWadToLimit(side: Side, minPriceWad: bigint): number | null {
+export function minPriceWadToLimit(pool: PoolTokens, side: Side, minPriceWad: bigint): number | null {
   if (minPriceWad === 0n) return null;
-  const v = side === "buy" ? (WAD * WAD) / minPriceWad : minPriceWad;
-  return Number(v) / 1e18;
+  const unit = unitsOf(pool);
+  return fromWad(side === "buy" ? (WAD * WAD * unit.weth) / (minPriceWad * unit.usdc) : (minPriceWad * unit.weth) / unit.usdc);
 }
 
 /** Build PoincareDCA.OrderParams from a human description, validated like the contract. */
-export function buildOrderParams(input: DcaOrderInput, nowSec: number | bigint = Math.floor(Date.now() / 1000)): DcaOrderParams {
+export function buildOrderParams(pool: PoolTokens, input: DcaOrderInput, nowSec: number | bigint = Math.floor(Date.now() / 1000)): DcaOrderParams {
   const now = BigInt(nowSec);
   const startTime = input.startTime === undefined ? 0n : BigInt(input.startTime);
   const effectiveStart = startTime === 0n ? now : startTime;
@@ -216,8 +214,8 @@ export function buildOrderParams(input: DcaOrderInput, nowSec: number | bigint =
         ? effectiveStart + BigInt(Math.max(0, Math.trunc(input.duration)))
         : effectiveStart + BigInt(Math.max(0, slices)) * BigInt(interval);
   const p: DcaOrderParams = {
-    zeroForOne: sideToZeroForOne(input.side),
-    amountIn: toAmount(input.amount),
+    zeroForOne: sideToZeroForOne(pool, input.side),
+    amountIn: parseLeg(pool, inputLeg(input.side), input.amount),
     slices,
     interval,
     startTime,
@@ -226,7 +224,7 @@ export function buildOrderParams(input: DcaOrderInput, nowSec: number | bigint =
     pauseOnTrend: input.pauseOnTrend ?? false,
     catchUp: input.catchUp ?? true,
     maxSlippageBps: input.maxSlippageBps ?? 50,
-    minPriceWad: orderMinPriceWad(input),
+    minPriceWad: orderMinPriceWad(pool, input),
     recipient: input.recipient ? getAddress(input.recipient) : ZERO,
   };
   validateOrderParams(p, now, undefined, input.minSlice);
@@ -246,11 +244,11 @@ export function withReferencePrice(input: DcaOrderInput, price: number): DcaOrde
 }
 
 /** An explicit limit, else the auto limit from `referencePrice`, else none (`null` = none). */
-function orderMinPriceWad(input: DcaOrderInput): bigint {
+function orderMinPriceWad(pool: PoolTokens, input: DcaOrderInput): bigint {
   if (input.limitPrice === null) return 0n;
-  if (input.limitPrice !== undefined) return limitToMinPriceWad(input.side, input.limitPrice);
+  if (input.limitPrice !== undefined) return limitToMinPriceWad(pool, input.side, input.limitPrice);
   if (input.referencePrice === undefined) return 0n;
-  return limitToMinPriceWad(input.side, autoLimitPrice(input.side, input.referencePrice, input.limitToleranceBps));
+  return limitToMinPriceWad(pool, input.side, autoLimitPrice(input.side, input.referencePrice, input.limitToleranceBps));
 }
 
 /**
@@ -315,8 +313,8 @@ export type DcaOrder = {
   minPriceWad: bigint;
 };
 
-export function toDcaOrder(id: bigint, o: Omit<DcaOrder, "id" | "side">): DcaOrder {
-  return { ...o, id, side: zeroForOneToSide(o.zeroForOne) };
+export function toDcaOrder(pool: PoolTokens, id: bigint, o: Omit<DcaOrder, "id" | "side">): DcaOrder {
+  return { ...o, id, side: zeroForOneToSide(pool, o.zeroForOne) };
 }
 
 /** Slot geometry: which slot `now` is in, the last slot before the deadline, the next opening. */
@@ -378,7 +376,7 @@ export type DcaEditInput = {
  * Edit params validated exactly like PoincareDCA.editOrder: the remaining budget is re-planned
  * from the new start. The deadline defaults to one spare slot after the last new slice.
  */
-export function buildEditParams(o: DcaOrder, input: DcaEditInput, nowSec: number | bigint = Math.floor(Date.now() / 1000)): DcaEditParams {
+export function buildEditParams(pool: PoolTokens, o: DcaOrder, input: DcaEditInput, nowSec: number | bigint = Math.floor(Date.now() / 1000)): DcaEditParams {
   const now = BigInt(nowSec);
   if (o.cancelled || o.remaining === 0n) throw new DcaParamError("closed", "the order is no longer open");
   const slices = input.slices ?? o.slices;
@@ -401,7 +399,7 @@ export function buildEditParams(o: DcaOrder, input: DcaEditInput, nowSec: number
     catchUp: input.catchUp ?? o.catchUp,
     maxSlippageBps: input.maxSlippageBps ?? o.maxSlippageBps,
     minPriceWad:
-      input.limitPrice === undefined ? o.minPriceWad : input.limitPrice === null ? 0n : limitToMinPriceWad(o.side, input.limitPrice),
+      input.limitPrice === undefined ? o.minPriceWad : input.limitPrice === null ? 0n : limitToMinPriceWad(pool, o.side, input.limitPrice),
   };
   // same schedule rules as createOrder, with the remaining budget as the budget
   validateOrderParams(
