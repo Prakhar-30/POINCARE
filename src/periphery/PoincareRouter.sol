@@ -195,11 +195,11 @@ contract PoincareRouter is IUnlockCallback, ReentrancyGuard {
         // Pay the input: from msg.value for native ETH, else pulled from the payer (msg.sender of
         // the external call) straight to the PoolManager.
         if (amountIn != 0) {
+            poolManager.sync(inputCurrency); // for native ETH, clears a token synced earlier and never settled
             if (inputCurrency.isAddressZero()) {
                 if (amountIn > d.value) revert InsufficientValue(amountIn, d.value);
                 poolManager.settle{value: amountIn}();
             } else {
-                poolManager.sync(inputCurrency);
                 IERC20(Currency.unwrap(inputCurrency)).safeTransferFrom(d.payer, address(poolManager), amountIn);
                 poolManager.settle();
             }

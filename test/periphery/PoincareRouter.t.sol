@@ -45,6 +45,14 @@ contract NoEthPayer {
     }
 }
 
+/// @dev Leaves a token synced but not settled in the PoolManager, then swaps native ETH.
+contract SyncThenSwap {
+    function swap(PoincareRouter r, PoolKey memory k, Currency synced) external payable {
+        r.poolManager().sync(synced);
+        r.swapExactTokensForTokens{value: msg.value}(msg.value, 0, true, k, "", msg.sender, type(uint256).max);
+    }
+}
+
 /// @title PoincareRouter: the minimal single-pool router that replaces hookmate's V4Router
 ///        (finding F-2) for the app, SDK and PoincareDCA.
 contract PoincareRouterTest is AttackBase {
@@ -322,6 +330,17 @@ contract PoincareRouterTest is AttackBase {
         vm.prank(user);
         router.swapTokensForExactTokens(0.25 ether, 10 ether, false, nkey, "", payee, DEADLINE);
         assertEq(payee.balance - e0, 0.25 ether, "exact native output");
+        _assertRouterEmpty();
+    }
+
+    /// @dev R-1: a token an earlier step of the same transaction synced and never settled must not
+    ///      make the native payment revert (NonzeroNativeValue).
+    function test_native_ethIn_afterUnsettledSync() public {
+        SyncThenSwap s = new SyncThenSwap();
+        uint256 t0 = ntok.balanceOf(user);
+        vm.prank(user);
+        s.swap{value: 1 ether}(router, nkey, nkey.currency1);
+        assertGt(ntok.balanceOf(user), t0, "swap filled");
         _assertRouterEmpty();
     }
 
