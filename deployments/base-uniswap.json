@@ -1,0 +1,19 @@
+{
+  "_comment": "Third-party contracts Poincare uses on Base mainnet (chain 8453). Not Poincare deployments. Sources, retrieved 2026-12-24: Uniswap v4 deployments page (developers.uniswap.org/docs/protocols/v4/deployments) for poolManager, positionManager, stateView, quoter, universalRouter, universalRouter_2_1_2, permit2; Circle's USDC contract address page for usdc; Base's contract addresses page for weth. Uniswap lists the PoolManager lower-case (0x498581ff718922c3f8e6a244956af099b2652b2b); the value here is its EIP-55 checksum, same hex. Mirrored in script/BaseAddresses.sol, which the deploy script reads; test/BaseDeploy.t.sol checks the two agree.",
+  "chainId": 8453,
+  "poolManager": "0x498581fF718922c3f8e6A244956aF099B2652b2b",
+  "positionManager": "0x7C5f5A4bBd8fD63184577525326123B519429bDc",
+  "stateView": "0xA3c0c9b65baD0b08107Aa264b0f3dB444b867A71",
+  "quoter": "0xE1A6C5803e3c44368b171BD680c7D32dfc92CA47",
+  "universalRouter": "0x6fF5693b99212Da76ad316178A184AB56D299b43",
+  "universalRouter_2_1_2": "0xd6145b2D3F379919E8CdEda7B97e37c4b2Ca9c40",
+  "permit2": "0x000000000022D473030F116dDEE9F6B43aC78BA3",
+  "usdc": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+  "usdcDecimals": 6,
+  "weth": "0x4200000000000000000000000000000000000006",
+  "wethDecimals": 18,
+  "doNotUse": {
+    "hookmateV4Router": "0x15c40591096E938FE2A62515A7f4B8f4349D1DEE",
+    "_reason": "hookmate AddressConstants.getV4SwapRouterAddress(8453). Same bytecode as the router of finding F-2 (SECURITY.md, PoincareRouter section): its swap(bytes,uint256) checks the payer at a fixed calldata offset, so a non-canonical encoding spends any wallet's allowance. The app, SDK and PoincareDCA on Base use a PoincareRouter deployed by script/DeployPoincareBase.s.sol (or script/DeployPoincareRouter.s.sol), recorded in deployments/base-router.json."
+  }
+}

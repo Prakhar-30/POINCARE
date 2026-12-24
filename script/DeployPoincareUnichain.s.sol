@@ -19,6 +19,7 @@ import {BaseCustomAccounting} from "@openzeppelin/uniswap-hooks/src/base/BaseCus
 
 import {PoincareHook, PoincareConfig} from "../src/PoincareHook.sol";
 import {PoincareLens} from "../src/PoincareLens.sol";
+import {BaseAddresses} from "./BaseAddresses.sol";
 
 /// @dev Minimal free-mint 18-decimal ERC20 for the testnet demo pool (kept in-script so it is
 ///      not under the build-skipped test/sim path).
@@ -84,23 +85,17 @@ contract DemoFaucet {
     }
 }
 
-/// @notice One-shot deployment of a fully usable Poincaré pool to a live network
-///         (built for Unichain Sepolia, chain 1301, but chain-agnostic via AddressConstants).
-///
-///         Deploys: mock WETH + mock USDC -> mines & deploys PoincareHook with the correct
-///         permission flags -> initialises the v4 pool -> seeds hook-owned liquidity at a
-///         3000 USDC/WETH price. Writes every address to deployments/unichain-sepolia.json so
-///         the frontend can pick them up. With WETH, USDC and FAUCET set it reuses those demo
-///         tokens instead, so wallets keep their balances across a redeploy.
-///
-///         Run (key passed inline, never committed; the deploy profile keeps init code in limits):
-///           [WETH=0x... USDC=0x... FAUCET=0x...] [PROTOCOL_RECIPIENT=0x...] FOUNDRY_PROFILE=deploy \
-///           forge script script/DeployPoincareUnichain.s.sol:DeployPoincareUnichain \
-///             --rpc-url unichain_sepolia --private-key $PK --broadcast
-contract DeployPoincareUnichain is Script {
-    using PoolIdLibrary for PoolKey;
-
+/// @notice The production hook parameter set and the salt-mined hook deployment, shared by
+///         DeployPoincareUnichain (testnet) and DeployPoincareBase (Base mainnet) so both put the
+///         same, pinned configuration on chain (`test/DeployedConfig.t.sol`).
+abstract contract PoincareHookDeployer is Script {
     // CREATE2_FACTORY (canonical deterministic deployer) is inherited from forge-std's Script.
+
+    /// @dev The callbacks the hook implements; the mined address must carry exactly these.
+    uint160 internal constant HOOK_FLAGS = uint160(
+        Hooks.BEFORE_INITIALIZE_FLAG | Hooks.BEFORE_ADD_LIQUIDITY_FLAG | Hooks.BEFORE_REMOVE_LIQUIDITY_FLAG
+            | Hooks.BEFORE_SWAP_FLAG | Hooks.BEFORE_SWAP_RETURNS_DELTA_FLAG
+    );
 
     // Demo-pool config: engages quickly so the lean is visible on a testnet. Absolute
     // (non-adaptive) mode; vol fee on; base depth plain x*y=k so demo trades keep moving
@@ -177,6 +172,65 @@ contract DeployPoincareUnichain is Script {
     uint16 constant PROTOCOL_SPREAD_SHARE_BPS = 30;
     uint16 constant PROTOCOL_FEE_SHARE_BPS = 0;
 
+    /// @dev The same config the deploy uses, readable from tests so the on-chain parameter
+    ///      set can be pinned rather than restated. See `test/DeployedConfig.t.sol`.
+    function exposedConfig() external pure returns (PoincareConfig memory) {
+        return _config();
+    }
+
+    function _config() internal pure returns (PoincareConfig memory cfg) {
+        cfg.k = K;
+        cfg.h = H;
+        cfg.sMax = S_MAX;
+        cfg.lambda = LAMBDA;
+        cfg.dFloor = D_FLOOR;
+        cfg.adaptive = false;
+        cfg.sigmaFloor = 0;
+        cfg.clipWad = CLIP;
+        cfg.kappaMin = KAPPA_MIN;
+        cfg.kappaMax = KAPPA_MAX;
+        cfg.dMax = D_MAX;
+        cfg.feeGamma = FEE_GAMMA;
+        cfg.feeCap = FEE_CAP;
+        cfg.alphaWad = ALPHA;
+        cfg.dMaxDown = D_MAX_DOWN;
+        cfg.feeFloor = FEE_FLOOR;
+        cfg.runGate = RUN_GATE;
+        cfg.lpLockBlocks = LP_LOCK_BLOCKS;
+        cfg.flipGuard = FLIP_GUARD;
+    }
+
+    /// @dev Mine a CREATE2 salt whose address carries `HOOK_FLAGS` and deploy the hook there,
+    ///      pinned to `key` (hooks unset) with `initializer` and `owner`.
+    function _deployHookFor(IPoolManager pm, PoolKey memory key, address initializer, address owner)
+        internal
+        returns (PoincareHook hook)
+    {
+        PoincareConfig memory cfg = _config();
+        bytes memory args = abi.encode(pm, cfg, key, initializer, owner);
+        (address hookAddr, bytes32 salt) =
+            HookMiner.find(CREATE2_FACTORY, HOOK_FLAGS, type(PoincareHook).creationCode, args);
+        hook = new PoincareHook{salt: salt}(pm, cfg, key, initializer, owner);
+        require(address(hook) == hookAddr, "hook address mismatch");
+    }
+}
+
+/// @notice One-shot deployment of a fully usable Poincaré pool to a live network
+///         (built for Unichain Sepolia, chain 1301, but chain-agnostic via AddressConstants).
+///
+///         Deploys: mock WETH + mock USDC -> mines & deploys PoincareHook with the correct
+///         permission flags -> initialises the v4 pool -> seeds hook-owned liquidity at a
+///         3000 USDC/WETH price. Writes every address to deployments/unichain-sepolia.json so
+///         the frontend can pick them up. With WETH, USDC and FAUCET set it reuses those demo
+///         tokens instead, so wallets keep their balances across a redeploy.
+///
+///         Run (key passed inline, never committed; the deploy profile keeps init code in limits):
+///           [WETH=0x... USDC=0x... FAUCET=0x...] [PROTOCOL_RECIPIENT=0x...] FOUNDRY_PROFILE=deploy \
+///           forge script script/DeployPoincareUnichain.s.sol:DeployPoincareUnichain \
+///             --rpc-url unichain_sepolia --private-key $PK --broadcast
+contract DeployPoincareUnichain is PoincareHookDeployer {
+    using PoolIdLibrary for PoolKey;
+
     // 1000 WETH : 3,000,000 USDC -> implied price 3000
     uint256 constant WETH_SEED = 1000e18;
     uint256 constant USDC_SEED = 3_000_000e18;
@@ -193,6 +247,9 @@ contract DeployPoincareUnichain is Script {
     }
 
     function run() public {
+        // This script mints free demo tokens and seeds a fake-price pool: never on Base mainnet,
+        // whose PoolManager AddressConstants would otherwise hand it.
+        require(block.chainid != BaseAddresses.CHAIN_ID, "Base mainnet: use script/DeployPoincareBase.s.sol");
         IPoolManager pm = IPoolManager(AddressConstants.getPoolManagerAddress(block.chainid));
         require(address(pm) != address(0), "no PoolManager for this chain");
 
@@ -273,46 +330,10 @@ contract DeployPoincareUnichain is Script {
         faucet = address(new DemoFaucet(weth, usdc));
     }
 
-    /// @dev The same config the deploy uses, readable from tests so the on-chain parameter
-    ///      set can be pinned rather than restated. See `test/DeployedConfig.t.sol`.
-    function exposedConfig() external pure returns (PoincareConfig memory) {
-        return _config();
-    }
-
-    function _config() internal pure returns (PoincareConfig memory cfg) {
-        cfg.k = K;
-        cfg.h = H;
-        cfg.sMax = S_MAX;
-        cfg.lambda = LAMBDA;
-        cfg.dFloor = D_FLOOR;
-        cfg.adaptive = false;
-        cfg.sigmaFloor = 0;
-        cfg.clipWad = CLIP;
-        cfg.kappaMin = KAPPA_MIN;
-        cfg.kappaMax = KAPPA_MAX;
-        cfg.dMax = D_MAX;
-        cfg.feeGamma = FEE_GAMMA;
-        cfg.feeCap = FEE_CAP;
-        cfg.alphaWad = ALPHA;
-        cfg.dMaxDown = D_MAX_DOWN;
-        cfg.feeFloor = FEE_FLOOR;
-        cfg.runGate = RUN_GATE;
-        cfg.lpLockBlocks = LP_LOCK_BLOCKS;
-        cfg.flipGuard = FLIP_GUARD;
-    }
-
     function _deployHook(IPoolManager pm, PoolKey memory key) internal returns (PoincareHook hook) {
-        uint160 flags = uint160(
-            Hooks.BEFORE_INITIALIZE_FLAG | Hooks.BEFORE_ADD_LIQUIDITY_FLAG | Hooks.BEFORE_REMOVE_LIQUIDITY_FLAG
-                | Hooks.BEFORE_SWAP_FLAG | Hooks.BEFORE_SWAP_RETURNS_DELTA_FLAG
-        );
-        PoincareConfig memory cfg = _config();
         // The broadcaster initializes the pool below, so it is the only address allowed to. It
         // also starts as owner, until SetupPoincareGovernance hands the hook to the Safe.
-        bytes memory args = abi.encode(pm, cfg, key, msg.sender, msg.sender);
-        (address hookAddr, bytes32 salt) = HookMiner.find(CREATE2_FACTORY, flags, type(PoincareHook).creationCode, args);
-        hook = new PoincareHook{salt: salt}(pm, cfg, key, msg.sender, msg.sender);
-        require(address(hook) == hookAddr, "hook address mismatch");
+        hook = _deployHookFor(pm, key, msg.sender, msg.sender);
     }
 
     /// @dev Revenue on from the first swap. SetupPoincareGovernance moves the recipient and

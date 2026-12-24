@@ -10,6 +10,32 @@ import {AddressConstants} from "hookmate/constants/AddressConstants.sol";
 import {PoincareLaunchFactory} from "../src/periphery/PoincareLaunchFactory.sol";
 import {PoincareGovernance} from "./SetupPoincareGovernance.s.sol";
 
+/// @notice The factory deploy and handover, shared with script/DeployPoincareBase.s.sol. The caller
+///         (`self`) is the deployer: it owns the factory until the timelock takes it, in this call.
+abstract contract PoincareLaunchFactoryDeployer is PoincareGovernance {
+    uint16 internal constant SPREAD_SHARE_BPS = 30;
+    uint16 internal constant FEE_SHARE_BPS = 0;
+
+    function _deployFactory(
+        IPoolManager pm,
+        address safe,
+        address[] memory quotes,
+        address recipient,
+        uint256 delay,
+        address self
+    ) internal returns (PoincareLaunchFactory factory, TimelockController timelock) {
+        factory = new PoincareLaunchFactory(pm, self);
+        factory.setQuote(CurrencyLibrary.ADDRESS_ZERO, true);
+        for (uint256 i; i < quotes.length; ++i) {
+            factory.setQuote(Currency.wrap(quotes[i]), true);
+        }
+        factory.setDefaultRevenue(recipient, SPREAD_SHARE_BPS, FEE_SHARE_BPS);
+        factory.setGuardian(safe);
+        timelock = _toTimelock(factory, safe, delay, self);
+        require(factory.owner() == address(timelock), "handover");
+    }
+}
+
 /// @title DeployPoincareLaunchFactory: the launch factory, governed from the start
 /// @notice Deploys the factory and hands it over in the same run, so the deployer keeps no role:
 ///         - native ETH plus every address in QUOTES (WETH, USDC, ...) can be paired against;
@@ -24,10 +50,7 @@ import {PoincareGovernance} from "./SetupPoincareGovernance.s.sol";
 ///   SAFE=0x... [QUOTES=0x...,0x...] [PROTOCOL_RECIPIENT=0x...] [TIMELOCK_DELAY=seconds] \
 ///   FOUNDRY_PROFILE=deploy forge script script/DeployPoincareLaunchFactory.s.sol \
 ///     --rpc-url unichain_sepolia --private-key $PK --broadcast
-contract DeployPoincareLaunchFactory is Script, PoincareGovernance {
-    uint16 internal constant SPREAD_SHARE_BPS = 30;
-    uint16 internal constant FEE_SHARE_BPS = 0;
-
+contract DeployPoincareLaunchFactory is Script, PoincareLaunchFactoryDeployer {
     function run() external returns (PoincareLaunchFactory factory, TimelockController timelock) {
         address safe = vm.envAddress("SAFE");
         address[] memory quotes = vm.envOr("QUOTES", ",", new address[](0));
@@ -54,14 +77,6 @@ contract DeployPoincareLaunchFactory is Script, PoincareGovernance {
         uint256 delay,
         address self
     ) public returns (PoincareLaunchFactory factory, TimelockController timelock) {
-        factory = new PoincareLaunchFactory(pm, self);
-        factory.setQuote(CurrencyLibrary.ADDRESS_ZERO, true);
-        for (uint256 i; i < quotes.length; ++i) {
-            factory.setQuote(Currency.wrap(quotes[i]), true);
-        }
-        factory.setDefaultRevenue(recipient, SPREAD_SHARE_BPS, FEE_SHARE_BPS);
-        factory.setGuardian(safe);
-        timelock = _toTimelock(factory, safe, delay, self);
-        require(factory.owner() == address(timelock), "handover");
+        return _deployFactory(pm, safe, quotes, recipient, delay, self);
     }
 }

@@ -36,3 +36,8 @@ jobs:
       # size that matters is the one we actually deploy: optimizer + IR, the `deploy` profile.
       - name: Contract sizes (deploy profile)
         run: FOUNDRY_PROFILE=deploy forge build --sizes
+
+      # The Base mainnet deploy and the Safe batch generator run under the deploy profile
+      # (via-IR + optimizer); make sure that build stays green, not only the default one.
+      - name: Deploy scripts compile (deploy profile)
+        run: FOUNDRY_PROFILE=deploy forge build script/DeployPoincareBase.s.sol script/SafeAcceptOwnershipBatch.s.sol

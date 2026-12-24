@@ -34,9 +34,9 @@ export type PoincareDeployment = {
 };
 
 /**
- * Base (chain 8453) is not listed yet. When it is, `router` is a PoincareRouter deployed with
- * script/DeployPoincareRouter.s.sol (deployments/base-router.json), never the hookmate table's
- * Base V4Router: router: "deploy PoincareRouter" (address not set yet).
+ * Base (chain 8453) is not listed yet. When it is, `router` is the PoincareRouter that
+ * script/DeployPoincareBase.s.sol deploys (deployments/base-router.json; MAINNET.md), never the
+ * hookmate table's Base V4Router (0x15c4…1DEE): router: "deploy PoincareRouter" (address not set yet).
  */
 
 /** The live testnet pool (deployments/unichain-sepolia.json). */

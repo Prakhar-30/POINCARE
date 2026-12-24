@@ -216,6 +216,12 @@ This writes `deployments/unichain-sepolia-dca.json` (contract address, owner, ke
 the v2 minimum slices). The broadcaster becomes the owner. The minimums default to 1 USDC and
 0.0005 WETH; `MIN_SLICE_USDC` / `MIN_SLICE_WETH` (base units) override them.
 
+**Ownership.** `script/SetupPoincareGovernance.s.sol` (and, on Base, `script/DeployPoincareBase.s.sol`)
+offers the DCA to the Safe with Ownable2Step; the Safe owns it only after it calls
+`acceptOwnership()`. `script/SafeAcceptOwnershipBatch.s.sol` writes that call as a Safe Transaction
+Builder file under `deployments/safe/` (the Unichain Sepolia one is committed). Who signs what, and
+in what order: [`MAINNET.md`](./MAINNET.md).
+
 ### 2. Point the app at it
 
 Put the address in `frontend/src/config/contracts.ts` (`dca: "0x..."` in the Unichain entry), or

@@ -44,7 +44,7 @@ const DEPLOYMENT: Deployment = {
   poolManager: "0x498581fF718922c3f8e6A244956aF099B2652b2b",
   hook: "",
   lens: "",
-  router: "", // deploy PoincareRouter (script/DeployPoincareRouter.s.sol, deployments/base-router.json); not hookmate's Base V4Router
+  router: "", // PoincareRouter from script/DeployPoincareBase.s.sol (deployments/base-router.json, MAINNET.md); not hookmate's Base V4Router
   usdc: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
   weth: "0x4200000000000000000000000000000000000006",
   decimals: { usdc: 6, weth: 18 },

@@ -1,0 +1,353 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.26;
+
+import {console2} from "forge-std/Script.sol";
+import {VmSafe} from "forge-std/Vm.sol";
+
+import {Hooks} from "@uniswap/v4-core/src/libraries/Hooks.sol";
+import {IPoolManager} from "@uniswap/v4-core/src/interfaces/IPoolManager.sol";
+import {PoolKey} from "@uniswap/v4-core/src/types/PoolKey.sol";
+import {PoolId, PoolIdLibrary} from "@uniswap/v4-core/src/types/PoolId.sol";
+import {Currency} from "@uniswap/v4-core/src/types/Currency.sol";
+import {IHooks} from "@uniswap/v4-core/src/interfaces/IHooks.sol";
+import {LPFeeLibrary} from "@uniswap/v4-core/src/libraries/LPFeeLibrary.sol";
+import {Constants} from "@uniswap/v4-core/test/utils/Constants.sol";
+import {TimelockController} from "@openzeppelin/contracts/governance/TimelockController.sol";
+import {IERC20Metadata} from "@openzeppelin/contracts/token/ERC20/extensions/IERC20Metadata.sol";
+import {BaseCustomAccounting} from "@openzeppelin/uniswap-hooks/src/base/BaseCustomAccounting.sol";
+import {IUniswapV4Router04} from "hookmate/interfaces/router/IUniswapV4Router04.sol";
+
+import {PoincareHook} from "../src/PoincareHook.sol";
+import {PoincareLens} from "../src/PoincareLens.sol";
+import {PoincareRouter} from "../src/periphery/PoincareRouter.sol";
+import {PoincareDCA} from "../src/periphery/PoincareDCA.sol";
+import {PoincareLaunchFactory} from "../src/periphery/PoincareLaunchFactory.sol";
+
+import {BaseAddresses} from "./BaseAddresses.sol";
+import {PoincareHookDeployer} from "./DeployPoincareUnichain.s.sol";
+import {PoincareLaunchFactoryDeployer} from "./DeployPoincareLaunchFactory.s.sol";
+
+/// @dev The one Safe call the script needs, to tell a Safe from any other contract.
+interface ISafeLike {
+    function getThreshold() external view returns (uint256);
+}
+
+/// @title DeployPoincareBase: the whole Poincaré set on Base mainnet, governed from the first block
+/// @notice One run, from DEPLOYER, on chain 8453 only:
+///           1. PoincareHook, salt-mined (same flags and pinned config as the testnet,
+///              `test/DeployedConfig.t.sol`), bound to the USDC/WETH dynamic-fee pool (tick spacing
+///              60) on the canonical Base PoolManager; protocol cut 0.3% of the spread, none of the fee
+///           2. PoincareLens on it
+///           3. initialize the pool and seed hook-owned liquidity with SEED_USDC / SEED_WETH (exact
+///              approvals, exact minimums: a deposit landed between initialize and the seed makes the
+///              seed revert instead of joining at someone else's price)
+///           4. PoincareRouter on the PoolManager (never hookmate's Base router: finding F-2)
+///           5. PoincareDCA on that Lens and router, 6-decimal USDC minimums, optional KEEPER
+///           6. governance: the hook to a TimelockController (Safe sole proposer/canceller/executor,
+///              TIMELOCK_DELAY), the Safe as guardian, revenue to PROTOCOL_RECIPIENT; the DCA offered
+///              to the Safe (Ownable2Step: the Safe must call acceptOwnership, see MAINNET.md)
+///           7. PoincareLaunchFactory (unless DEPLOY_LAUNCH_FACTORY=false), handed to its own
+///              timelock in the same way, the Safe as guardian
+///         The deployer keeps no role anywhere; it holds the seed LP shares (locked 10 blocks).
+///
+///         Env (addresses checksummed or not; amounts in base units):
+///           required  CONFIRM_MAINNET=1, DEPLOYER, SAFE, SEED_USDC, SEED_WETH
+///                     (or ALLOW_UNSEEDED=1 and no seed: the first depositor then sets the price)
+///           optional  PROTOCOL_RECIPIENT (default SAFE), KEEPER (default none),
+///                     TIMELOCK_DELAY (seconds, default 2 days, at least 1 day),
+///                     MIN_SLICE_USDC (default 1 USDC), MIN_SLICE_WETH (default 0.0005 WETH),
+///                     DEPLOY_LAUNCH_FACTORY (default true), QUOTES (default WETH,USDC; native ETH
+///                     is always a quote)
+///
+///         Dry run against Base (simulation only; nothing is sent without --broadcast, and the
+///         deployer needs no key for it):
+///           CONFIRM_MAINNET=1 DEPLOYER=0x... SAFE=0x... SEED_USDC=... SEED_WETH=... \
+///           FOUNDRY_PROFILE=deploy forge script script/DeployPoincareBase.s.sol:DeployPoincareBase \
+///             --rpc-url $BASE_RPC
+///
+///         Writes deployments/base.json, base-router.json, base-dca.json and base-governance.json
+///         only when broadcasting (same layout as the unichain-sepolia files, plus the governance
+///         record), so script/DeployPoincareRouter.s.sol and DeployPoincareDCA.s.sol keep working
+///         with NETWORK=base.
+contract DeployPoincareBase is PoincareHookDeployer, PoincareLaunchFactoryDeployer {
+    using PoolIdLibrary for PoolKey;
+
+    uint24 internal constant FEE = LPFeeLibrary.DYNAMIC_FEE_FLAG;
+    int24 internal constant TICK_SPACING = 60;
+    int24 internal constant FULL_RANGE = 887220; // largest multiple of 60 inside the v4 tick range
+    uint256 internal constant DEFAULT_DELAY = 2 days;
+    uint256 internal constant MIN_DELAY = 1 days;
+    /// @dev Seed sanity band, USDC per WETH. Catches a decimals slip (18-decimal USDC amounts on a
+    ///      6-decimal token are off by 1e12), not a stale price.
+    uint256 internal constant MIN_SEED_PRICE = 500;
+    uint256 internal constant MAX_SEED_PRICE = 100_000;
+
+    struct Params {
+        address deployer;
+        address safe;
+        address recipient;
+        address keeper;
+        uint256 delay;
+        uint256 seedUsdc;
+        uint256 seedWeth;
+        uint256 minSliceUsdc;
+        uint256 minSliceWeth;
+        bool withFactory;
+        address[] quotes;
+    }
+
+    struct Result {
+        IPoolManager poolManager;
+        PoincareHook hook;
+        PoincareLens lens;
+        PoincareRouter router;
+        PoincareDCA dca;
+        TimelockController hookTimelock;
+        PoincareLaunchFactory factory;
+        TimelockController factoryTimelock;
+        PoolKey key;
+        uint256 minSlice0;
+        uint256 minSlice1;
+        uint256 deployBlock;
+    }
+
+    function run() external returns (Result memory r) {
+        Params memory p = readParams();
+        r = deploy(p);
+        _log(r, p);
+        if (vm.isContext(VmSafe.ForgeContext.ScriptBroadcast) || vm.isContext(VmSafe.ForgeContext.ScriptResume)) {
+            _persist(r, p);
+        } else {
+            console2.log("Not broadcasting: deployments/base*.json left untouched.");
+        }
+    }
+
+    /// @notice The deploy itself, from explicit inputs: checks, broadcast from `p.deployer`,
+    ///         read-back. `run` feeds it from env; tests call it directly.
+    function deploy(Params memory p) public returns (Result memory r) {
+        preflight(p);
+        vm.startBroadcast(p.deployer);
+        r = _deployAll(p);
+        vm.stopBroadcast();
+        verify(r, p);
+    }
+
+    // ------------------------------------------------------------------ inputs and guards
+
+    /// @notice Every input, from env. Stops on a wrong chain, a missing confirmation or a missing
+    ///         required value; `preflight` then checks the values against the chain.
+    function readParams() public view returns (Params memory p) {
+        require(block.chainid == BaseAddresses.CHAIN_ID, "DeployPoincareBase: Base mainnet (8453) only");
+        require(vm.envOr("CONFIRM_MAINNET", uint256(0)) == 1, "Base mainnet: set CONFIRM_MAINNET=1 to run");
+
+        p.deployer = vm.envOr("DEPLOYER", address(0));
+        require(p.deployer != address(0), "DEPLOYER is required (the broadcasting address)");
+        p.safe = vm.envOr("SAFE", address(0));
+        require(p.safe != address(0), "SAFE is required");
+
+        p.recipient = vm.envOr("PROTOCOL_RECIPIENT", p.safe);
+        p.keeper = vm.envOr("KEEPER", address(0));
+        p.delay = vm.envOr("TIMELOCK_DELAY", DEFAULT_DELAY);
+
+        p.seedUsdc = vm.envOr("SEED_USDC", uint256(0));
+        p.seedWeth = vm.envOr("SEED_WETH", uint256(0));
+        if (p.seedUsdc == 0 && p.seedWeth == 0) {
+            require(vm.envOr("ALLOW_UNSEEDED", uint256(0)) == 1, "SEED_USDC and SEED_WETH are required");
+        }
+
+        p.minSliceUsdc = vm.envOr("MIN_SLICE_USDC", 10 ** IERC20Metadata(BaseAddresses.USDC).decimals());
+        p.minSliceWeth = vm.envOr("MIN_SLICE_WETH", 10 ** IERC20Metadata(BaseAddresses.WETH).decimals() / 2000);
+
+        p.withFactory = vm.envOr("DEPLOY_LAUNCH_FACTORY", true);
+        address[] memory defaultQuotes = new address[](2);
+        (defaultQuotes[0], defaultQuotes[1]) = (BaseAddresses.WETH, BaseAddresses.USDC);
+        p.quotes = vm.envOr("QUOTES", ",", defaultQuotes);
+    }
+
+    /// @notice Read-only checks before the broadcast: the chain, the Safe, the inputs, the
+    ///         canonical contracts, and that the deployer can pay the seed.
+    function preflight(Params memory p) public view {
+        require(block.chainid == BaseAddresses.CHAIN_ID, "DeployPoincareBase: Base mainnet (8453) only");
+        require(p.deployer != address(0), "DEPLOYER is required (the broadcasting address)");
+        require(p.safe != address(0), "SAFE is required");
+        require(p.safe != p.deployer, "SAFE must not be the deployer");
+        require(p.safe.code.length > 0, "SAFE has no code on this chain");
+        (bool ok, bytes memory ret) = p.safe.staticcall(abi.encodeCall(ISafeLike.getThreshold, ()));
+        require(ok && ret.length == 32 && abi.decode(ret, (uint256)) > 0, "SAFE does not answer getThreshold()");
+        require(p.recipient != address(0), "PROTOCOL_RECIPIENT is zero");
+        require(p.delay >= MIN_DELAY, "TIMELOCK_DELAY below 1 day");
+        require(p.minSliceUsdc > 0 && p.minSliceWeth > 0, "DCA minimum slices must be positive");
+
+        require(BaseAddresses.POOL_MANAGER.code.length > 0, "no PoolManager at the Base address");
+        require(IERC20Metadata(BaseAddresses.USDC).decimals() == 6, "USDC is not 6 decimals");
+        require(IERC20Metadata(BaseAddresses.WETH).decimals() == 18, "WETH is not 18 decimals");
+        _checkSeed(p.seedUsdc, p.seedWeth);
+        require(IERC20Metadata(BaseAddresses.USDC).balanceOf(p.deployer) >= p.seedUsdc, "DEPLOYER: USDC below SEED_USDC");
+        require(IERC20Metadata(BaseAddresses.WETH).balanceOf(p.deployer) >= p.seedWeth, "DEPLOYER: WETH below SEED_WETH");
+    }
+
+    function _checkSeed(uint256 seedUsdc, uint256 seedWeth) internal pure {
+        if (seedUsdc == 0 && seedWeth == 0) return; // unseeded: readParams required ALLOW_UNSEEDED=1
+        require(seedUsdc > 0 && seedWeth > 0, "set both SEED_USDC and SEED_WETH, or neither");
+        // USDC per WETH from base units: USDC has 6 decimals, WETH 18 (checked above).
+        uint256 price = seedUsdc * 1e12 / seedWeth;
+        require(price >= MIN_SEED_PRICE && price <= MAX_SEED_PRICE, "seed price outside 500..100000 USDC/WETH");
+    }
+
+    // ------------------------------------------------------------------ deploy
+
+    function _deployAll(Params memory p) internal returns (Result memory r) {
+        r.poolManager = IPoolManager(BaseAddresses.POOL_MANAGER);
+        r.deployBlock = block.number;
+
+        // ERC-20 WETH, not native ETH: the app, the SDK and PoincareDCA model the pool as two
+        // ERC-20s (frontend/src/config/contracts.ts: usdc + weth 0x4200..0006). v4 sorts by address.
+        (Currency c0, Currency c1) = BaseAddresses.WETH < BaseAddresses.USDC
+            ? (Currency.wrap(BaseAddresses.WETH), Currency.wrap(BaseAddresses.USDC))
+            : (Currency.wrap(BaseAddresses.USDC), Currency.wrap(BaseAddresses.WETH));
+        r.key = PoolKey(c0, c1, FEE, TICK_SPACING, IHooks(address(0)));
+
+        // The deployer initializes and owns the hook until the handover below, in this run.
+        r.hook = _deployHookFor(r.poolManager, r.key, p.deployer, p.deployer);
+        r.lens = new PoincareLens(r.hook);
+        r.hook.setProtocolShares(PROTOCOL_SPREAD_SHARE_BPS, PROTOCOL_FEE_SHARE_BPS);
+
+        // The curve prices off reserves, not slot0: the starting sqrtPrice is cosmetic (as on testnet).
+        r.key.hooks = IHooks(r.hook);
+        r.poolManager.initialize(r.key, Constants.SQRT_PRICE_1_1);
+        require(
+            PoolId.unwrap(r.hook.poolKey().toId()) == PoolId.unwrap(r.hook.expectedPoolId()), "hook bound to wrong pool"
+        );
+        if (p.seedUsdc > 0) _seed(r, p);
+
+        r.router = new PoincareRouter(r.poolManager);
+        (r.minSlice0, r.minSlice1) = Currency.unwrap(c0) == BaseAddresses.USDC
+            ? (p.minSliceUsdc, p.minSliceWeth)
+            : (p.minSliceWeth, p.minSliceUsdc);
+        r.dca = new PoincareDCA(r.lens, IUniswapV4Router04(payable(address(r.router))), p.deployer, r.minSlice0, r.minSlice1);
+        if (p.keeper != address(0)) r.dca.setKeeper(p.keeper, true);
+
+        r.hookTimelock = _handOver(r.hook, r.dca, p.safe, p.recipient, p.delay, p.deployer);
+        if (p.withFactory) {
+            (r.factory, r.factoryTimelock) =
+                _deployFactory(r.poolManager, p.safe, p.quotes, p.recipient, p.delay, p.deployer);
+        }
+    }
+
+    /// @dev Exact approvals and exact minimums, amounts in the pool's sorted order.
+    function _seed(Result memory r, Params memory p) internal {
+        bool usdcIs0 = Currency.unwrap(r.key.currency0) == BaseAddresses.USDC;
+        (uint256 amt0, uint256 amt1) = usdcIs0 ? (p.seedUsdc, p.seedWeth) : (p.seedWeth, p.seedUsdc);
+        IERC20Metadata(BaseAddresses.USDC).approve(address(r.hook), p.seedUsdc);
+        IERC20Metadata(BaseAddresses.WETH).approve(address(r.hook), p.seedWeth);
+        r.hook.addLiquidity(
+            BaseCustomAccounting.AddLiquidityParams(
+                amt0, amt1, amt0, amt1, block.timestamp + 1 hours, -FULL_RANGE, FULL_RANGE, bytes32(0)
+            )
+        );
+    }
+
+    // ------------------------------------------------------------------ read-back
+
+    /// @notice The end state, read back after the broadcast; a mismatch fails the run.
+    function verify(Result memory r, Params memory p) public view {
+        uint160 hookBits = uint160(address(r.hook)) & Hooks.ALL_HOOK_MASK;
+        require(hookBits == HOOK_FLAGS, "hook address flags");
+        require(address(r.hook.poolManager()) == address(r.poolManager), "hook PoolManager");
+        require(address(r.lens.hook()) == address(r.hook), "lens hook");
+        require(address(r.router.poolManager()) == address(r.poolManager), "router PoolManager");
+        require(address(r.dca.router()) == address(r.router), "DCA router");
+        require(address(r.dca.router()) != BaseAddresses.HOOKMATE_V4_ROUTER_DO_NOT_USE, "DCA on hookmate router");
+        require(address(r.dca.lens()) == address(r.lens), "DCA lens");
+
+        require(r.hook.owner() == address(r.hookTimelock), "hook owner");
+        require(r.hook.pendingOwner() == address(0), "hook pending owner");
+        require(r.hook.guardian() == p.safe, "hook guardian");
+        require(r.hook.protocolRecipient() == p.recipient, "hook recipient");
+        require(r.hookTimelock.getMinDelay() == p.delay, "hook timelock delay");
+        _checkTimelock(r.hookTimelock, p);
+
+        require(r.dca.owner() == p.deployer && r.dca.pendingOwner() == p.safe, "DCA must be offered to the Safe");
+        if (p.keeper != address(0)) require(r.dca.isKeeper(p.keeper), "DCA keeper");
+
+        if (p.withFactory) {
+            require(r.factory.owner() == address(r.factoryTimelock), "factory owner");
+            require(r.factory.guardian() == p.safe, "factory guardian");
+            require(r.factoryTimelock.getMinDelay() == p.delay, "factory timelock delay");
+            _checkTimelock(r.factoryTimelock, p);
+        }
+    }
+
+    function _checkTimelock(TimelockController t, Params memory p) internal view {
+        bytes32[3] memory roles = [t.PROPOSER_ROLE(), t.CANCELLER_ROLE(), t.EXECUTOR_ROLE()];
+        for (uint256 i; i < 3; ++i) {
+            require(t.hasRole(roles[i], p.safe), "timelock: Safe role");
+            require(!t.hasRole(roles[i], p.deployer), "timelock: deployer kept a role");
+        }
+        require(!t.hasRole(t.DEFAULT_ADMIN_ROLE(), p.deployer), "timelock: deployer is admin");
+        require(!t.hasRole(t.DEFAULT_ADMIN_ROLE(), p.safe), "timelock: Safe is admin");
+    }
+
+    // ------------------------------------------------------------------ output
+
+    function _log(Result memory r, Params memory p) internal pure {
+        console2.log("PoolManager       ", address(r.poolManager));
+        console2.log("PoincareHook      ", address(r.hook));
+        console2.log("PoincareLens      ", address(r.lens));
+        console2.log("PoincareRouter    ", address(r.router));
+        console2.log("PoincareDCA       ", address(r.dca));
+        console2.log("hook timelock     ", address(r.hookTimelock));
+        console2.log("launch factory    ", address(r.factory));
+        console2.log("factory timelock  ", address(r.factoryTimelock));
+        console2.log("currency0         ", Currency.unwrap(r.key.currency0));
+        console2.log("currency1         ", Currency.unwrap(r.key.currency1));
+        console2.log("Safe (guardian)   ", p.safe);
+        console2.log("revenue recipient ", p.recipient);
+        console2.log("NEXT: the Safe calls PoincareDCA.acceptOwnership() (deployments/safe/, MAINNET.md)");
+    }
+
+    function _persist(Result memory r, Params memory p) internal {
+        string memory o = "base";
+        vm.serializeUint(o, "chainId", block.chainid);
+        vm.serializeAddress(o, "poolManager", address(r.poolManager));
+        vm.serializeAddress(o, "poincareHook", address(r.hook));
+        vm.serializeAddress(o, "poincareLens", address(r.lens));
+        vm.serializeAddress(o, "faucet", address(0)); // no faucet on mainnet; key kept for the layout
+        vm.serializeAddress(o, "weth", BaseAddresses.WETH);
+        vm.serializeAddress(o, "usdc", BaseAddresses.USDC);
+        vm.serializeAddress(o, "currency0", Currency.unwrap(r.key.currency0));
+        vm.serializeAddress(o, "currency1", Currency.unwrap(r.key.currency1));
+        vm.serializeUint(o, "tickSpacing", uint256(uint24(TICK_SPACING)));
+        vm.serializeUint(o, "fee", uint256(FEE));
+        vm.writeJson(vm.serializeUint(o, "deployBlock", r.deployBlock), "./deployments/base.json");
+
+        o = "base-router";
+        vm.serializeUint(o, "chainId", block.chainid);
+        vm.serializeAddress(o, "poolManager", address(r.poolManager));
+        vm.serializeAddress(o, "router", address(r.router));
+        vm.writeJson(vm.serializeUint(o, "deployBlock", r.deployBlock), "./deployments/base-router.json");
+
+        o = "base-dca";
+        vm.serializeUint(o, "chainId", block.chainid);
+        vm.serializeAddress(o, "poincareDCA", address(r.dca));
+        vm.serializeAddress(o, "poincareLens", address(r.lens));
+        vm.serializeAddress(o, "poincareHook", address(r.hook));
+        vm.serializeAddress(o, "router", address(r.router));
+        vm.serializeAddress(o, "owner", p.deployer);
+        vm.serializeAddress(o, "pendingOwner", p.safe);
+        vm.serializeAddress(o, "keeper", p.keeper);
+        vm.serializeUint(o, "minSlice0", r.minSlice0);
+        vm.serializeUint(o, "minSlice1", r.minSlice1);
+        vm.writeJson(vm.serializeUint(o, "deployBlock", r.deployBlock), "./deployments/base-dca.json");
+
+        o = "base-governance";
+        vm.serializeUint(o, "chainId", block.chainid);
+        vm.serializeAddress(o, "safe", p.safe);
+        vm.serializeAddress(o, "protocolRecipient", p.recipient);
+        vm.serializeAddress(o, "hookTimelock", address(r.hookTimelock));
+        vm.serializeAddress(o, "launchFactory", address(r.factory));
+        vm.serializeAddress(o, "factoryTimelock", address(r.factoryTimelock));
+        vm.serializeUint(o, "timelockDelay", p.delay);
+        vm.writeJson(vm.serializeUint(o, "deployBlock", r.deployBlock), "./deployments/base-governance.json");
+    }
+}
