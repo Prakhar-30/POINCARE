@@ -2,3 +2,9 @@ packages:
   - sdk
   - mcp
   - api
+minimumReleaseAge: 10080
+blockExoticSubdeps: true
+overrides:
+  "ws@>=8 <8.23.4": "8.23.4"
+  "cross-spawn@>=7 <7.1.2": "7.1.2"
+  "hono@>=4 <4.13.28": "4.13.28"

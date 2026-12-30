@@ -3,6 +3,7 @@ import { type AlertsConfig, type Destination, HELP, UsageError, describeDestinat
 import { deliver } from "./deliver.js";
 import { type Alert, type AlertPayload, type RegimeSnapshot, alertPayload, alertsBetween, currentAlerts, parseSnapshot, serializeSnapshot, toSnapshot } from "../alerts.js";
 import { createPoincareClient } from "../client.js";
+import { assertChain } from "../dcaClient.js";
 
 /**
  * poincare-alerts: watch the Poincaré pool and send an alert when its trend regime changes.
@@ -53,12 +54,13 @@ async function send(cfg: AlertsConfig, alerts: Alert[], chainId: number): Promis
 }
 
 async function runOnce(cfg: AlertsConfig): Promise<number> {
-  const poincare = createPoincareClient({ rpcUrl: cfg.rpcUrl });
+  const poincare = createPoincareClient({ deployment: cfg.deployment, rpcUrl: cfg.rpcUrl });
   let reading;
   try {
+    await assertChain(poincare.publicClient, cfg.deployment);
     reading = await poincare.regime();
   } catch (e) {
-    throw new PoolReadError(rpcFailure(e, cfg.rpcUrl));
+    throw new PoolReadError(rpcFailure(e, cfg.rpcUrl, cfg.deployment));
   }
   const next = toSnapshot(reading);
   let prev: RegimeSnapshot | null = null;
@@ -69,7 +71,7 @@ async function runOnce(cfg: AlertsConfig): Promise<number> {
     } catch (e: any) {
       if (e?.code !== "ENOENT") throw e;
     }
-    prev = parseSnapshot(text);
+    prev = parseSnapshot(text, cfg.deployment.chainId);
     if (text && !prev) warn(`ignoring ${cfg.statePath}: not a state file this version can read; starting a new baseline`);
   }
   if (prev && next.blockNumber < prev.blockNumber) {
@@ -88,14 +90,14 @@ async function runOnce(cfg: AlertsConfig): Promise<number> {
   const hold = failed.some((f) => f.retryable);
   if (cfg.statePath && !cfg.dryRun && !hold) {
     const tmp = `${cfg.statePath}.tmp`;
-    await writeFile(tmp, serializeSnapshot(next));
+    await writeFile(tmp, serializeSnapshot(next, cfg.deployment.chainId));
     await rename(tmp, cfg.statePath);
   }
   return failed.length ? 1 : 0;
 }
 
 async function watch(cfg: AlertsConfig): Promise<number> {
-  const poincare = createPoincareClient({ rpcUrl: cfg.rpcUrl });
+  const poincare = createPoincareClient({ deployment: cfg.deployment, rpcUrl: cfg.rpcUrl });
   const chainId = poincare.deployment.chainId;
   let stopped = false;
   const stop = () => {
@@ -106,7 +108,7 @@ async function watch(cfg: AlertsConfig): Promise<number> {
   process.once("SIGTERM", stop);
 
   const targets = cfg.dryRun ? "printing only (--dry-run)" : cfg.destinations.map(describeDestination).join(", ");
-  log(`watching the Poincaré pool every ${cfg.intervalSec}s; alerts go to ${targets}`);
+  log(`watching the Poincaré pool on ${cfg.deployment.name} every ${cfg.intervalSec}s; alerts go to ${targets}`);
 
   let prev: RegimeSnapshot | null = null;
   let failures = 0;
@@ -121,6 +123,7 @@ async function watch(cfg: AlertsConfig): Promise<number> {
       pending = pending.slice(-MAX_PENDING);
     }
   };
+  let chainChecked = false;
   while (!stopped) {
     if (pending.length && Date.now() - lastRetry >= RETRY_PENDING_MS) {
       lastRetry = Date.now();
@@ -130,6 +133,8 @@ async function watch(cfg: AlertsConfig): Promise<number> {
       queue(await deliverAll(cfg, again));
     }
     try {
+      if (!chainChecked) await assertChain(poincare.publicClient, cfg.deployment);
+      chainChecked = true;
       const r = await poincare.regime();
       failures = 0;
       if (!prev || r.blockNumber > prev.blockNumber) {
@@ -146,7 +151,7 @@ async function watch(cfg: AlertsConfig): Promise<number> {
     } catch (e) {
       failures++;
       // Back off on a failing RPC, up to a minute, and keep going.
-      if (failures === 1 || failures % 10 === 0) warn(`${rpcFailure(e, cfg.rpcUrl)} Retrying.`);
+      if (failures === 1 || failures % 10 === 0) warn(`${rpcFailure(e, cfg.rpcUrl, cfg.deployment)} Retrying.`);
     }
     const waitMs = Math.min(cfg.intervalSec * 1000 * 2 ** Math.min(failures, 4), 60_000);
     for (let waited = 0; waited < waitMs && !stopped; waited += 250) await new Promise((res) => setTimeout(res, 250));

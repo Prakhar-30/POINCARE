@@ -1745,10 +1745,16 @@ declare const liquidityAbi: readonly [{
     }];
 }];
 
+/** The networks Poincaré runs on. */
+type NetworkName = "base" | "unichain-sepolia";
 /** Every address the SDK needs for one Poincaré deployment. */
 type PoincareDeployment = {
     chainId: number;
+    /** True where the tokens are worthless test tokens. */
+    testnet?: boolean;
     name: string;
+    /** Milliseconds between blocks. */
+    blockMs: number;
     rpcUrl: string;
     explorer: string;
     poolManager: Address;
@@ -1783,19 +1789,38 @@ type PoincareDeployment = {
         weth: bigint;
     };
 };
-/**
- * Base (chain 8453) is not listed yet. When it is, `router` is a PoincareRouter deployed with
- * script/DeployPoincareRouter.s.sol (deployments/base-router.json), never the hookmate table's
- * Base V4Router: router: "deploy PoincareRouter" (address not set yet).
- */
+/** The contracts script/DeployPoincareBase.s.sol deploys, from deployments/base*.json. */
+type BaseContracts = {
+    hook: Address;
+    lens: Address;
+    /** PoincareRouter, never hookmate's Base V4Router (0x15c4…1DEE, finding F-2). */
+    router: Address;
+    deployBlock: bigint;
+    dca?: Address;
+    dcaDeployBlock?: bigint;
+    dcaMinSlice?: {
+        usdc: bigint;
+        weth: bigint;
+    };
+};
+/** A Base (chain 8453) deployment: Base's own USDC, WETH and PoolManager plus the given contracts. */
+declare function baseDeployment(c: BaseContracts): PoincareDeployment;
+/** Poincaré on Base. Undefined until launch day, when script/set-base-addresses.mjs fills it in. */
+declare const BASE: PoincareDeployment | undefined;
 /** The live testnet pool (deployments/unichain-sepolia.json). */
 declare const UNICHAIN_SEPOLIA: PoincareDeployment;
+/** The deployment of a named network; throws on an unknown name or a network with no contracts yet. */
+declare function deploymentOf(network: string): PoincareDeployment;
 /** A deployment with the DCA periphery address filled in (e.g. from unichain-sepolia-dca.json). */
 declare function withDca(dep: PoincareDeployment, dca: Address, dcaDeployBlock?: bigint): PoincareDeployment;
 declare class DcaNotDeployedError extends Error {
     constructor(chain: string);
 }
 declare function requireDca(dep: PoincareDeployment): Address;
+
+/** One short line about an error that is safe to log or return: viem puts the full RPC URL, API key
+ *  included, in its error text, and an RPC's own error body can say anything. */
+declare function safeErrorText(e: unknown): string;
 
 declare const WAD: bigint;
 declare const BPS = 10000n;
@@ -2297,6 +2322,7 @@ declare const DCA_GAS: {
 };
 /** An unsigned transaction: send it from any wallet. */
 type TxRequest = {
+    chainId: number;
     to: Address;
     data: Hex;
     value: bigint;
@@ -2314,7 +2340,8 @@ type SlicePreview = {
     nextSlotAt: bigint;
 };
 declare function getOrder(client: PublicClient, dep: PoincareDeployment, id: bigint): Promise<DcaOrder | null>;
-declare function getOrdersOf(client: PublicClient, dep: PoincareDeployment, owner: Address): Promise<DcaOrder[]>;
+declare function getOrderIdsOf(client: PublicClient, dep: PoincareDeployment, owner: Address): Promise<readonly bigint[]>;
+declare function getOrdersOf(client: PublicClient, dep: PoincareDeployment, owner: Address, limit?: number): Promise<DcaOrder[]>;
 /** Every open order id, paging through openOrders. */
 declare function getOpenOrderIds(client: PublicClient, dep: PoincareDeployment, pageSize?: bigint): Promise<bigint[]>;
 /** The contract's own verdict on the next slice (spread, trend, limit, schedule). */
@@ -2350,10 +2377,17 @@ declare class TxRevertedError extends Error {
     readonly hash: Hash;
     constructor(hash: Hash);
 }
-/** Send one TxRequest with its explicit gas, wait for it, and fail loudly on a revert. */
+/** Refuse an RPC that serves another chain: its answers would be about someone else's contracts. */
+declare function assertChain(client: PublicClient, dep: PoincareDeployment): Promise<void>;
+declare class WrongChainError extends Error {
+    constructor(expected: number, actual: number | undefined);
+}
+/** Send one TxRequest with its explicit gas, wait for it, and fail loudly on a revert. Signs only
+ *  for the chain the transaction was built for. */
 declare function sendTx(wallet: WalletClient, client: PublicClient, tx: TxRequest, opts?: {
     account?: Account | Address;
     chain?: Chain;
+    timeoutMs?: number;
 }): Promise<TransactionReceipt>;
 /** The order id from a createOrder receipt. */
 declare function orderIdFromReceipt(dep: PoincareDeployment, receipt: TransactionReceipt): bigint;
@@ -2367,7 +2401,7 @@ declare const SWAP_GAS: {
 declare const MAX_SWAP_SLIPPAGE_BPS = 1000;
 declare const DEFAULT_SWAP_SLIPPAGE_BPS = 50;
 /** How long the signed swap stays valid. Kept short so a stale transaction cannot be replayed later. */
-declare const DEFAULT_SWAP_DEADLINE_SEC = 1200;
+declare const DEFAULT_SWAP_DEADLINE_SEC = 600;
 declare const MAX_SWAP_DEADLINE_SEC = 3600;
 type PoolKey = {
     currency0: Address;
@@ -2384,7 +2418,7 @@ type SwapOptions = {
     slippageBps?: number;
     /** Who receives the output. Defaults to the sender; anything else is flagged in `warnings`. */
     recipient?: Address;
-    /** Seconds the swap stays valid. Default 1200, at most 3600. */
+    /** Seconds the swap stays valid. Default 600, at most 3600. */
     deadlineSec?: number;
     /** Unix seconds "now" (tests). */
     now?: number;
@@ -2581,9 +2615,9 @@ type Alert = {
 };
 declare function toSnapshot(r: Regime): RegimeSnapshot;
 /** Snapshot -> JSON for a state file (blockNumber as a string). */
-declare function serializeSnapshot(s: RegimeSnapshot): string;
-/** A state file back into a snapshot; null when it is missing, from another version, or malformed. */
-declare function parseSnapshot(text: string | null | undefined): RegimeSnapshot | null;
+declare function serializeSnapshot(s: RegimeSnapshot, chainId: number): string;
+/** A state file back into a snapshot; null when it is missing, from another version or chain, or malformed. */
+declare function parseSnapshot(text: string | null | undefined, chainId: number): RegimeSnapshot | null;
 /**
  * The alerts between two readings. With no previous reading there is nothing to compare, so this
  * returns none: the first reading is a baseline (use `currentAlerts` to report the state as it is).
@@ -4532,7 +4566,9 @@ declare function createPoincareClient(opts?: PoincareClientOptions): {
     };
     dca: {
         order: (id: bigint) => Promise<DcaOrder | null>;
-        ordersOf: (address: Address) => Promise<DcaOrder[]>;
+        /** An address's orders, oldest first; `limit` keeps only the newest ones. */
+        ordersOf: (address: Address, limit?: number) => Promise<DcaOrder[]>;
+        orderCountOf: (address: Address) => Promise<number>;
         openOrderIds: () => Promise<bigint[]>;
         preview: (id: bigint) => Promise<SlicePreview>;
         /** Pure: no auto limit unless `input` carries `referencePrice` (see withReferencePrice). */
@@ -4562,4 +4598,4 @@ declare function createPoincareClient(opts?: PoincareClientOptions): {
 };
 type PoincareClient = ReturnType<typeof createPoincareClient>;
 
-export { ALERT_EVENTS, type AddLiquidityPlan, type Alert, type AlertEvent, type AlertPayload, type AlertRules, type AlertType, BPS, DCA_GAS, DCA_STATUS, DCA_STATUS_TEXT, DEFAULT_ALERT_EVENTS, DEFAULT_LIMIT_TOLERANCE_BPS, DEFAULT_MAX_SPREAD_BPS, DEFAULT_SWAP_DEADLINE_SEC, DEFAULT_SWAP_SLIPPAGE_BPS, type DcaEditInput, type DcaEditParams, DcaNotDeployedError, type DcaOrder, type DcaOrderInput, type DcaOrderParams, DcaParamError, type DcaStatus, type DetectorSample, FREQUENCIES, FREQUENCY_LABEL, type Frequency, type HookTrend, LEG_SYMBOL, LP_GAS, type Leg, type Legs, type LpOptions, LpParamError, MAX_MIN_PRICE_WAD, MAX_SLICES, MAX_SWAP_DEADLINE_SEC, MAX_SWAP_SLIPPAGE_BPS, MIN_INTERVAL, type MarketTrend, PROTECTIONS, PROTECTION_TEXT, type PoincareClient, type PoincareClientOptions, type PoincareDeployment, type PoolKey, type PoolTokens, type Position, type Protection, type Quote, type Regime, type RegimeDiffInput, type RegimeEvent, type RegimeLevel, type RegimeSnapshot, type RemoveLiquidityPlan, SHARE_DECIMALS, SWAP_GAS, type Side, type SlicePlan, type SlicePreview, type SwapOptions, SwapParamError, type SwapPlan, type TrendOnset, type TxRequest, TxRevertedError, UNICHAIN_SEPOLIA, WAD, alertPayload, alertsBetween, allowanceFor, autoLimitPrice, buildApproveTx, buildCancelTx, buildCloseExpiredTx, buildCreateOrderTx, buildEditParams, buildEditTx, buildExecuteSliceTx, buildOrderParams, buildPauseTx, buildResumeTx, buildSwapApproveTx, buildSwapTx, chainOf, classify, createPoincareClient, currentAlerts, dcaAbi, decimalToWad, depositTaken, describeLeg, diffRegime, erc20Abi, formatAmount, formatLeg, fromPair, fromWad, getOpenOrderIds, getOrder, getOrdersOf, hookAbi, inputLeg, isUnprotectedAcrossBlocks, lensAbi, limitToMinPriceWad, liquidityAbi, marketPrice, marketTrend, minOutFor, minPriceWadToLimit, orderIdFromReceipt, outputLeg, parseLeg, parseSnapshot, planAddLiquidity, planCreateOrder, planRemoveLiquidity, planSlice, planSliceQuoted, planSwap, previewSlice, progressOf, quoteExactInput, readPoolKey, readPosition, readRegime, recurringOrder, regimeHistory, requireDca, routerAbi, sendTx, serializeSnapshot, sideToZeroForOne, sliceAmount, slotInfo, spentOf, statusOf, swapTokens, toAmount, toDcaOrder, toPair, toRegime, toSnapshot, trendOnsets, twapOrder, twapSlices, unitsOf, usdcIsToken0, usdcPerWeth, validateOrderParams, wadToBpsUp, wadToDecimal, watchRegime, wethInUsdc, withDca, withReferencePrice, withTrendSide, withdrawalOut, zeroForOneToSide };
+export { ALERT_EVENTS, type AddLiquidityPlan, type Alert, type AlertEvent, type AlertPayload, type AlertRules, type AlertType, BASE, BPS, type BaseContracts, DCA_GAS, DCA_STATUS, DCA_STATUS_TEXT, DEFAULT_ALERT_EVENTS, DEFAULT_LIMIT_TOLERANCE_BPS, DEFAULT_MAX_SPREAD_BPS, DEFAULT_SWAP_DEADLINE_SEC, DEFAULT_SWAP_SLIPPAGE_BPS, type DcaEditInput, type DcaEditParams, DcaNotDeployedError, type DcaOrder, type DcaOrderInput, type DcaOrderParams, DcaParamError, type DcaStatus, type DetectorSample, FREQUENCIES, FREQUENCY_LABEL, type Frequency, type HookTrend, LEG_SYMBOL, LP_GAS, type Leg, type Legs, type LpOptions, LpParamError, MAX_MIN_PRICE_WAD, MAX_SLICES, MAX_SWAP_DEADLINE_SEC, MAX_SWAP_SLIPPAGE_BPS, MIN_INTERVAL, type MarketTrend, type NetworkName, PROTECTIONS, PROTECTION_TEXT, type PoincareClient, type PoincareClientOptions, type PoincareDeployment, type PoolKey, type PoolTokens, type Position, type Protection, type Quote, type Regime, type RegimeDiffInput, type RegimeEvent, type RegimeLevel, type RegimeSnapshot, type RemoveLiquidityPlan, SHARE_DECIMALS, SWAP_GAS, type Side, type SlicePlan, type SlicePreview, type SwapOptions, SwapParamError, type SwapPlan, type TrendOnset, type TxRequest, TxRevertedError, UNICHAIN_SEPOLIA, WAD, WrongChainError, alertPayload, alertsBetween, allowanceFor, assertChain, autoLimitPrice, baseDeployment, buildApproveTx, buildCancelTx, buildCloseExpiredTx, buildCreateOrderTx, buildEditParams, buildEditTx, buildExecuteSliceTx, buildOrderParams, buildPauseTx, buildResumeTx, buildSwapApproveTx, buildSwapTx, chainOf, classify, createPoincareClient, currentAlerts, dcaAbi, decimalToWad, deploymentOf, depositTaken, describeLeg, diffRegime, erc20Abi, formatAmount, formatLeg, fromPair, fromWad, getOpenOrderIds, getOrder, getOrderIdsOf, getOrdersOf, hookAbi, inputLeg, isUnprotectedAcrossBlocks, lensAbi, limitToMinPriceWad, liquidityAbi, marketPrice, marketTrend, minOutFor, minPriceWadToLimit, orderIdFromReceipt, outputLeg, parseLeg, parseSnapshot, planAddLiquidity, planCreateOrder, planRemoveLiquidity, planSlice, planSliceQuoted, planSwap, previewSlice, progressOf, quoteExactInput, readPoolKey, readPosition, readRegime, recurringOrder, regimeHistory, requireDca, routerAbi, safeErrorText, sendTx, serializeSnapshot, sideToZeroForOne, sliceAmount, slotInfo, spentOf, statusOf, swapTokens, toAmount, toDcaOrder, toPair, toRegime, toSnapshot, trendOnsets, twapOrder, twapSlices, unitsOf, usdcIsToken0, usdcPerWeth, validateOrderParams, wadToBpsUp, wadToDecimal, watchRegime, wethInUsdc, withDca, withReferencePrice, withTrendSide, withdrawalOut, zeroForOneToSide };

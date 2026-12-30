@@ -2056,9 +2056,35 @@ var liquidityAbi = [
 
 // src/deployments.ts
 import { getAddress } from "viem";
+var HOOKMATE_BASE_ROUTER = getAddress("0x15c40591096E938FE2A62515A7f4B8f4349D1DEE");
+function baseDeployment(c) {
+  const router = getAddress(c.router);
+  if (router === HOOKMATE_BASE_ROUTER) throw new Error("the Base router must be PoincareRouter, not hookmate's V4Router");
+  return {
+    chainId: 8453,
+    name: "Base",
+    blockMs: 200,
+    rpcUrl: "https://mainnet.base.org",
+    explorer: "https://basescan.org",
+    poolManager: getAddress("0x498581fF718922c3f8e6A244956aF099B2652b2b"),
+    usdc: getAddress("0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"),
+    weth: getAddress("0x4200000000000000000000000000000000000006"),
+    decimals: { usdc: 6, weth: 18 },
+    hook: getAddress(c.hook),
+    lens: getAddress(c.lens),
+    router,
+    deployBlock: c.deployBlock,
+    dca: c.dca && getAddress(c.dca),
+    dcaDeployBlock: c.dcaDeployBlock,
+    dcaMinSlice: c.dcaMinSlice
+  };
+}
+var BASE = void 0;
 var UNICHAIN_SEPOLIA = {
   chainId: 1301,
+  testnet: true,
   name: "Unichain Sepolia",
+  blockMs: 1e3,
   rpcUrl: "https://sepolia.unichain.org",
   explorer: "https://sepolia.uniscan.xyz",
   poolManager: getAddress("0x00B036B58a818B1BC34d502D3fE730Db729e62AC"),
@@ -2080,6 +2106,13 @@ var UNICHAIN_SEPOLIA = {
   dcaDeployBlock: 70529689n,
   dcaMinSlice: { usdc: 10n ** 18n, weth: 5n * 10n ** 14n }
 };
+function deploymentOf(network) {
+  const all = { base: BASE, "unichain-sepolia": UNICHAIN_SEPOLIA };
+  if (!Object.hasOwn(all, network)) throw new Error(`unknown network "${network}": use ${Object.keys(all).join(" or ")}`);
+  const dep = all[network];
+  if (!dep) throw new Error(`Poincar\xE9 is not deployed on ${network} yet`);
+  return dep;
+}
 function withDca(dep, dca, dcaDeployBlock) {
   return { ...dep, dca: getAddress(dca), dcaDeployBlock };
 }
@@ -2092,6 +2125,13 @@ var DcaNotDeployedError = class extends Error {
 function requireDca(dep) {
   if (!dep.dca) throw new DcaNotDeployedError(dep.name);
   return dep.dca;
+}
+
+// src/errors.ts
+function safeErrorText(e) {
+  if (!(e instanceof Error)) return "unknown error";
+  const text = "shortMessage" in e && typeof e.shortMessage === "string" ? e.shortMessage : e.message;
+  return text.split("\n")[0].replace(/\b(?:https?|wss?):\/\/\S+/gi, "[url]").slice(0, 200);
 }
 
 // src/units.ts
@@ -2327,7 +2367,7 @@ import { encodeFunctionData, getAddress as getAddress2, isAddress, maxUint256, z
 var SWAP_GAS = { approve: 80000n, swap: 3000000n };
 var MAX_SWAP_SLIPPAGE_BPS = 1e3;
 var DEFAULT_SWAP_SLIPPAGE_BPS = 50;
-var DEFAULT_SWAP_DEADLINE_SEC = 1200;
+var DEFAULT_SWAP_DEADLINE_SEC = 600;
 var MAX_SWAP_DEADLINE_SEC = 3600;
 var SwapParamError = class extends Error {
   constructor(message) {
@@ -2337,6 +2377,11 @@ var SwapParamError = class extends Error {
 };
 async function readPoolKey(client, dep) {
   const k = await client.readContract({ address: dep.hook, abi: hookAbi, functionName: "poolKey" });
+  const same = (a, b) => a.toLowerCase() === b.toLowerCase();
+  const tokens = [k.currency0, k.currency1];
+  if (!same(k.hooks, dep.hook) || ![dep.usdc, dep.weth].every((t) => tokens.some((c) => same(c, t)))) {
+    throw new Error("the RPC returned a pool that is not Poincar\xE9's");
+  }
   return { currency0: k.currency0, currency1: k.currency1, fee: Number(k.fee), tickSpacing: Number(k.tickSpacing), hooks: k.hooks };
 }
 function swapTokens(dep, side) {
@@ -2348,6 +2393,7 @@ function minOutFor(amountOut, slippageBps) {
 function buildSwapApproveTx(dep, side, amount) {
   const { tokenIn } = swapTokens(dep, side);
   return {
+    chainId: dep.chainId,
     to: tokenIn,
     data: encodeFunctionData({ abi: erc20Abi, functionName: "approve", args: [dep.router, amount] }),
     value: 0n,
@@ -2357,6 +2403,7 @@ function buildSwapApproveTx(dep, side, amount) {
 }
 function buildSwapTx(dep, key, p) {
   return {
+    chainId: dep.chainId,
     to: dep.router,
     data: encodeFunctionData({
       abi: routerAbi,
@@ -2508,6 +2555,7 @@ async function planAddLiquidity(client, dep, from, amount, opts = {}) {
   for (const [token, sym, need, have] of [[dep.usdc, "USDC", usdc, alUsdc], [dep.weth, "WETH", weth, alWeth]]) {
     if (have < need) {
       transactions.push({
+        chainId: dep.chainId,
         to: token,
         data: encodeFunctionData2({ abi: erc20Abi, functionName: "approve", args: [dep.hook, need] }),
         value: 0n,
@@ -2520,6 +2568,7 @@ async function planAddLiquidity(client, dep, from, amount, opts = {}) {
   const wethMin = minOutFor(weth, slippageBps);
   const [amount0Min, amount1Min] = toPair(dep, { usdc: usdcMin, weth: wethMin });
   transactions.push({
+    chainId: dep.chainId,
     to: dep.hook,
     data: encodeFunctionData2({
       abi: liquidityAbi,
@@ -2565,6 +2614,7 @@ async function planRemoveLiquidity(client, dep, from, amount, opts = {}) {
     deadline,
     warnings: [],
     transactions: [{
+      chainId: dep.chainId,
       to: dep.hook,
       data: encodeFunctionData2({
         abi: liquidityAbi,
@@ -2593,13 +2643,13 @@ function toSnapshot(r) {
     spread: { buy: r.spread.buy, sell: r.spread.sell }
   };
 }
-var SNAPSHOT_VERSION = 1;
-function serializeSnapshot(s) {
-  return JSON.stringify({ version: SNAPSHOT_VERSION, ...s, blockNumber: s.blockNumber.toString() }, null, 2) + "\n";
+var SNAPSHOT_VERSION = 2;
+function serializeSnapshot(s, chainId) {
+  return JSON.stringify({ version: SNAPSHOT_VERSION, chainId, ...s, blockNumber: s.blockNumber.toString() }, null, 2) + "\n";
 }
 var isNum = (v) => typeof v === "number" && Number.isFinite(v);
 var isSide = (v) => v === null || v === "buy" || v === "sell";
-function parseSnapshot(text) {
+function parseSnapshot(text, chainId) {
   if (!text) return null;
   let o;
   try {
@@ -2607,7 +2657,7 @@ function parseSnapshot(text) {
   } catch {
     return null;
   }
-  if (!o || o.version !== SNAPSHOT_VERSION) return null;
+  if (!o || o.version !== SNAPSHOT_VERSION || o.chainId !== chainId) return null;
   if (typeof o.blockNumber !== "string" || !/^\d+$/.test(o.blockNumber)) return null;
   if (!isNum(o.price) || !["up", "down", "none"].includes(o.trend) || !["calm", "building", "engaged"].includes(o.level)) return null;
   if (typeof o.gated !== "boolean" || !isSide(o.withTrendSide)) return null;
@@ -3042,8 +3092,11 @@ async function getOrder(client, dep, id) {
   if (o.owner === "0x0000000000000000000000000000000000000000") return null;
   return toDcaOrder(dep, id, o);
 }
-async function getOrdersOf(client, dep, owner) {
-  const ids = await client.readContract({ address: requireDca(dep), abi: dcaAbi, functionName: "ordersOf", args: [owner] });
+async function getOrderIdsOf(client, dep, owner) {
+  return client.readContract({ address: requireDca(dep), abi: dcaAbi, functionName: "ordersOf", args: [owner] });
+}
+async function getOrdersOf(client, dep, owner, limit) {
+  const ids = (await getOrderIdsOf(client, dep, owner)).slice(limit === void 0 ? 0 : -limit);
   const orders = await Promise.all(ids.map((id) => getOrder(client, dep, id)));
   return orders.filter((o) => o !== null);
 }
@@ -3082,6 +3135,7 @@ async function allowanceFor(client, dep, owner, side, atBlock) {
 }
 function buildApproveTx(dep, side, amount) {
   return {
+    chainId: dep.chainId,
     to: inputToken(dep, side),
     data: encodeFunctionData3({ abi: erc20Abi, functionName: "approve", args: [requireDca(dep), amount] }),
     value: 0n,
@@ -3091,6 +3145,7 @@ function buildApproveTx(dep, side, amount) {
 }
 function buildCreateOrderTx(dep, p) {
   return {
+    chainId: dep.chainId,
     to: requireDca(dep),
     data: encodeFunctionData3({
       abi: dcaAbi,
@@ -3116,6 +3171,7 @@ function buildCreateOrderTx(dep, p) {
   };
 }
 var simple = (fn, label) => (dep, id) => ({
+  chainId: dep.chainId,
   to: requireDca(dep),
   data: encodeFunctionData3({ abi: dcaAbi, functionName: fn, args: [id] }),
   value: 0n,
@@ -3128,6 +3184,7 @@ var buildPauseTx = simple("pause", "Pause");
 var buildResumeTx = simple("resume", "Resume");
 function buildEditTx(dep, id, p) {
   return {
+    chainId: dep.chainId,
     to: requireDca(dep),
     data: encodeFunctionData3({
       abi: dcaAbi,
@@ -3163,18 +3220,30 @@ var TxRevertedError = class extends Error {
   }
   hash;
 };
+async function assertChain(client, dep) {
+  const id = await client.getChainId();
+  if (id !== dep.chainId) throw new WrongChainError(dep.chainId, id);
+}
+var WrongChainError = class extends Error {
+  constructor(expected, actual) {
+    super(`expected chain ${expected}, got ${actual ?? "none"}`);
+    this.name = "WrongChainError";
+  }
+};
 async function sendTx(wallet, client, tx, opts = {}) {
   const account = opts.account ?? wallet.account;
   if (!account) throw new Error("the wallet client has no account");
+  const chain = opts.chain ?? wallet.chain;
+  if (chain?.id !== tx.chainId) throw new WrongChainError(tx.chainId, chain?.id);
   const hash = await wallet.sendTransaction({
     account,
-    chain: opts.chain ?? wallet.chain ?? null,
+    chain,
     to: tx.to,
     data: tx.data,
     value: tx.value,
     gas: tx.gas
   });
-  const receipt = await client.waitForTransactionReceipt({ hash });
+  const receipt = await client.waitForTransactionReceipt({ hash, timeout: opts.timeoutMs });
   if (receipt.status !== "success") throw new TxRevertedError(hash);
   return receipt;
 }
@@ -3195,6 +3264,8 @@ function chainOf(dep) {
 }
 function createPoincareClient(opts = {}) {
   const deployment = opts.deployment ?? UNICHAIN_SEPOLIA;
+  const orderParams = (input) => buildOrderParams(deployment, { minSlice: deployment.dcaMinSlice?.[inputLeg(input.side)], ...input });
+  const editParams = (o, input) => buildEditParams(deployment, o, { minSlice: deployment.dcaMinSlice?.[inputLeg(o.side)], ...input });
   const publicClient = opts.publicClient ?? createPublicClient({ chain: chainOf(deployment), transport: http(opts.rpcUrl ?? deployment.rpcUrl) });
   const wallet = opts.walletClient;
   const needWallet = () => {
@@ -3245,16 +3316,18 @@ function createPoincareClient(opts = {}) {
     },
     dca: {
       order: (id) => getOrder(publicClient, deployment, id),
-      ordersOf: (address) => getOrdersOf(publicClient, deployment, address),
+      /** An address's orders, oldest first; `limit` keeps only the newest ones. */
+      ordersOf: (address, limit) => getOrdersOf(publicClient, deployment, address, limit),
+      orderCountOf: (address) => getOrderIdsOf(publicClient, deployment, address).then((ids) => ids.length),
       openOrderIds: () => getOpenOrderIds(publicClient, deployment),
       preview: (id) => previewSlice(publicClient, deployment, id),
       /** Pure: no auto limit unless `input` carries `referencePrice` (see withReferencePrice). */
-      params: (input) => buildOrderParams(deployment, input),
+      params: orderParams,
       /** Unsigned transactions, for any signer. */
       build: {
         /** With no `limitPrice` (and no `referencePrice`), the limit is set DEFAULT_LIMIT_TOLERANCE_BPS
          *  from the current price; pass `limitPrice: null` for none. */
-        create: async (from, input) => planCreateOrder(publicClient, deployment, from, buildOrderParams(deployment, await withAutoLimit(input))),
+        create: async (from, input) => planCreateOrder(publicClient, deployment, from, orderParams(await withAutoLimit(input))),
         execute: (id) => buildExecuteSliceTx(deployment, id),
         cancel: (id) => buildCancelTx(deployment, id),
         closeExpired: (id) => buildCloseExpiredTx(deployment, id),
@@ -3264,12 +3337,12 @@ function createPoincareClient(opts = {}) {
         edit: async (id, input) => {
           const o = await getOrder(publicClient, deployment, id);
           if (!o) throw new Error(`no DCA order #${id}`);
-          return buildEditTx(deployment, id, buildEditParams(deployment, o, input));
+          return buildEditTx(deployment, id, editParams(o, input));
         }
       },
       /** Approve (exact amount, if needed) and create; resolves to the new order id. */
       create: async (input) => {
-        const params = buildOrderParams(deployment, await withAutoLimit(input));
+        const params = orderParams(await withAutoLimit(input));
         const txs = await planCreateOrder(publicClient, deployment, owner(), params, { atBlock: lastBlock });
         let receipt;
         for (const tx of txs) receipt = await send(tx);
@@ -3283,13 +3356,14 @@ function createPoincareClient(opts = {}) {
       edit: async (id, input) => {
         const o = await getOrder(publicClient, deployment, id);
         if (!o) throw new Error(`no DCA order #${id}`);
-        return send(buildEditTx(deployment, id, buildEditParams(deployment, o, input)));
+        return send(buildEditTx(deployment, id, editParams(o, input)));
       }
     }
   };
 }
 export {
   ALERT_EVENTS,
+  BASE,
   BPS,
   DCA_GAS,
   DCA_STATUS,
@@ -3319,10 +3393,13 @@ export {
   TxRevertedError,
   UNICHAIN_SEPOLIA,
   WAD,
+  WrongChainError,
   alertPayload,
   alertsBetween,
   allowanceFor,
+  assertChain,
   autoLimitPrice,
+  baseDeployment,
   buildApproveTx,
   buildCancelTx,
   buildCloseExpiredTx,
@@ -3341,6 +3418,7 @@ export {
   currentAlerts,
   dcaAbi,
   decimalToWad,
+  deploymentOf,
   depositTaken,
   describeLeg,
   diffRegime,
@@ -3351,6 +3429,7 @@ export {
   fromWad,
   getOpenOrderIds,
   getOrder,
+  getOrderIdsOf,
   getOrdersOf,
   hookAbi,
   inputLeg,
@@ -3382,6 +3461,7 @@ export {
   regimeHistory,
   requireDca,
   routerAbi,
+  safeErrorText,
   sendTx,
   serializeSnapshot,
   sideToZeroForOne,

@@ -1,0 +1,99 @@
+import { describe, expect, it } from "vitest";
+import { type PublicClient, zeroAddress } from "viem";
+import { UNICHAIN_SEPOLIA } from "@poincaretrade/sdk";
+import { BASE_SHAPED } from "../../sdk/test/fixtures.js";
+import { indexPool, poolIdOf } from "../src/poolIndexer.js";
+
+const W = 10n ** 18n;
+const POOL = poolIdOf(UNICHAIN_SEPOLIA, { fee: 0x800000, tickSpacing: 60 });
+const USER = "0x00000000000000000000000000000000000000A1", ROUTER = "0x00000000000000000000000000000000000000B2";
+const tx = (n: number) => `0x${n.toString(16).padStart(64, "0")}` as const;
+
+type Log = Record<string, any>;
+function client(logs: Log[], head = 100n) {
+  const asked: [bigint, bigint][] = [];
+  return { asked, client: {
+    getBlockNumber: async () => head,
+    getLogs: async ({ fromBlock, toBlock }: { fromBlock: bigint; toBlock: bigint }) => { asked.push([fromBlock, toBlock]); return logs; },
+    getBlock: async ({ blockNumber }: { blockNumber: bigint }) => ({ timestamp: 1_700_000_000n + blockNumber }),
+    getTransaction: async () => ({ from: USER }),
+  } as unknown as PublicClient };
+}
+const swap = (logIndex: number, amount0: bigint, amount1: bigint, over: Log = {}): Log => ({
+  eventName: "HookSwap", address: UNICHAIN_SEPOLIA.hook, blockNumber: 50n, transactionHash: tx(1), logIndex,
+  args: { poolId: POOL, sender: ROUTER, amount0, amount1, hookLPfeeAmount0: 0n, hookLPfeeAmount1: 0n }, ...over,
+});
+const sample = (trend: number, kappaWad: bigint, dep = UNICHAIN_SEPOLIA): Log => ({
+  eventName: "DetectorSample", address: dep.hook, blockNumber: 50n, transactionHash: tx(1), logIndex: 0,
+  args: { blockNumber: 50n, priceWad: W / 2000n, r: 0n, sPos: 0n, sNeg: 0n, dWad: W, sigmaWad: 0n, kappaWad, trend, feeWad: 0n },
+});
+const run = (logs: Log[], opts = {}) => indexPool({ publicClient: client(logs).client, deployment: UNICHAIN_SEPOLIA, poolId: POOL, fromBlock: 1n, ...opts });
+
+describe("indexPool", () => {
+  it("records every swap of a transaction under the person who sent it, not the router", async () => {
+    const r = await run([swap(3, 100n * W, -W / 20n), swap(7, -100n * W, W / 20n)]);
+    expect(r.swaps.map((s) => [s.log_index, s.side, s.amount_in, s.amount_out, s.price, s.trader])).toEqual([
+      [3, "buy_weth", 100, 0.05, 2000, USER.toLowerCase()], [7, "sell_weth", 0.05, 100, 2000, USER.toLowerCase()],
+    ]);
+  });
+
+  it("charges the spread only to the side that pushes with the trend", async () => {
+    const seen = await Promise.all([1, 2].map((t) => run([sample(t, W / 100n), swap(3, 100n * W, -W / 20n), swap(7, -100n * W, W / 20n)])));
+    for (const r of seen) {
+      const paid = r.swaps.filter((s) => s.with_trend);
+      expect(paid).toHaveLength(1);
+      expect(paid[0].side).toBe(paid[0].trend === "up" ? "buy_weth" : "sell_weth");
+      expect(paid[0].lvr_captured_usdc).toBeCloseTo(1);
+      expect(r.swaps.find((s) => !s.with_trend)!.lvr_captured_usdc).toBe(0);
+    }
+    expect(new Set(seen.map((r) => r.samples[0].trend))).toEqual(new Set(["up", "down"]));
+  });
+
+  it("ignores events of another contract, another pool or outside the range, whatever the RPC returns", async () => {
+    const r = await run([
+      swap(1, W, -W, { address: ROUTER }),
+      swap(2, W, -W, { args: { poolId: tx(9), sender: ROUTER, amount0: W, amount1: -W } }),
+      swap(3, W, -W, { blockNumber: 5_000n }),
+    ]);
+    expect(r.swaps).toEqual([]);
+  });
+
+  it("takes deposit and withdrawal shares from the mint and burn, not from the caller", async () => {
+    const at = (logIndex: number, from: string, to: string, value: bigint, hash = tx(1)): Log =>
+      ({ eventName: "Transfer", address: UNICHAIN_SEPOLIA.hook, blockNumber: 50n, transactionHash: hash, logIndex, args: { from, to, value } });
+    const liq = (logIndex: number, a0: bigint, a1: bigint, hash = tx(1)): Log =>
+      ({ eventName: "HookModifyLiquidity", address: UNICHAIN_SEPOLIA.hook, blockNumber: 50n, transactionHash: hash, logIndex, args: { poolId: POOL, sender: ROUTER, amount0: a0, amount1: a1 } });
+    const r = await run([
+      liq(1, -2000n * W, -W), at(2, zeroAddress, "0x000000000000000000000000000000000000dEaD", 1000n), at(3, zeroAddress, USER, 44n * W),
+      liq(4, 1000n * W, W / 2n, tx(2)), at(5, USER, zeroAddress, 22n * W, tx(2)), at(6, USER, ROUTER, 9n * W, tx(2)),
+    ]);
+    expect(r.lpEvents.map((e) => [e.kind, e.wallet, e.shares, e.amount0, e.amount1, e.value_usdc])).toEqual([
+      ["add", USER.toLowerCase(), 44, 2000, 1, 4000], ["remove", USER.toLowerCase(), 22, 1000, 0.5, 2000],
+    ]);
+  });
+
+  it("reads Base's order and decimals (WETH is currency0, USDC has 6)", async () => {
+    const poolId = poolIdOf(BASE_SHAPED, { fee: 0x800000, tickSpacing: 60 });
+    const log = swap(3, -W / 20n, 100_000_000n, { address: BASE_SHAPED.hook });
+    log.args.poolId = poolId;
+    const r = await indexPool({ publicClient: client([log]).client, deployment: BASE_SHAPED, poolId, fromBlock: 1n });
+    expect(r.swaps[0]).toMatchObject({ side: "buy_weth", amount_in: 100, amount_out: 0.05, price: 2000, notional_usdc: 100, zero_for_one: false });
+  });
+
+  it("stops a safe distance behind the head and never past its page budget", async () => {
+    const near = client([]);
+    expect((await indexPool({ publicClient: near.client, deployment: UNICHAIN_SEPOLIA, poolId: POOL, fromBlock: 1n, confirmations: 10n })).toBlock).toBe(90n);
+    const far = client([], 50_000n);
+    expect((await indexPool({ publicClient: far.client, deployment: UNICHAIN_SEPOLIA, poolId: POOL, fromBlock: 0n, maxChunks: 2 })).toBlock).toBe(1_999n);
+    expect(far.asked).toEqual([[0n, 999n], [1_000n, 1_999n]]);
+  });
+
+  it("keeps the pages it read when a later one is refused, and fails if none was", async () => {
+    const c = client([], 50_000n);
+    let calls = 0;
+    const flaky = { ...c.client, getLogs: async () => { if (++calls > 2) throw new Error("rate limit"); return []; } } as unknown as PublicClient;
+    const go = () => indexPool({ publicClient: flaky, deployment: UNICHAIN_SEPOLIA, poolId: POOL, fromBlock: 0n });
+    expect((await go()).toBlock).toBe(1_999n);
+    await expect(go()).rejects.toThrow(/rate limit/);
+  });
+});

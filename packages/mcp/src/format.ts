@@ -1,4 +1,4 @@
-import type { Regime } from "@poincaretrade/sdk";
+import { type Regime, safeErrorText } from "@poincaretrade/sdk";
 
 /** Deep-convert bigints to decimal strings so a value is JSON-safe for MCP clients. */
 export function jsonSafe<T>(v: T): unknown {
@@ -23,9 +23,7 @@ export function fail(err: unknown): ToolResult {
   const message =
     err instanceof Error && err.name === "DcaNotDeployedError"
       ? "The DCA contract address is not configured: set POINCARE_DCA_ADDRESS in the MCP server's environment."
-      : err instanceof Error
-        ? err.message
-        : String(err);
+      : safeErrorText(err); // an RPC error can carry the user's RPC key, or text written for the agent
   return { content: [{ type: "text", text: `Error: ${message}` }], isError: true };
 }
 

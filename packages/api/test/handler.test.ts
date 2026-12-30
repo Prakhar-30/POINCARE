@@ -70,7 +70,7 @@ const swapReads = {
 
 const poincare = {
   deployment: dep,
-  publicClient: { getBlockNumber: async () => 5_000n },
+  publicClient: { getBlockNumber: async () => 5_000n, getChainId: async () => 1301 },
   regime: async () => regime,
   history: async () => [
     { blockNumber: 4_100n, price: 2400, trend: "none", evidenceUp: 0, evidenceDown: 0, kappa: 0, directionalEfficiency: 0.4, sigma: 0.01, fee: 0.003 },
@@ -90,6 +90,7 @@ const poincare = {
   dca: {
     order: async (id: bigint) => (id === 7n ? order : null),
     ordersOf: async () => [order],
+    orderCountOf: async () => 1,
     preview: async () => preview,
     build: {
       create: async (_from: string, input: Parameters<typeof buildOrderParams>[1]) => {
@@ -120,7 +121,7 @@ describe("routing", () => {
     const r = await get("/health");
     expect(r.status).toBe(200);
     expect(r.headers.get("access-control-allow-origin")).toBe("*");
-    expect(await r.json()).toEqual({ ok: true, chainId: 1301, block: "5000", dca: dep.dca });
+    expect(await r.json()).toEqual({ ok: true, network: "Unichain Sepolia", chainId: 1301, block: "5000", dca: dep.dca });
   });
 
   it("answers preflight", async () => {
@@ -132,6 +133,55 @@ describe("routing", () => {
   it("404 for unknown routes, 405 for the wrong method", async () => {
     expect((await get("/nope")).status).toBe(404);
     expect((await post("/regime", {})).status).toBe(405);
+  });
+});
+
+describe("abuse", () => {
+  const LEAK = "https://base-mainnet.g.alchemy.com/v2/SECRET-KEY";
+  const broken = new Proxy({}, { get: () => () => Promise.reject(new Error(`HTTP request failed. URL: ${LEAK}`)) });
+  const failing = createApiHandler({
+    now: () => NOW,
+    poincare: { deployment: dep, publicClient: broken, regime: () => (broken as any).x(), history: () => (broken as any).x(), quote: () => (broken as any).x(), swap: broken, lp: broken, dca: { ...(broken as object), order: () => (broken as any).x(), ordersOf: () => (broken as any).x(), orderCountOf: () => (broken as any).x(), build: broken } } as unknown as PoincareClient,
+  });
+
+  it("never shows the RPC URL, whichever route fails", async () => {
+    const paths = ["/health", "/regime", "/regime/history", "/quote?side=buy&amount=1", `/swap/build?owner=${OWNER}&side=buy&amount=1`, `/lp/position?owner=${OWNER}`, `/dca/orders?owner=${OWNER}`, "/dca/orders/7"];
+    for (const p of paths) {
+      const r = await failing(new Request(`${BASE}${p}`));
+      expect([p, r.status, await r.json()]).toEqual([p, 502, { error: "upstream unavailable, try again" }]);
+    }
+  });
+
+  it("is not healthy when the RPC serves another chain", async () => {
+    const wrong = createApiHandler({ poincare: { ...poincare, publicClient: { getBlockNumber: async () => 1n, getChainId: async () => 8453 } } as unknown as PoincareClient });
+    expect((await wrong(new Request(`${BASE}/health`))).status).toBe(502);
+  });
+
+  it("limits each caller, body size and number length", async () => {
+    const small = createApiHandler({ poincare, now: () => NOW, requestsPerMinute: 2 });
+    const from = (ip: string) => small(new Request(`${BASE}/health`, { headers: { "cf-connecting-ip": ip } })).then((r) => r.status);
+    expect([await from("1.1.1.1"), await from("1.1.1.1"), await from("1.1.1.1"), await from("2.2.2.2")]).toEqual([200, 200, 429, 200]);
+    expect((await post("/dca/tx/cancel", { id: "9".repeat(10_000) })).status).toBe(413);
+    expect((await post("/dca/tx/cancel", { id: "9".repeat(30) })).status).toBe(400);
+    expect((await get(`/quote?side=buy&amount=1${"0".repeat(90)}`)).status).toBe(400);
+  });
+
+  it("shares one read between callers instead of asking the RPC each time", async () => {
+    let reads = 0;
+    const h = createApiHandler({ poincare: { ...poincare, history: async () => (reads++, []) } as unknown as PoincareClient });
+    await Promise.all(Array.from({ length: 20 }, () => h(new Request(`${BASE}/regime/history?blocks=20000`))));
+    expect(reads).toBe(1);
+  });
+
+  it("warns when an order pays someone else or has no limit, and refuses to give up over 10% a fill", async () => {
+    const stranger = "0x00000000000000000000000000000000000000fF";
+    const body = { owner: OWNER, side: "buy", amount: "1000", slices: 4, intervalSec: 3600 };
+    const r = await (await post("/dca/tx/create", { ...body, recipient: stranger, limitPrice: null })).json();
+    expect(r.warnings).toHaveLength(2);
+    expect(r.warnings[0]).toContain(getAddress(stranger));
+    expect(r.transactions.every((t: { chainId: number }) => t.chainId === 1301)).toBe(true);
+    expect((await post("/dca/tx/create", { ...body, maxSlippageBps: 10_000 })).status).toBe(400);
+    expect((await post("/dca/tx/create", { ...body, maxSpreadBps: 10_000 })).status).toBe(400);
   });
 });
 
@@ -173,7 +223,7 @@ describe("swap build", () => {
     const d = decodeFunctionData({ abi: routerAbi, data: swap.data as Hex });
     expect(d.args[1]).toBe((4_000n * W * 9_950n) / 10_000n);
     expect(d.args[5]).toBe(getAddress(OWNER));
-    expect(body.deadline).toBe(String(NOW + 1200));
+    expect(body.deadline).toBe(String(NOW + 600));
   });
 
   it("validates owner, side, amount, slippage and recipient", async () => {

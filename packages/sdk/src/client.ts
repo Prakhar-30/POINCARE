@@ -1,6 +1,6 @@
 import { createPublicClient, http, type Address, type Chain, type PublicClient, type TransactionReceipt, type WalletClient } from "viem";
 import { base, unichainSepolia } from "viem/chains";
-import { type DcaEditInput, type DcaOrderInput, buildEditParams, buildOrderParams, withReferencePrice } from "./dca.js";
+import { type DcaEditInput, type DcaOrder, type DcaOrderInput, buildEditParams, buildOrderParams, withReferencePrice } from "./dca.js";
 import * as dca from "./dcaClient.js";
 import { type PoincareDeployment, UNICHAIN_SEPOLIA } from "./deployments.js";
 import { quoteExactInput } from "./quote.js";
@@ -33,6 +33,9 @@ export function chainOf(dep: PoincareDeployment): Chain {
  */
 export function createPoincareClient(opts: PoincareClientOptions = {}) {
   const deployment = opts.deployment ?? UNICHAIN_SEPOLIA;
+  // the contract's own minimum slice, so an order it would refuse fails here with a clear reason
+  const orderParams = (input: DcaOrderInput) => buildOrderParams(deployment, { minSlice: deployment.dcaMinSlice?.[inputLeg(input.side)], ...input });
+  const editParams = (o: DcaOrder, input: DcaEditInput) => buildEditParams(deployment, o, { minSlice: deployment.dcaMinSlice?.[inputLeg(o.side)], ...input });
   const publicClient =
     opts.publicClient ??
     (createPublicClient({ chain: chainOf(deployment), transport: http(opts.rpcUrl ?? deployment.rpcUrl) }) as PublicClient);
@@ -101,18 +104,20 @@ export function createPoincareClient(opts: PoincareClientOptions = {}) {
 
     dca: {
       order: (id: bigint) => dca.getOrder(publicClient, deployment, id),
-      ordersOf: (address: Address) => dca.getOrdersOf(publicClient, deployment, address),
+      /** An address's orders, oldest first; `limit` keeps only the newest ones. */
+      ordersOf: (address: Address, limit?: number) => dca.getOrdersOf(publicClient, deployment, address, limit),
+      orderCountOf: (address: Address) => dca.getOrderIdsOf(publicClient, deployment, address).then((ids) => ids.length),
       openOrderIds: () => dca.getOpenOrderIds(publicClient, deployment),
       preview: (id: bigint) => dca.previewSlice(publicClient, deployment, id),
       /** Pure: no auto limit unless `input` carries `referencePrice` (see withReferencePrice). */
-      params: (input: DcaOrderInput) => buildOrderParams(deployment, input),
+      params: orderParams,
 
       /** Unsigned transactions, for any signer. */
       build: {
         /** With no `limitPrice` (and no `referencePrice`), the limit is set DEFAULT_LIMIT_TOLERANCE_BPS
          *  from the current price; pass `limitPrice: null` for none. */
         create: async (from: Address, input: DcaOrderInput) =>
-          dca.planCreateOrder(publicClient, deployment, from, buildOrderParams(deployment, await withAutoLimit(input))),
+          dca.planCreateOrder(publicClient, deployment, from, orderParams(await withAutoLimit(input))),
         execute: (id: bigint) => dca.buildExecuteSliceTx(deployment, id),
         cancel: (id: bigint) => dca.buildCancelTx(deployment, id),
         closeExpired: (id: bigint) => dca.buildCloseExpiredTx(deployment, id),
@@ -122,13 +127,13 @@ export function createPoincareClient(opts: PoincareClientOptions = {}) {
         edit: async (id: bigint, input: DcaEditInput) => {
           const o = await dca.getOrder(publicClient, deployment, id);
           if (!o) throw new Error(`no DCA order #${id}`);
-          return dca.buildEditTx(deployment, id, buildEditParams(deployment, o, input));
+          return dca.buildEditTx(deployment, id, editParams(o, input));
         },
       },
 
       /** Approve (exact amount, if needed) and create; resolves to the new order id. */
       create: async (input: DcaOrderInput): Promise<bigint> => {
-        const params = buildOrderParams(deployment, await withAutoLimit(input));
+        const params = orderParams(await withAutoLimit(input));
         const txs = await dca.planCreateOrder(publicClient, deployment, owner(), params, { atBlock: lastBlock });
         let receipt;
         for (const tx of txs) receipt = await send(tx);
@@ -142,7 +147,7 @@ export function createPoincareClient(opts: PoincareClientOptions = {}) {
       edit: async (id: bigint, input: DcaEditInput) => {
         const o = await dca.getOrder(publicClient, deployment, id);
         if (!o) throw new Error(`no DCA order #${id}`);
-        return send(dca.buildEditTx(deployment, id, buildEditParams(deployment, o, input)));
+        return send(dca.buildEditTx(deployment, id, editParams(o, input)));
       },
     },
   };

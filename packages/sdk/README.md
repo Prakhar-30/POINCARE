@@ -59,7 +59,7 @@ crossed. Secrets come from environment variables only.
 
 ```sh
 export DISCORD_WEBHOOK_URL="https://discord.com/api/webhooks/..."
-npx -y -p @poincaretrade/sdk -p viem@2 poincare-alerts --spread-above 3 --price-below 2200
+npx -y -p @poincaretrade/sdk@0.3.0 -p viem@2 poincare-alerts --network unichain-sepolia --spread-above 3 --price-below 2200
 ```
 
 `--once --state <file>` reads once and exits, for cron or GitHub Actions. Command builder, payload and

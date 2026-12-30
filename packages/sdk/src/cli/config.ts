@@ -1,4 +1,5 @@
 import { parseArgs } from "node:util";
+import { type PoincareDeployment, deploymentOf } from "../deployments.js";
 import { ALERT_EVENTS, type AlertEvent, type AlertRules, DEFAULT_ALERT_EVENTS } from "../alerts.js";
 
 /** `poincare-alerts` configuration, parsed from flags and the environment. Pure: no I/O. */
@@ -14,6 +15,7 @@ export type AlertsConfig = {
   destinations: Destination[];
   /** HMAC secret for webhook signatures, from the environment; never from a flag. */
   secret?: string;
+  deployment: PoincareDeployment;
   rpcUrl?: string;
   intervalSec: number;
   once: boolean;
@@ -61,7 +63,9 @@ How to run
                          and the next run tries again; with --dry-run nothing is saved.
   --notify-current       Also alert on the state as it is at the first reading
   --dry-run              Print alerts instead of sending them
-  --rpc <url>            RPC endpoint (or env POINCARE_RPC_URL; default: public Unichain Sepolia)
+  --network <name>       base or unichain-sepolia (or env POINCARE_NETWORK; default: unichain-sepolia,
+                         the testnet pool)
+  --rpc <url>            RPC endpoint for that network (or env POINCARE_RPC_URL; default: its public RPC)
                          The public endpoint can be slow or rate limited: use your own for
                          anything long-running.
   -h, --help             Show this help
@@ -122,6 +126,7 @@ export function parseConfig(argv: string[], env: Record<string, string | undefin
         state: { type: "string" },
         "notify-current": { type: "boolean" },
         "dry-run": { type: "boolean" },
+        network: { type: "string" },
         rpc: { type: "string" },
         help: { type: "boolean", short: "h" },
       },
@@ -183,11 +188,18 @@ export function parseConfig(argv: string[], env: Record<string, string | undefin
     throw new UsageError("--once needs --state <file> to remember the last reading (or --notify-current to report the state as it is)");
   }
 
+  let deployment: PoincareDeployment;
+  try {
+    deployment = deploymentOf(v.network ?? env.POINCARE_NETWORK ?? "unichain-sepolia");
+  } catch (e) {
+    throw new UsageError((e as Error).message);
+  }
   const rpc = v.rpc ?? env.POINCARE_RPC_URL;
   return {
     rules,
     destinations,
     secret: env.POINCARE_ALERT_SECRET || undefined,
+    deployment,
     rpcUrl: rpc ? checkUrl(rpc, "the RPC URL") : undefined,
     intervalSec,
     once,
@@ -199,16 +211,16 @@ export function parseConfig(argv: string[], env: Record<string, string | undefin
 
 /** Why the pool could not be read, and what to do about it. Names the RPC by host only: a URL
  *  path or query can carry an API key. */
-export function rpcFailure(e: unknown, rpcUrl: string | undefined): string {
+export function rpcFailure(e: unknown, rpcUrl: string | undefined, dep: PoincareDeployment): string {
   const kind = e instanceof Error ? e.name : "Error";
   if (rpcUrl) {
     let host = "your RPC";
     try {
       host = new URL(rpcUrl).host;
     } catch {}
-    return `could not read the pool from ${host} (${kind}). Check that the RPC URL is right and serves Unichain Sepolia (chain 1301), or try another one with --rpc or POINCARE_RPC_URL.`;
+    return `could not read the pool from ${host} (${kind}). Check that the RPC URL is right and serves ${dep.name} (chain ${dep.chainId}), or try another one with --rpc or POINCARE_RPC_URL.`;
   }
-  return `could not read the pool from the public Unichain Sepolia RPC (${kind}). It may be down or rate limiting you: use your own RPC with --rpc <url> or POINCARE_RPC_URL.`;
+  return `could not read the pool from the public ${dep.name} RPC (${kind}). It may be down or rate limiting you: use your own RPC with --rpc <url> or POINCARE_RPC_URL.`;
 }
 
 /** Where an alert goes, for logs: never the full URL or a token, which can be secrets. */

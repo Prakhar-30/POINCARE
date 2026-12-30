@@ -15,7 +15,7 @@ export const CORS_HEADERS = {
 export function json(body: unknown, status = 200, extra: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(jsonSafe(body)), {
     status,
-    headers: { "Content-Type": "application/json", ...CORS_HEADERS, ...extra },
+    headers: { "Content-Type": "application/json", "Cache-Control": "no-store", ...CORS_HEADERS, ...extra },
   });
 }
 

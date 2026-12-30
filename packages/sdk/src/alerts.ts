@@ -62,18 +62,18 @@ export function toSnapshot(r: Regime): RegimeSnapshot {
   };
 }
 
-const SNAPSHOT_VERSION = 1;
+const SNAPSHOT_VERSION = 2; // 2: carries chainId, so a mainnet reading is never compared with a testnet one
 
 /** Snapshot -> JSON for a state file (blockNumber as a string). */
-export function serializeSnapshot(s: RegimeSnapshot): string {
-  return JSON.stringify({ version: SNAPSHOT_VERSION, ...s, blockNumber: s.blockNumber.toString() }, null, 2) + "\n";
+export function serializeSnapshot(s: RegimeSnapshot, chainId: number): string {
+  return JSON.stringify({ version: SNAPSHOT_VERSION, chainId, ...s, blockNumber: s.blockNumber.toString() }, null, 2) + "\n";
 }
 
 const isNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 const isSide = (v: unknown): v is Side | null => v === null || v === "buy" || v === "sell";
 
-/** A state file back into a snapshot; null when it is missing, from another version, or malformed. */
-export function parseSnapshot(text: string | null | undefined): RegimeSnapshot | null {
+/** A state file back into a snapshot; null when it is missing, from another version or chain, or malformed. */
+export function parseSnapshot(text: string | null | undefined, chainId: number): RegimeSnapshot | null {
   if (!text) return null;
   let o: any;
   try {
@@ -81,7 +81,7 @@ export function parseSnapshot(text: string | null | undefined): RegimeSnapshot |
   } catch {
     return null;
   }
-  if (!o || o.version !== SNAPSHOT_VERSION) return null;
+  if (!o || o.version !== SNAPSHOT_VERSION || o.chainId !== chainId) return null;
   if (typeof o.blockNumber !== "string" || !/^\d+$/.test(o.blockNumber)) return null;
   if (!isNum(o.price) || !["up", "down", "none"].includes(o.trend) || !["calm", "building", "engaged"].includes(o.level)) return null;
   if (typeof o.gated !== "boolean" || !isSide(o.withTrendSide)) return null;

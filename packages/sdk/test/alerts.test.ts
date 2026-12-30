@@ -1,3 +1,4 @@
+import { UNICHAIN_SEPOLIA } from "../src/deployments.js";
 import { createHmac } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import {
@@ -88,16 +89,18 @@ describe("currentAlerts", () => {
 
 describe("state file", () => {
   it("round-trips, and rejects anything malformed", () => {
-    expect(parseSnapshot(serializeSnapshot(upTrend))).toEqual(upTrend);
-    expect(parseSnapshot(null)).toBeNull();
-    expect(parseSnapshot("not json")).toBeNull();
-    expect(parseSnapshot(JSON.stringify({ version: 2 }))).toBeNull();
-    const bad = JSON.parse(serializeSnapshot(upTrend));
+    expect(parseSnapshot(serializeSnapshot(upTrend, 8453), 8453)).toEqual(upTrend);
+    expect(parseSnapshot(null, 8453)).toBeNull();
+    expect(parseSnapshot("not json", 8453)).toBeNull();
+    expect(parseSnapshot(JSON.stringify({ version: 2, chainId: 8453 }), 8453)).toBeNull();
+    const bad = JSON.parse(serializeSnapshot(upTrend, 8453));
+    // a testnet reading is no baseline for mainnet
+    expect(parseSnapshot(serializeSnapshot(upTrend, 1301), 8453)).toBeNull();
     bad.trend = "sideways";
-    expect(parseSnapshot(JSON.stringify(bad))).toBeNull();
+    expect(parseSnapshot(JSON.stringify(bad), 8453)).toBeNull();
     bad.trend = "up";
     bad.blockNumber = "12abc";
-    expect(parseSnapshot(JSON.stringify(bad))).toBeNull();
+    expect(parseSnapshot(JSON.stringify(bad), 8453)).toBeNull();
   });
 });
 
@@ -236,10 +239,10 @@ describe("delivery", () => {
 describe("helpful errors", () => {
   it("rpcFailure names the host only and points to --rpc", async () => {
     const { rpcFailure } = await import("../src/cli/config.js");
-    const pub = rpcFailure(Object.assign(new Error("HTTP request failed. URL: https://x"), { name: "HttpRequestError" }), undefined);
+    const pub = rpcFailure(Object.assign(new Error("HTTP request failed. URL: https://x"), { name: "HttpRequestError" }), undefined, UNICHAIN_SEPOLIA);
     expect(pub).toMatch(/public Unichain Sepolia RPC \(HttpRequestError\)/);
     expect(pub).toMatch(/--rpc <url> or POINCARE_RPC_URL/);
-    const own = rpcFailure(new Error("x"), "https://rpc.example.com/v2/SECRETKEY");
+    const own = rpcFailure(new Error("x"), "https://rpc.example.com/v2/SECRETKEY", UNICHAIN_SEPOLIA);
     expect(own).toMatch(/rpc\.example\.com/);
     expect(own).not.toMatch(/SECRETKEY/);
     expect(own).toMatch(/chain 1301/);

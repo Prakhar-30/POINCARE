@@ -47,7 +47,7 @@ describe("planAddLiquidity", () => {
     expect(decodeFunctionData({ abi: erc20Abi, data: p.transactions[1].data }).args).toEqual([dep.hook, 1n * E18]);
     const add = decodeFunctionData({ abi: liquidityAbi, data: p.transactions[2].data });
     expect(add.functionName).toBe("addLiquidity");
-    expect(add.args[0]).toMatchObject({ amount0Desired: 2_250n * E18, amount1Desired: E18, amount0Min: (2_250n * E18 * 9_950n) / 10_000n, amount1Min: (E18 * 9_950n) / 10_000n, deadline: BigInt(NOW + 1200), tickLower: 0, tickUpper: 0 });
+    expect(add.args[0]).toMatchObject({ amount0Desired: 2_250n * E18, amount1Desired: E18, amount0Min: (2_250n * E18 * 9_950n) / 10_000n, amount1Min: (E18 * 9_950n) / 10_000n, deadline: BigInt(NOW + 600), tickLower: 0, tickUpper: 0 });
     expect(p.transactions[2].to).toBe(dep.hook);
   });
 

@@ -333,10 +333,51 @@ describe("writes are unsigned unless explicitly sent", () => {
   it("send=true with a key sends both transactions and returns the order id", async () => {
     const sent: TxRequest[] = [];
     const signer: Signer = { address: OWNER, send: async (tx) => { sent.push(tx); return createdReceipt(); } };
-    const r = await call(await connect(signer), "dca_create_order", { side: "sell", amount: "1", slices: 4, intervalSec: 3600, send: true });
+    const c = await connect(signer);
+    const args = { side: "sell", amount: "1", slices: 4, intervalSec: 3600, send: true };
+    const preview = await call(c, "dca_create_order", args);
+    expect(preview.structuredContent!.sent).toBe(false);
+    expect(sent).toHaveLength(0); // the first call only shows what would happen
+    const confirm = preview.structuredContent!.confirmCode as string;
+    expect((await call(c, "dca_create_order", { ...args, amount: "2", confirm })).isError).toBe(true); // other arguments: refused, code spent
+    expect((await call(c, "dca_create_order", { ...args, confirm })).isError).toBe(true);
+    expect(sent).toHaveLength(0);
+    const again = (await call(c, "dca_create_order", args)).structuredContent!.confirmCode as string;
+    const r = await call(c, "dca_create_order", { ...args, confirm: again });
     expect(r.isError).toBeFalsy();
     expect(sent).toHaveLength(2);
+    expect((await call(c, "dca_create_order", { ...args, confirm: again })).isError).toBe(true); // one use only
+    expect(sent).toHaveLength(2);
     expect(r.structuredContent!.orderId).toBe("5");
+  });
+
+  it("a key never opens an order that pays a stranger, has no limit, or tops the cap", async () => {
+    let sent = 0;
+    const signer: Signer = { address: OWNER, maxOrderUsdc: 1_000, send: async () => { sent++; return createdReceipt(); } };
+    const c = await connect(signer);
+    const base = { side: "buy", amount: "500", slices: 4, intervalSec: 3600, send: true };
+    const stranger = "0x00000000000000000000000000000000000000B2";
+    for (const [bad, why] of [
+      [{ recipient: stranger }, /own address/], [{ limitPrice: "none" }, /price limit/], [{ maxSpreadBps: 10_000 }, /1000 bps/],
+      [{ maxSlippageBps: 1_001 }, /1000 bps/], [{ amount: "1001" }, /cap/], [{ side: "sell", amount: "1" }, /cap/],
+    ] as const) {
+      const r = await call(c, "dca_create_order", { ...base, ...bad });
+      expect(r.isError).toBe(true);
+      expect(r.content[0].text).toMatch(why);
+    }
+    expect((await call(c, "dca_create_order", base)).structuredContent!.confirmCode).toBeTruthy();
+    expect((await call(c, "dca_edit_order", { id: 7, limitPrice: "none", send: true })).isError).toBe(true);
+    expect(sent).toBe(0);
+    // unsigned is still allowed, with the risk spelled out
+    const r = await call(c, "dca_create_order", { ...base, send: false, recipient: stranger, limitPrice: "none" });
+    expect(r.structuredContent!.warnings).toHaveLength(2);
+  });
+
+  it("names its network in every answer and marks money-moving tools", async () => {
+    const c = await connect();
+    expect((await call(c, "get_regime", {})).structuredContent).toMatchObject({ network: "Unichain Sepolia", chainId: 1301 });
+    const { tools } = await c.listTools();
+    for (const t of ["dca_create_order", "dca_edit_order"]) expect(tools.find((x) => x.name === t)!.annotations?.destructiveHint).toBe(true);
   });
 
   it("a key cannot create an order for someone else", async () => {

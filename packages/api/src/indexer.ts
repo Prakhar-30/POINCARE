@@ -96,20 +96,29 @@ export async function indexDca(opts: {
   fromBlock: bigint;
   maxChunks?: number;
   chunk?: bigint;
+  /** Stay this many blocks behind the head, where a reorg can still drop an event. */
+  confirmations?: bigint;
 }): Promise<IndexRun> {
   const { publicClient, deployment } = opts;
   const dca = requireDca(deployment);
   const chunk = opts.chunk ?? 1_000n;
-  const head = await publicClient.getBlockNumber();
+  const head = (await publicClient.getBlockNumber()) - (opts.confirmations ?? 0n);
   const fromBlock = opts.fromBlock;
   if (fromBlock > head) return { fromBlock, toBlock: fromBlock - 1n, fills: [], orders: [] };
   const last = fromBlock + chunk * BigInt(opts.maxChunks ?? 10) - 1n;
-  const toBlock = last < head ? last : head;
+  const target = last < head ? last : head;
 
   const logs = [];
-  for (let from = fromBlock; from <= toBlock; from += chunk) {
-    const to = from + chunk - 1n < toBlock ? from + chunk - 1n : toBlock;
-    logs.push(...(await publicClient.getContractEvents({ address: dca, abi: dcaAbi, fromBlock: from, toBlock: to })));
+  let toBlock = fromBlock - 1n;
+  while (toBlock < target) {
+    const from = toBlock + 1n;
+    const to = from + chunk - 1n < target ? from + chunk - 1n : target;
+    // a rate-limited page ends the run; the pages before it are kept, so catching up always advances
+    const page = await publicClient.getContractEvents({ address: dca, abi: dcaAbi, fromBlock: from, toBlock: to })
+      .catch((e) => { if (from === fromBlock) throw e; });
+    if (!page) break;
+    logs.push(...page);
+    toBlock = to;
   }
 
   const touched = new Map<bigint, bigint | null>(); // id -> created block, if created in range

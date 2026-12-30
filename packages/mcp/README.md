@@ -12,7 +12,7 @@ Full docs: **https://www.poincaretrade.in/docs/mcp**
 **Claude Code**
 
 ```sh
-claude mcp add poincare -- npx -y @poincaretrade/mcp
+claude mcp add poincare -- npx -y @poincaretrade/mcp@0.2.0
 ```
 
 **Claude Desktop and other clients** (`mcpServers` in the client's config):
@@ -20,16 +20,19 @@ claude mcp add poincare -- npx -y @poincaretrade/mcp
 ```json
 {
   "mcpServers": {
-    "poincare": { "command": "npx", "args": ["-y", "@poincaretrade/mcp"] }
+    "poincare": { "command": "npx", "args": ["-y", "@poincaretrade/mcp@0.2.0"] }
   }
 }
 ```
 
 | Variable | Meaning |
 |---|---|
-| `POINCARE_RPC_URL` | RPC endpoint (default: the public Unichain Sepolia RPC) |
+| `POINCARE_NETWORK` | `unichain-sepolia` (default) or `base`. Required as soon as a key is set |
+| `POINCARE_RPC_URL` | RPC endpoint, https only (default: the network's public RPC). It must answer for the chosen network |
 | `POINCARE_DCA_ADDRESS` | Overrides the live PoincareDCA |
-| `POINCARE_PRIVATE_KEY` | Optional. With it, tools called with `send: true` broadcast from this key, and owner-only tools refuse orders it does not own. Use a dedicated key you are happy to delegate |
+| `POINCARE_PRIVATE_KEY` | Optional. With it, tools called with `send: true` broadcast from this key, and owner-only tools refuse orders it does not own. Use a dedicated key holding only what you are happy to delegate |
+| `POINCARE_ALLOW_MAINNET_SEND=1` | Needed as well before a key can send on Base |
+| `POINCARE_MAX_ORDER_USDC` | Needed as well on Base: the largest order the server may open, in USDC |
 
 ## Tools
 
@@ -40,6 +43,12 @@ claude mcp add poincare -- npx -y @poincaretrade/mcp
 
 `swap_build`, `lp_add_build` and `lp_remove_build` only ever return unsigned transactions, with
 exact-amount approvals and real minimums. They never send, even with a key configured.
+
+## Sending is two steps
+
+Opening or changing an order with `send: true` first returns a summary and a one-time code; nothing is
+sent. A second call with that code, within ten minutes and with the same arguments, sends it. The server
+refuses to send to a recipient other than the owner.
 
 ## Prompts
 

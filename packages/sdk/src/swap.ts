@@ -15,7 +15,7 @@ export const SWAP_GAS = { approve: 80_000n, swap: 3_000_000n } as const;
 export const MAX_SWAP_SLIPPAGE_BPS = 1_000;
 export const DEFAULT_SWAP_SLIPPAGE_BPS = 50;
 /** How long the signed swap stays valid. Kept short so a stale transaction cannot be replayed later. */
-export const DEFAULT_SWAP_DEADLINE_SEC = 1_200;
+export const DEFAULT_SWAP_DEADLINE_SEC = 600;
 export const MAX_SWAP_DEADLINE_SEC = 3_600;
 
 export type PoolKey = { currency0: Address; currency1: Address; fee: number; tickSpacing: number; hooks: Address };
@@ -32,7 +32,7 @@ export type SwapOptions = {
   slippageBps?: number;
   /** Who receives the output. Defaults to the sender; anything else is flagged in `warnings`. */
   recipient?: Address;
-  /** Seconds the swap stays valid. Default 1200, at most 3600. */
+  /** Seconds the swap stays valid. Default 600, at most 3600. */
   deadlineSec?: number;
   /** Unix seconds "now" (tests). */
   now?: number;
@@ -61,6 +61,11 @@ export type SwapPlan = {
 /** The pool key, read from the hook itself so fee and tick spacing never drift from the deployment. */
 export async function readPoolKey(client: PublicClient, dep: PoincareDeployment): Promise<PoolKey> {
   const k = await client.readContract({ address: dep.hook, abi: hookAbi, functionName: "poolKey" });
+  const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+  const tokens = [k.currency0, k.currency1];
+  if (!same(k.hooks, dep.hook) || ![dep.usdc, dep.weth].every((t) => tokens.some((c) => same(c, t)))) {
+    throw new Error("the RPC returned a pool that is not Poincaré's");
+  }
   return { currency0: k.currency0, currency1: k.currency1, fee: Number(k.fee), tickSpacing: Number(k.tickSpacing), hooks: k.hooks };
 }
 
@@ -77,6 +82,7 @@ export function minOutFor(amountOut: bigint, slippageBps: number): bigint {
 export function buildSwapApproveTx(dep: PoincareDeployment, side: Side, amount: bigint): TxRequest {
   const { tokenIn } = swapTokens(dep, side);
   return {
+    chainId: dep.chainId,
     to: tokenIn,
     data: encodeFunctionData({ abi: erc20Abi, functionName: "approve", args: [dep.router, amount] }),
     value: 0n,
@@ -91,6 +97,7 @@ export function buildSwapTx(
   p: { side: Side; amountIn: bigint; minOut: bigint; recipient: Address; deadline: bigint },
 ): TxRequest {
   return {
+    chainId: dep.chainId,
     to: dep.router,
     data: encodeFunctionData({
       abi: routerAbi,

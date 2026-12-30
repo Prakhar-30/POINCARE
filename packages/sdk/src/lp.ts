@@ -180,6 +180,7 @@ export async function planAddLiquidity(
   for (const [token, sym, need, have] of [[dep.usdc, "USDC", usdc, alUsdc], [dep.weth, "WETH", weth, alWeth]] as const) {
     if (have < need) {
       transactions.push({
+        chainId: dep.chainId,
         to: token,
         data: encodeFunctionData({ abi: erc20Abi, functionName: "approve", args: [dep.hook, need] }),
         value: 0n,
@@ -192,6 +193,7 @@ export async function planAddLiquidity(
   const wethMin = minOutFor(weth, slippageBps);
   const [amount0Min, amount1Min] = toPair(dep, { usdc: usdcMin, weth: wethMin });
   transactions.push({
+    chainId: dep.chainId,
     to: dep.hook,
     data: encodeFunctionData({
       abi: liquidityAbi,
@@ -257,6 +259,7 @@ export async function planRemoveLiquidity(
     deadline,
     warnings: [],
     transactions: [{
+      chainId: dep.chainId,
       to: dep.hook,
       data: encodeFunctionData({
         abi: liquidityAbi,

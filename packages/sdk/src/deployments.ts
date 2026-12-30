@@ -1,9 +1,16 @@
 import { getAddress, type Address } from "viem";
 
+/** The networks Poincaré runs on. */
+export type NetworkName = "base" | "unichain-sepolia";
+
 /** Every address the SDK needs for one Poincaré deployment. */
 export type PoincareDeployment = {
   chainId: number;
+  /** True where the tokens are worthless test tokens. */
+  testnet?: boolean;
   name: string;
+  /** Milliseconds between blocks. */
+  blockMs: number;
   rpcUrl: string;
   explorer: string;
   poolManager: Address;
@@ -33,16 +40,53 @@ export type PoincareDeployment = {
   dcaMinSlice?: { usdc: bigint; weth: bigint };
 };
 
-/**
- * Base (chain 8453) is not listed yet. When it is, `router` is the PoincareRouter that
- * script/DeployPoincareBase.s.sol deploys (deployments/base-router.json; MAINNET.md), never the
- * hookmate table's Base V4Router (0x15c4…1DEE): router: "deploy PoincareRouter" (address not set yet).
- */
+/** The contracts script/DeployPoincareBase.s.sol deploys, from deployments/base*.json. */
+export type BaseContracts = {
+  hook: Address;
+  lens: Address;
+  /** PoincareRouter, never hookmate's Base V4Router (0x15c4…1DEE, finding F-2). */
+  router: Address;
+  deployBlock: bigint;
+  dca?: Address;
+  dcaDeployBlock?: bigint;
+  dcaMinSlice?: { usdc: bigint; weth: bigint };
+};
+
+const HOOKMATE_BASE_ROUTER = getAddress("0x15c40591096E938FE2A62515A7f4B8f4349D1DEE");
+
+/** A Base (chain 8453) deployment: Base's own USDC, WETH and PoolManager plus the given contracts. */
+export function baseDeployment(c: BaseContracts): PoincareDeployment {
+  const router = getAddress(c.router);
+  if (router === HOOKMATE_BASE_ROUTER) throw new Error("the Base router must be PoincareRouter, not hookmate's V4Router");
+  return {
+    chainId: 8453,
+    name: "Base",
+    blockMs: 200,
+    rpcUrl: "https://mainnet.base.org",
+    explorer: "https://basescan.org",
+    poolManager: getAddress("0x498581fF718922c3f8e6A244956aF099B2652b2b"),
+    usdc: getAddress("0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"),
+    weth: getAddress("0x4200000000000000000000000000000000000006"),
+    decimals: { usdc: 6, weth: 18 },
+    hook: getAddress(c.hook),
+    lens: getAddress(c.lens),
+    router,
+    deployBlock: c.deployBlock,
+    dca: c.dca && getAddress(c.dca),
+    dcaDeployBlock: c.dcaDeployBlock,
+    dcaMinSlice: c.dcaMinSlice,
+  };
+}
+
+/** Poincaré on Base. Undefined until launch day, when script/set-base-addresses.mjs fills it in. */
+export const BASE: PoincareDeployment | undefined = undefined;
 
 /** The live testnet pool (deployments/unichain-sepolia.json). */
 export const UNICHAIN_SEPOLIA: PoincareDeployment = {
   chainId: 1301,
+  testnet: true,
   name: "Unichain Sepolia",
+  blockMs: 1000,
   rpcUrl: "https://sepolia.unichain.org",
   explorer: "https://sepolia.uniscan.xyz",
   poolManager: getAddress("0x00B036B58a818B1BC34d502D3fE730Db729e62AC"),
@@ -64,6 +108,15 @@ export const UNICHAIN_SEPOLIA: PoincareDeployment = {
   dcaDeployBlock: 70529689n,
   dcaMinSlice: { usdc: 10n ** 18n, weth: 5n * 10n ** 14n },
 };
+
+/** The deployment of a named network; throws on an unknown name or a network with no contracts yet. */
+export function deploymentOf(network: string): PoincareDeployment {
+  const all: Record<NetworkName, PoincareDeployment | undefined> = { base: BASE, "unichain-sepolia": UNICHAIN_SEPOLIA };
+  if (!Object.hasOwn(all, network)) throw new Error(`unknown network "${network}": use ${Object.keys(all).join(" or ")}`);
+  const dep = all[network as NetworkName];
+  if (!dep) throw new Error(`Poincaré is not deployed on ${network} yet`);
+  return dep;
+}
 
 /** A deployment with the DCA periphery address filled in (e.g. from unichain-sepolia-dca.json). */
 export function withDca(dep: PoincareDeployment, dca: Address, dcaDeployBlock?: bigint): PoincareDeployment {

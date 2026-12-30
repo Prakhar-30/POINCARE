@@ -1,0 +1,141 @@
+import { type PoincareDeployment, fromPair, hookAbi, marketPrice, marketTrend, sideToZeroForOne, fromWad } from "@poincaretrade/sdk";
+import { type Address, type Hex, type PublicClient, encodeAbiParameters, formatUnits, keccak256, parseAbi, zeroAddress } from "viem";
+
+/**
+ * The pool's history, read from the hook's own events and nothing else. A caller can ask for no
+ * row and supply no number, so the figures on the site cannot be forged.
+ */
+
+export type SwapRow = {
+  tx_hash: string; log_index: number; block_number: number; ts: string; hook: string; trader: string;
+  zero_for_one: boolean; side: "buy_weth" | "sell_weth"; amount_in: number; amount_out: number; price: number; notional_usdc: number;
+  kappa: number; trend: string; spread_frac: number; with_trend: boolean; lvr_captured_usdc: number;
+};
+export type LpRow = {
+  tx_hash: string; log_index: number; block_number: number; ts: string; hook: string; wallet: string;
+  kind: "add" | "remove"; shares: number; amount0: number; amount1: number; value_usdc: number;
+};
+export type SampleRow = {
+  hook: string; block_number: number; ts: string; price: number; r: number; s_pos: number; s_neg: number;
+  d: number; sigma: number; kappa: number; trend: string; fee: number;
+};
+export type PoolRun = { fromBlock: bigint; toBlock: bigint; swaps: SwapRow[]; lpEvents: LpRow[]; samples: SampleRow[] };
+
+const events = parseAbi([
+  "event HookSwap(bytes32 indexed poolId, address indexed sender, int128 amount0, int128 amount1, uint128 hookLPfeeAmount0, uint128 hookLPfeeAmount1)",
+  "event HookModifyLiquidity(bytes32 indexed poolId, address indexed sender, int128 amount0, int128 amount1)",
+  "event Transfer(address indexed from, address indexed to, uint256 value)",
+]);
+const detectorSample = hookAbi.find((x) => x.type === "event" && x.name === "DetectorSample")!;
+
+const LOCKED = "0x000000000000000000000000000000000000dead";
+
+/** Rows one run may produce before it stops at a page boundary and leaves the rest to the next. */
+const MAX_ROWS = 400;
+
+export function poolIdOf(dep: PoincareDeployment, key: { fee: number; tickSpacing: number }): Hex {
+  const [c0, c1] = sideToZeroForOne(dep, "buy") ? [dep.usdc, dep.weth] : [dep.weth, dep.usdc];
+  return keccak256(encodeAbiParameters(
+    [{ type: "address" }, { type: "address" }, { type: "uint24" }, { type: "int24" }, { type: "address" }],
+    [c0, c1, key.fee, key.tickSpacing, dep.hook],
+  ));
+}
+
+/** Read [fromBlock, head - confirmations], one `chunk`-block page at a time, at most `maxChunks` pages. */
+export async function indexPool(opts: {
+  publicClient: PublicClient;
+  deployment: PoincareDeployment;
+  poolId: Hex;
+  fromBlock: bigint;
+  chunk?: bigint;
+  maxChunks?: number;
+  confirmations?: bigint;
+}): Promise<PoolRun> {
+  const { publicClient: client, deployment: dep, poolId, fromBlock } = opts;
+  const chunk = opts.chunk ?? 1_000n;
+  const head = (await client.getBlockNumber()) - (opts.confirmations ?? 0n);
+  const run: PoolRun = { fromBlock, toBlock: fromBlock - 1n, swaps: [], lpEvents: [], samples: [] };
+
+  const readPage = async (from: bigint, to: bigint) => {
+    const all = await client.getLogs({ address: dep.hook, events: [...events, detectorSample], fromBlock: from, toBlock: to, strict: true });
+    // re-check what the RPC was asked for: only this hook, only this pool, only this range
+    const logs = all.filter((l) => l.address.toLowerCase() === dep.hook.toLowerCase() && l.blockNumber >= from && l.blockNumber <= to
+      && (!("poolId" in l.args) || l.args.poolId === poolId));
+    const moves = logs.filter((l) => l.eventName === "HookSwap" || l.eventName === "HookModifyLiquidity");
+    const swapTxs = new Set(moves.filter((l) => l.eventName === "HookSwap").map((l) => l.transactionHash));
+    const samples = logs.filter((l) => l.eventName === "DetectorSample");
+    const [times, senders] = await Promise.all([
+      readAll([...new Set([...moves, ...samples].map((l) => l.blockNumber))], async (b) => new Date(Number((await client.getBlock({ blockNumber: b })).timestamp) * 1000).toISOString()),
+      readAll([...swapTxs], async (hash) => (await client.getTransaction({ hash })).from.toLowerCase()),
+    ]);
+    return { logs, moves, samples, times, senders };
+  };
+
+  const hook = dep.hook.toLowerCase();
+  const units = (leg: "usdc" | "weth", v: bigint) => Math.abs(Number(formatUnits(v, dep.decimals[leg])));
+
+  for (let page = 0, from = fromBlock; from <= head && page < (opts.maxChunks ?? 10) && run.swaps.length + run.lpEvents.length + run.samples.length < MAX_ROWS; page++, from += chunk) {
+    const to = from + chunk - 1n < head ? from + chunk - 1n : head;
+    // a rate-limited page ends the run; the pages before it are kept, so catching up always advances
+    const read = await readPage(from, to).catch((e) => { if (page === 0) throw e; });
+    if (!read) break;
+    const { logs, moves, samples, times, senders } = read;
+
+    // one sample opens each block that trades; every swap in the block is charged by it
+    const atBlock = new Map<bigint, { kappa: number; trend: string }>();
+    for (const l of samples) {
+      const a = l.args as unknown as Record<"priceWad" | "r" | "sPos" | "sNeg" | "dWad" | "sigmaWad" | "kappaWad" | "feeWad", bigint> & { trend: number };
+      const kappa = fromWad(a.kappaWad), trend = marketTrend(dep, Number(a.trend));
+      atBlock.set(l.blockNumber, { kappa, trend });
+      run.samples.push({
+        hook, block_number: Number(l.blockNumber), ts: times.get(l.blockNumber)!, price: marketPrice(dep, a.priceWad),
+        r: fromWad(a.r), s_pos: fromWad(a.sPos), s_neg: fromWad(a.sNeg), d: fromWad(a.dWad), sigma: fromWad(a.sigmaWad), kappa, trend, fee: fromWad(a.feeWad),
+      });
+    }
+
+    // LP shares are the hook's own token: a deposit mints them, a withdrawal burns them (the
+    // first deposit also locks a dust amount at 0xdead)
+    type Shares = { from: Address; to: Address; value: bigint };
+    const shareMoves = logs.filter((l) => l.eventName === "Transfer").map((l) => ({ tx: l.transactionHash, at: l.logIndex, ...(l.args as Shares) }));
+    const sharesFor = (tx: Hex, at: number, add: boolean) =>
+      shareMoves
+        .filter((m) => m.tx === tx && (add ? m.from === zeroAddress && m.to.toLowerCase() !== LOCKED : m.to === zeroAddress))
+        .sort((x, y) => Math.abs(x.at - at) - Math.abs(y.at - at))[0];
+
+    for (const l of moves) {
+      const { amount0, amount1 } = l.args as { amount0: bigint; amount1: bigint };
+      const legs = fromPair(dep, [amount0, amount1]);
+      const usdc = units("usdc", legs.usdc), weth = units("weth", legs.weth);
+      const common = { tx_hash: l.transactionHash.toLowerCase(), log_index: l.logIndex, block_number: Number(l.blockNumber), ts: times.get(l.blockNumber)!, hook };
+      if (l.eventName === "HookSwap") {
+        const buy = legs.usdc > 0n; // positive = paid in
+        const { kappa, trend } = atBlock.get(l.blockNumber) ?? { kappa: 0, trend: "none" };
+        const withTrend = kappa > 0 && trend === (buy ? "up" : "down");
+        run.swaps.push({
+          ...common, trader: senders.get(l.transactionHash)!, zero_for_one: sideToZeroForOne(dep, buy ? "buy" : "sell"), side: buy ? "buy_weth" : "sell_weth",
+          amount_in: buy ? usdc : weth, amount_out: buy ? weth : usdc, price: weth > 0 ? usdc / weth : 0, notional_usdc: usdc,
+          kappa, trend, spread_frac: withTrend ? kappa : 0, with_trend: withTrend, lvr_captured_usdc: withTrend ? usdc * kappa : 0,
+        });
+      } else {
+        const add = amount0 < 0n || amount1 < 0n; // negative = paid to the pool
+        const t = sharesFor(l.transactionHash, l.logIndex, add);
+        run.lpEvents.push({
+          ...common, wallet: (t ? (add ? t.to : t.from) : (l.args as { sender: Address }).sender).toLowerCase(), kind: add ? "add" : "remove",
+          shares: t ? fromWad(t.value) : 0, amount0: usdc, amount1: weth,
+          value_usdc: usdc * 2, // liquidity moves at the pool's ratio, so both sides are worth the same
+        });
+      }
+    }
+    run.toBlock = to;
+  }
+  return run;
+}
+
+/** Read each key once, 20 at a time. */
+async function readAll<K, V>(keys: K[], read: (k: K) => Promise<V>): Promise<Map<K, V>> {
+  const out = new Map<K, V>();
+  for (let i = 0; i < keys.length; i += 20) {
+    await Promise.all(keys.slice(i, i + 20).map(async (k) => out.set(k, await read(k))));
+  }
+  return out;
+}

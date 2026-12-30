@@ -1,5 +1,6 @@
 export * from "./abi/index.js";
 export * from "./deployments.js";
+export * from "./errors.js";
 export * from "./units.js";
 export * from "./pool.js";
 export * from "./regime.js";

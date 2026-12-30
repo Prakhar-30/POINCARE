@@ -13,6 +13,7 @@ import {
   type PoincareClient,
   type PoincareDeployment,
   type Side,
+  safeErrorText,
   buildEditParams,
   buildEditTx,
   buildOrderParams,
@@ -28,6 +29,13 @@ import {
 } from "@poincaretrade/sdk";
 import { getAddress, isAddress, type Address } from "viem";
 import { HttpError, json } from "./json.js";
+import { clientIp, createCache, createRateLimit, readJson } from "./limits.js";
+
+const MAX_BODY_BYTES = 8_192;
+/** An order may give up at most this much per fill; the contract itself allows any value. */
+const MAX_ORDER_BPS = 1_000;
+/** Orders returned for one address, newest last. */
+const MAX_ORDERS = 100;
 
 /**
  * The Poincaré HTTP API. Stateless: every answer is read from the chain at request time, and
@@ -43,7 +51,7 @@ import { HttpError, json } from "./json.js";
  *   GET  /lp/position?owner=0x..         LP shares, pool share and what they redeem for
  *   GET  /lp/add/build?owner=0x..&usdc=100 (or &weth=0.05)[&slippageBps=50]   unsigned deposit
  *   GET  /lp/remove/build?owner=0x..&percent=50 (or &shares=..)[&slippageBps=50] unsigned withdrawal
- *   GET  /dca/orders?owner=0x..          an address's orders with next-fill status
+ *   GET  /dca/orders?owner=0x..[&limit=20]  an address's orders with next-fill status
  *   GET  /dca/orders/:id                 one order + the contract's verdict on its next fill
  *   POST /dca/plan                       validate an order and preview its first fill
  *   POST /dca/tx/create                  unsigned approve + createOrder ({ owner, ...order })
@@ -51,27 +59,34 @@ import { HttpError, json } from "./json.js";
  *   POST /dca/tx/pause|resume            unsigned tx ({ id }); 409 if already in that state
  *   POST /dca/tx/edit                    unsigned editOrder ({ id, slices?, intervalSec?, ... })
  */
-export function createApiHandler(opts: { poincare: PoincareClient; now?: () => number; basePath?: string }) {
+export function createApiHandler(opts: { poincare: PoincareClient; now?: () => number; basePath?: string; requestsPerMinute?: number }) {
   const { poincare } = opts;
   const now = opts.now ?? (() => Math.floor(Date.now() / 1000));
   const base = opts.basePath ?? "/poincare-api";
+  const cached = createCache();
+  const allowed = createRateLimit(opts.requestsPerMinute ?? 120, 60_000);
+  const regime = () => cached("regime", 1_000, () => poincare.regime());
 
   const routes: Array<[method: string, pattern: RegExp, run: (m: RegExpMatchArray, url: URL, body: any) => Promise<unknown>]> = [
     ["GET", /^\/?$/, async () => ({ name: "poincare-api", docs: "GET /regime, /regime/history, /quote, /swap/build, /lp/position, /lp/add/build, /lp/remove/build, /dca/orders; POST /dca/plan, /dca/tx/*" })],
     ["GET", /^\/health$/, async () => {
-      const block = await poincare.publicClient.getBlockNumber();
-      return { ok: true, chainId: poincare.deployment.chainId, block, dca: poincare.deployment.dca ?? null };
+      // the chain id comes from the RPC, so an RPC for the wrong network cannot look healthy
+      const [block, chainId] = await cached("health", 2_000, () => Promise.all([poincare.publicClient.getBlockNumber(), poincare.publicClient.getChainId()]));
+      if (chainId !== poincare.deployment.chainId) throw new Error(`RPC serves chain ${chainId}, not ${poincare.deployment.chainId}`);
+      return { ok: true, network: poincare.deployment.name, chainId, block, dca: poincare.deployment.dca ?? null };
     }],
     ["GET", /^\/regime$/, async () => {
-      const r = await poincare.regime();
+      const r = await regime();
       return { summary: summarize(r), regime: r };
     }],
     ["GET", /^\/regime\/history$/, async (_m, url) => {
       const blocks = intParam(url, "blocks", 3000, 100, 20_000);
-      const head = await poincare.publicClient.getBlockNumber();
-      const from = head > BigInt(blocks) ? head - BigInt(blocks) : 0n;
-      const samples = await poincare.history(from, head);
-      return { fromBlock: from, toBlock: head, sampleCount: samples.length, onsets: trendOnsets(samples), samples };
+      return cached(`history:${blocks}`, 15_000, async () => {
+        const head = await poincare.publicClient.getBlockNumber();
+        const from = head > BigInt(blocks) ? head - BigInt(blocks) : 0n;
+        const samples = await poincare.history(from, head);
+        return { fromBlock: from, toBlock: head, sampleCount: samples.length, onsets: trendOnsets(samples), samples };
+      });
     }],
     ["GET", /^\/quote$/, async (_m, url) => {
       const side = sideParam(url.searchParams.get("side"));
@@ -98,17 +113,18 @@ export function createApiHandler(opts: { poincare: PoincareClient; now?: () => n
       const owner = addressParam(url.searchParams.get("owner"), "owner");
       const pct = url.searchParams.get("percent"), sh = url.searchParams.get("shares");
       if (pct !== null && !(DECIMAL.test(pct) && Number(pct) > 0 && Number(pct) <= 100)) throw new HttpError(400, "percent must be in (0, 100]");
-      if (sh !== null && !/^\d+$/.test(sh)) throw new HttpError(400, "shares must be a whole number of base units");
+      if (sh !== null && !/^\d{1,40}$/.test(sh)) throw new HttpError(400, "shares must be a whole number of base units");
       const slippageBps = url.searchParams.has("slippageBps") ? intParam(url, "slippageBps", DEFAULT_SWAP_SLIPPAGE_BPS, 0, MAX_SWAP_SLIPPAGE_BPS) : undefined;
       return poincare.lp.planRemove(owner, { percent: pct === null ? undefined : Number(pct), shares: sh === null ? undefined : BigInt(sh) }, { slippageBps, now: now() });
     }],
     ["GET", /^\/dca\/orders$/, async (_m, url) => {
       const owner = addressParam(url.searchParams.get("owner"), "owner");
-      const orders = await poincare.dca.ordersOf(owner);
-      const views = await Promise.all(orders.slice(-100).map(async (o) => ({ ...view(poincare.deployment, o), nextFill: (await poincare.dca.preview(o.id)).status })));
-      return { owner, count: orders.length, orders: views };
+      const limit = intParam(url, "limit", 20, 1, MAX_ORDERS);
+      const [count, orders] = await Promise.all([poincare.dca.orderCountOf(owner), poincare.dca.ordersOf(owner, limit)]);
+      const views = await Promise.all(orders.map(async (o) => ({ ...view(poincare.deployment, o), nextFill: (await poincare.dca.preview(o.id)).status })));
+      return { owner, count, orders: views };
     }],
-    ["GET", /^\/dca\/orders\/(\d+)$/, async (m) => {
+    ["GET", /^\/dca\/orders\/(\d{1,20})$/, async (m) => {
       const id = BigInt(m[1]);
       const o = await poincare.dca.order(id);
       if (!o) throw new HttpError(404, `no DCA order #${id}`);
@@ -117,10 +133,10 @@ export function createApiHandler(opts: { poincare: PoincareClient; now?: () => n
     }],
     ["POST", /^\/dca\/plan$/, async (_m, _u, body) => {
       const t = now();
-      const r = await poincare.regime();
+      const r = await regime();
       // F-3: no limit given -> the auto limit around the current price, as /dca/tx/create sets it
       const input = withReferencePrice(orderInput(body), r.price);
-      const p = buildOrderParams(poincare.deployment, input, t);
+      const p = buildOrderParams(poincare.deployment, { minSlice: poincare.deployment.dcaMinSlice?.[inputLeg(input.side)], ...input }, t);
       const start = p.startTime === 0n ? BigInt(t) : p.startTime;
       const first = await planSliceQuoted(
         {
@@ -142,7 +158,8 @@ export function createApiHandler(opts: { poincare: PoincareClient; now?: () => n
     }],
     ["POST", /^\/dca\/tx\/create$/, async (_m, _u, body) => {
       const owner = addressParam(body?.owner, "owner");
-      return { owner, transactions: await poincare.dca.build.create(owner, orderInput(body)) };
+      const input = orderInput(body);
+      return { owner, recipient: input.recipient ?? owner, warnings: orderWarnings(owner, input), transactions: await poincare.dca.build.create(owner, input) };
     }],
     ["POST", /^\/dca\/tx\/execute$/, async (_m, _u, body) => {
       const id = idParam(body?.id);
@@ -176,7 +193,7 @@ export function createApiHandler(opts: { poincare: PoincareClient; now?: () => n
     ["POST", /^\/dca\/tx\/edit$/, async (_m, _u, body) => {
       const id = idParam(body?.id);
       const o = await openOrder(id);
-      return { transactions: [buildEditTx(poincare.deployment, id, buildEditParams(poincare.deployment, o, editInput(body), now()))] };
+      return { transactions: [buildEditTx(poincare.deployment, id, buildEditParams(poincare.deployment, o, { minSlice: poincare.deployment.dcaMinSlice?.[inputLeg(o.side)], ...editInput(body) }, now()))] };
     }],
   ];
 
@@ -189,6 +206,7 @@ export function createApiHandler(opts: { poincare: PoincareClient; now?: () => n
 
   return async function handle(req: Request): Promise<Response> {
     if (req.method === "OPTIONS") return new Response("ok", { headers: { ...corsOnly() } });
+    if (!allowed(clientIp(req))) return json({ error: "too many requests, slow down" }, 429, { "Retry-After": "60" });
     const url = new URL(req.url);
     // Supabase serves the function at /functions/v1/<name>/...; route on what follows the name.
     const at = url.pathname.indexOf(base);
@@ -196,8 +214,9 @@ export function createApiHandler(opts: { poincare: PoincareClient; now?: () => n
     let body: unknown;
     if (req.method === "POST") {
       try {
-        body = await req.json();
-      } catch {
+        body = await readJson(req, MAX_BODY_BYTES);
+      } catch (e) {
+        if (e instanceof RangeError) return json({ error: `body must be at most ${MAX_BODY_BYTES} bytes` }, 413);
         return json({ error: "body must be JSON" }, 400);
       }
     }
@@ -224,8 +243,9 @@ function errorResponse(e: unknown): Response {
   if (e instanceof DcaParamError) return json({ error: e.message, reason: e.reason }, 400);
   if (e instanceof SwapParamError || e instanceof LpParamError) return json({ error: e.message }, 400);
   if (e instanceof DcaNotDeployedError) return json({ error: "The DCA contract is not configured on this API (POINCARE_DCA_ADDRESS)." }, 503);
-  const msg = e instanceof Error ? e.message : String(e);
-  return json({ error: `upstream: ${msg.slice(0, 200)}` }, 502);
+  // never the error itself: it can carry the RPC URL and its key
+  console.error("upstream:", safeErrorText(e));
+  return json({ error: "upstream unavailable, try again" }, 502);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -248,7 +268,16 @@ function view(dep: PoincareDeployment, o: DcaOrder) {
   };
 }
 
-const DECIMAL = /^\d+(\.\d+)?$/;
+/** What a wallet should show before anyone signs this order. */
+function orderWarnings(owner: Address, o: DcaOrderInput): string[] {
+  const w: string[] = [];
+  if (o.recipient && o.recipient !== owner) w.push(`Every fill goes to ${o.recipient}, not to the owner ${owner}. Only sign if you meant that.`);
+  if (o.limitPrice === null) w.push("This order has no price limit: fills follow the pool price wherever it goes.");
+  return w;
+}
+
+// bounded, so a huge number cannot tie up the parser
+const DECIMAL = /^\d{1,40}(\.\d{1,40})?$/;
 
 function sideParam(v: unknown): Side {
   if (v === "buy" || v === "sell") return v;
@@ -256,7 +285,7 @@ function sideParam(v: unknown): Side {
 }
 
 function amountParam(v: unknown): string {
-  if (typeof v === "number" && Number.isFinite(v) && v > 0) return String(v);
+  if (typeof v === "number" && v > 0) v = String(v); // "1e+21" then fails the pattern
   if (typeof v === "string" && DECIMAL.test(v) && Number(v) > 0) return v;
   throw new HttpError(400, "amount must be a positive decimal, e.g. \"100\"");
 }
@@ -267,7 +296,7 @@ function addressParam(v: unknown, name: string): Address {
 }
 
 function idParam(v: unknown): bigint {
-  if ((typeof v === "number" && Number.isInteger(v) && v > 0) || (typeof v === "string" && /^\d+$/.test(v) && v !== "0")) return BigInt(v);
+  if ((typeof v === "number" && Number.isInteger(v) && v > 0) || (typeof v === "string" && /^\d{1,20}$/.test(v) && !/^0+$/.test(v))) return BigInt(v);
   throw new HttpError(400, "id must be a positive integer");
 }
 
@@ -283,6 +312,11 @@ const optInt = (v: unknown, name: string): number | undefined => {
   if (v === undefined || v === null) return undefined;
   if (typeof v === "number" && Number.isInteger(v)) return v;
   throw new HttpError(400, `${name} must be an integer`);
+};
+const optBps = (v: unknown, name: string): number | undefined => {
+  const n = optInt(v, name);
+  if (n !== undefined && (n < 0 || n > MAX_ORDER_BPS)) throw new HttpError(400, `${name} must be in 0..${MAX_ORDER_BPS}`);
+  return n;
 };
 const optBool = (v: unknown, name: string): boolean | undefined => {
   if (v === undefined || v === null) return undefined;
@@ -302,10 +336,10 @@ function editInput(body: any): DcaEditInput {
     startTime: optInt(body.startTime, "startTime"),
     deadline: optInt(body.deadline, "deadline"),
     duration: optInt(body.durationSec, "durationSec"),
-    maxSpreadBps: optInt(body.maxSpreadBps, "maxSpreadBps"),
+    maxSpreadBps: optBps(body.maxSpreadBps, "maxSpreadBps"),
     pauseOnTrend: optBool(body.pauseOnTrend, "pauseOnTrend"),
     catchUp: optBool(body.catchUp, "catchUp"),
-    maxSlippageBps: optInt(body.maxSlippageBps, "maxSlippageBps"),
+    maxSlippageBps: optBps(body.maxSlippageBps, "maxSlippageBps"),
     limitPrice: lp,
   };
 }
@@ -327,10 +361,10 @@ function orderInput(body: any): DcaOrderInput {
     interval: intervalSec,
     startTime: optInt(body.startTime, "startTime"),
     deadline: optInt(body.deadline, "deadline"),
-    maxSpreadBps: optInt(body.maxSpreadBps, "maxSpreadBps"),
+    maxSpreadBps: optBps(body.maxSpreadBps, "maxSpreadBps"),
     pauseOnTrend: optBool(body.pauseOnTrend, "pauseOnTrend"),
     catchUp: optBool(body.catchUp, "catchUp"),
-    maxSlippageBps: optInt(body.maxSlippageBps, "maxSlippageBps"),
+    maxSlippageBps: optBps(body.maxSlippageBps, "maxSlippageBps"),
     limitPrice: body.limitPrice,
     recipient: body.recipient === undefined ? undefined : addressParam(body.recipient, "recipient"),
   };

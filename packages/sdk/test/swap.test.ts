@@ -46,7 +46,7 @@ describe("planSwap", () => {
     expect(key).toMatchObject({ hooks: dep.hook, fee: KEY.fee, tickSpacing: KEY.tickSpacing });
     expect(hookData).toBe("0x");
     expect(receiver).toBe(FROM);
-    expect(deadline).toBe(BigInt(NOW + 1200));
+    expect(deadline).toBe(BigInt(NOW + 600));
     expect(p.warnings).toEqual([]);
   });
 

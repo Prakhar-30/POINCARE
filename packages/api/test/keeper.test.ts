@@ -20,6 +20,8 @@ type FakeOpts = {
   orders?: Record<string, FakeOrder>;
   /** executeSlice reverts for these ids (e.g. a recipient the token blacklists) */
   revertIds?: bigint[];
+  maxFeePerGas?: bigint;
+  chainId?: number;
 };
 const MID = 434_000_000_000_000n; // ~1/2304 WETH per USDC
 const BIG: FakeOrder = { zeroForOne: true, scheduleBudget: 1000n * W, slices: 10 }; // 100 USDC slices
@@ -30,6 +32,8 @@ function fakeChain(statusById: Record<string, number>, opts: FakeOpts = {}) {
   const ids = Object.keys(statusById).map(BigInt);
   const publicClient = {
     getBlockNumber: async () => 1_000_000n,
+    estimateFeesPerGas: async () => ({ maxFeePerGas: opts.maxFeePerGas ?? 10_000_000n }),
+    getBalance: async () => W / 100n,
     readContract: async ({ functionName, args, blockNumber }: { functionName: string; args?: readonly unknown[]; blockNumber?: bigint }) => {
       switch (functionName) {
         case "midPriceWad":
@@ -63,7 +67,7 @@ function fakeChain(statusById: Record<string, number>, opts: FakeOpts = {}) {
   } as unknown as PublicClient;
   const walletClient = {
     account: { address: KEEPER },
-    chain: null,
+    chain: { id: opts.chainId ?? 1301 },
     sendTransaction: async ({ data, gas }: { data: Hex; gas: bigint }) => {
       const d = decodeFunctionData({ abi: dcaAbi, data });
       sent.push({ fn: d.functionName, id: (d.args as [bigint])[0], gas });
@@ -77,7 +81,7 @@ describe("runKeeper", () => {
   it("fills ready orders, refunds expired ones, and only counts held ones", async () => {
     const c = fakeChain({ "1": 0, "2": 7, "3": 8, "4": 4, "5": 0, "6": 10 });
     const run = await runKeeper({ ...c, deployment: dep });
-    expect(c.sent.map((s) => [s.fn, s.id])).toEqual([["closeExpired", 4n], ["executeSlice", 1n], ["executeSlice", 5n]]);
+    expect(c.sent.map((s) => [s.fn, s.id])).toEqual([["executeSlice", 1n], ["executeSlice", 5n], ["closeExpired", 4n]]);
     expect(c.sent.every((s) => s.gas > 0n)).toBe(true); // explicit gas, no estimation
     expect(run.executed.map((e) => e.id)).toEqual([1n, 5n]);
     expect(run.refunded.map((e) => e.id)).toEqual([4n]);
@@ -140,12 +144,12 @@ describe("runKeeper", () => {
     // order 2 reads ready in canExecute but its recipient is blacklisted by the token
     const c = fakeChain({ "1": 0, "2": 0, "3": 0, "4": 4 }, { revertIds: [2n] });
     const run = await runKeeper({ ...c, deployment: dep, maxTx: 3 });
-    expect(c.sent.map((s) => [s.fn, s.id])).toEqual([["closeExpired", 4n], ["executeSlice", 1n], ["executeSlice", 3n]]);
+    expect(c.sent.map((s) => [s.fn, s.id])).toEqual([["executeSlice", 1n], ["executeSlice", 3n], ["closeExpired", 4n]]);
     expect(run.held["would-revert"]).toBe(1);
     expect(run.executed.map((e) => e.id)).toEqual([1n, 3n]);
     expect(run.errors).toEqual([]);
     expect(run.deferred).toBe(0); // the skipped slice did not use a slot of the cap
-    expect(c.simulated).toEqual(["executeSlice", "executeSlice", "executeSlice"]); // refunds are not simulated
+    expect(c.simulated).toEqual(["executeSlice", "executeSlice", "executeSlice", "closeExpired"]);
   });
 
   it("skips dust orders and sends the largest slices first", async () => {
@@ -172,9 +176,43 @@ describe("runKeeper", () => {
       "5": { zeroForOne: true, scheduleBudget: W / 1000n, slices: 10 }, //    0.0001 WETH = 0.35 USDC slices: dust
     };
     const mid = 3_500n * USDC; // USDC base units per WETH, as the Lens returns it on Base
-    const c = fakeChain({ "1": 0, "2": 0, "3": 0, "4": 0, "5": 0 }, { orders, midNow: mid, midPast: mid });
+    const c = fakeChain({ "1": 0, "2": 0, "3": 0, "4": 0, "5": 0 }, { orders, midNow: mid, midPast: mid, chainId: 8453 });
     const run = await runKeeper({ ...c, deployment: withDca(BASE_SHAPED, DCA) });
     expect(c.sent.map((s) => s.id)).toEqual([3n, 4n, 2n]);
     expect(run.held.dust).toBe(2);
+  });
+
+  it("a swarm of expired orders cannot crowd out the fills", async () => {
+    const statuses = Object.fromEntries(Array.from({ length: 120 }, (_, i) => [String(i + 1), i === 119 ? 0 : 4]));
+    const c = fakeChain(statuses);
+    const run = await runKeeper({ ...c, deployment: dep });
+    expect(run.checked).toBe(120);
+    expect(c.sent[0]).toMatchObject({ fn: "executeSlice", id: 120n });
+    expect(run.refunded).toHaveLength(5);
+    expect(run.deferred).toBe(114);
+  });
+
+  it("sends nothing during a gas spike, and nothing once its time is up", async () => {
+    const dear = fakeChain({ "1": 0, "2": 4 }, { maxFeePerGas: 50n * 10n ** 9n });
+    expect((await runKeeper({ ...dear, deployment: dep })).held["gas-price"]).toBe(2);
+    expect(dear.sent).toEqual([]);
+    const slow = fakeChain({ "1": 0 });
+    const clock = [0, 0]; // the pass starts, the scan runs, then a slow RPC eats the rest
+    const run = await runKeeper({ ...slow, deployment: dep, now: () => clock.pop() ?? 60_000 });
+    expect(slow.sent).toEqual([]);
+    expect(run.deferred).toBe(1);
+  });
+
+  it("looks back the same time on every chain, whatever its block speed", async () => {
+    const blocks: bigint[] = [];
+    const c = fakeChain({ "1": 0 }, { chainId: 8453 });
+    const read = c.publicClient.readContract;
+    (c.publicClient as { readContract: unknown }).readContract = async (a: never) => {
+      const b = (a as { blockNumber?: bigint }).blockNumber;
+      if (b) blocks.push(1_000_000n - b);
+      return read(a);
+    };
+    await runKeeper({ ...c, deployment: withDca({ ...BASE_SHAPED, blockMs: 200 }, DCA) });
+    expect(blocks).toEqual([75n, 300n, 600n]);
   });
 });

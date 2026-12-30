@@ -29,11 +29,20 @@ import {
 } from "@poincaretrade/sdk";
 import { getAddress, type Address, type TransactionReceipt } from "viem";
 import { z } from "zod";
-import { describeRegime, fail, ok } from "./format.js";
+import { describeRegime, fail, ok as result } from "./format.js";
 import { registerPrompts } from "./prompts.js";
 
 /** The user's own key, if they configured one. Without it every write tool returns unsigned txs. */
-export type Signer = { address: Address; send: (tx: TxRequest) => Promise<TransactionReceipt> };
+export type Signer = {
+  address: Address;
+  send: (tx: TxRequest) => Promise<TransactionReceipt>;
+  /** Largest order this key may open or re-plan, in USDC value. */
+  maxOrderUsdc?: number;
+};
+
+/** The most an order sent from the configured key may give up per fill (spread or slippage). */
+const MAX_SENT_BPS = 1_000;
+const CONFIRM_TTL_SEC = 600;
 
 export type ServerOptions = {
   poincare: PoincareClient;
@@ -49,6 +58,11 @@ const sendFlag = z
   .boolean()
   .optional()
   .describe("Broadcast with the key configured in POINCARE_PRIVATE_KEY. Omit or false to get unsigned transactions instead.");
+
+const confirmCode = z
+  .string()
+  .optional()
+  .describe("With send=true: the confirmCode an identical call without it returned. Show the user that preview and get their yes first.");
 
 const orderShape = {
   side,
@@ -87,6 +101,14 @@ function toInput(a: OrderArgs): DcaOrderInput {
   };
 }
 
+/** What the signer should read before opening this order. */
+function orderWarnings(owner: Address, a: OrderArgs): string[] {
+  const w: string[] = [];
+  if (a.recipient && getAddress(a.recipient) !== owner) w.push(`Every fill goes to ${getAddress(a.recipient)}, not to the owner ${owner}. Only sign if you meant that.`);
+  if (a.limitPrice === "none") w.push("This order has no price limit: fills follow the pool price wherever it goes.");
+  return w;
+}
+
 function orderView(dep: PoincareDeployment, o: DcaOrder) {
   const input = (v: bigint) => describeLeg(dep, inputLeg(o.side), v);
   return {
@@ -109,7 +131,12 @@ export function createServer(opts: ServerOptions): McpServer {
   const { poincare, signer } = opts;
   const dep = poincare.deployment;
   const now = opts.now ?? (() => Math.floor(Date.now() / 1000));
-  const server = new McpServer({ name: "poincare", version: "0.1.4" });
+  const server = new McpServer(
+    { name: "poincare", version: "0.2.0" },
+    { instructions: `Connected to ${dep.name} (chain ${dep.chainId}): ${dep.testnet ? "test tokens with no value" : "real funds"}. Say which network you are on when you give prices or build transactions.` },
+  );
+  /** Every answer names its network, so a testnet price is never passed on as a mainnet one. */
+  const ok = (data: Record<string, unknown>) => result({ network: dep.name, chainId: dep.chainId, ...data });
   registerPrompts(server);
 
   type RunResult =
@@ -122,6 +149,35 @@ export function createServer(opts: ServerOptions): McpServer {
     const receipts: TransactionReceipt[] = [];
     for (const tx of txs) receipts.push(await signer.send(tx));
     return { sent: true, transactions: receipts.map((r) => ({ hash: r.transactionHash, block: r.blockNumber, status: r.status })), receipts };
+  };
+
+  /**
+   * Sending an order from the user's key takes two identical calls: the first returns a one-use
+   * code with what would happen, the second repeats it with the code. A changed argument, or a
+   * single call slipped in by text the agent read, sends nothing.
+   */
+  const pending = new Map<string, { args: string; expires: number }>();
+  const confirmed = (tool: string, { confirm, ...args }: { confirm?: string } & Record<string, unknown>): { confirmCode: string } | null => {
+    const key = JSON.stringify([tool, Object.entries(args).filter(([, v]) => v !== undefined).sort(([a], [b]) => (a < b ? -1 : 1))]);
+    const hit = confirm === undefined ? undefined : pending.get(confirm);
+    if (hit) pending.delete(confirm!);
+    if (hit && hit.args === key && hit.expires >= now()) return null;
+    if (confirm !== undefined) throw new Error("this confirmCode is unknown, used, expired, or belongs to different arguments: preview again without it");
+    const code = crypto.randomUUID().slice(0, 8);
+    pending.set(code, { args: key, expires: now() + CONFIRM_TTL_SEC });
+    return { confirmCode: code };
+  };
+
+  /** What an order sent from the configured key may never do, whoever asks. */
+  const checkSendable = async (o: { side: "buy" | "sell"; budget: string | bigint; recipient?: string; limitPrice?: string; maxSpreadBps?: number; maxSlippageBps?: number }) => {
+    if (!signer) throw new Error("send=true needs POINCARE_PRIVATE_KEY in the MCP server's environment");
+    if (o.recipient && getAddress(o.recipient) !== getAddress(signer.address)) throw new Error("send=true only pays the configured key's own address: leave `recipient` out, or sign the unsigned transactions yourself");
+    if (o.limitPrice === "none") throw new Error("send=true needs a price limit: omit limitPrice for the default, or set one");
+    if ((o.maxSpreadBps ?? 0) > MAX_SENT_BPS || (o.maxSlippageBps ?? 0) > MAX_SENT_BPS) throw new Error(`send=true allows at most ${MAX_SENT_BPS} bps of spread and slippage`);
+    if (signer.maxOrderUsdc === undefined) return;
+    const units = Number(typeof o.budget === "bigint" ? formatLeg(dep, inputLeg(o.side), o.budget) : o.budget);
+    const usdc = o.side === "buy" ? units : units * (await poincare.regime()).price;
+    if (!(usdc <= signer.maxOrderUsdc)) throw new Error(`this order is worth about ${usdc.toFixed(2)} USDC, over the ${signer.maxOrderUsdc} USDC cap set in POINCARE_MAX_ORDER_USDC`);
   };
 
   const ownerOf = (given?: string): Address => {
@@ -375,7 +431,7 @@ export function createServer(opts: ServerOptions): McpServer {
         const t = now();
         const r = await poincare.regime();
         // F-3: no limit given -> the auto limit around the current price, as dca_create_order sets it
-        const p = buildOrderParams(dep, withReferencePrice(toInput(args as OrderArgs), r.price), t);
+        const p = buildOrderParams(dep, { minSlice: dep.dcaMinSlice?.[inputLeg(args.side)], ...withReferencePrice(toInput(args as OrderArgs), r.price) }, t);
         const start = p.startTime === 0n ? BigInt(t) : p.startTime;
         const sideSpread = args.side === "buy" ? r.raw.spreadBuy : r.raw.spreadSell;
         const first = await planSliceQuoted(
@@ -416,9 +472,9 @@ export function createServer(opts: ServerOptions): McpServer {
     {
       title: "Create a DCA order",
       description:
-        "Escrow the budget in the PoincareDCA contract and open the order. Returns the unsigned approve + create transactions, or sends them when send=true and a key is configured.",
-      inputSchema: { ...orderShape, owner: address.optional().describe("Order owner; defaults to the configured key's address"), send: sendFlag },
-      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+        "Escrow the budget in the PoincareDCA contract and open the order. Returns the unsigned approve + create transactions. With send=true and a configured key, the first call returns a preview and a confirmCode; show it to the user, and only on their yes repeat the call with that code.",
+      inputSchema: { ...orderShape, owner: address.optional().describe("Order owner; defaults to the configured key's address"), send: sendFlag, confirm: confirmCode },
+      annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
     },
     async (args) => {
       try {
@@ -426,13 +482,18 @@ export function createServer(opts: ServerOptions): McpServer {
         if (args.send && signer && from.toLowerCase() !== signer.address.toLowerCase()) {
           throw new Error("send=true creates the order from the configured key; `owner` must be that address");
         }
-        const txs = await poincare.dca.build.create(from, toInput(args as unknown as OrderArgs));
+        const order = args as unknown as OrderArgs;
+        const warnings = orderWarnings(from, order);
+        if (args.send) await checkSendable({ ...order, budget: order.amount });
+        const txs = await poincare.dca.build.create(from, toInput(order));
+        const preview = args.send ? confirmed("dca_create_order", args) : null;
+        if (preview) return ok({ sent: false, owner: from, ...preview, warnings, transactions: txs, note: "Nothing was sent. Show this to the user; on their yes, repeat the call with confirm set to confirmCode." });
         const res = await run(txs, args.send);
         if (res.sent) {
           const id = orderIdFromReceipt(poincare.deployment, res.receipts[res.receipts.length - 1]);
           return ok({ sent: true, orderId: id, transactions: res.transactions });
         }
-        return ok({ owner: from, ...res });
+        return ok({ owner: from, recipient: args.recipient ?? from, warnings, ...res });
       } catch (e) {
         return fail(e);
       }
@@ -608,13 +669,15 @@ export function createServer(opts: ServerOptions): McpServer {
         maxSlippageBps: z.number().int().min(0).max(10_000).optional(),
         limitPrice: z.union([z.string().regex(/^\d+(\.\d+)?$/), z.literal("none")]).optional().describe("USDC per WETH, or \"none\" to remove the limit"),
         send: sendFlag,
+        confirm: confirmCode,
       },
-      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+      annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
     },
     async (a) => {
       try {
         const id = BigInt(a.id);
-        await ownedOpen(id, Boolean(a.send));
+        const o = await ownedOpen(id, Boolean(a.send));
+        if (a.send) await checkSendable({ side: o.side, budget: o.remaining, ...a });
         const tx = await poincare.dca.build.edit(id, {
           slices: a.slices,
           interval: a.intervalSec,
@@ -626,6 +689,8 @@ export function createServer(opts: ServerOptions): McpServer {
           maxSlippageBps: a.maxSlippageBps,
           limitPrice: a.limitPrice === "none" ? null : a.limitPrice,
         });
+        const preview = a.send ? confirmed("dca_edit_order", a) : null;
+        if (preview) return ok({ orderId: id, sent: false, ...preview, transactions: [tx], note: "Nothing was sent. Show this to the user; on their yes, repeat the call with confirm set to confirmCode." });
         const res = await run([tx], a.send);
         return ok({ orderId: id, sent: res.sent, transactions: res.transactions, ...(res.sent ? {} : { note: res.note }) });
       } catch (e) {
