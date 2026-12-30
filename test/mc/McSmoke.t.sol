@@ -31,8 +31,11 @@ contract McSmokeTest is McBase {
         _arb(arb);
         uint256 mid = _mid36();
         int256 dev = _bps(int256(mid) - int256(p36), p36); // bps * 1e4 of p36
-        // fee <= 1% and spread <= 10% on every config: the arbitraged mid sits within ~12% of p36
-        assertLt(dev < 0 ? -dev : dev, 1200 * 1e4, "smoke: arbitrage does not track p36");
+        // fee <= 1% and spread <= 10% on every config, so the arbitrage stops at most
+        // 1 / (0.99 * 0.90) - 1 = 12.23% above p36 (plus its 1 bp), or 10.9% below it. The bound
+        // was 12% until the Base timing runs (0.2 s blocks), where the spread sits at its cap more
+        // often and the sell side reached 12.04%.
+        assertLt(dev < 0 ? -dev : dev, 1225 * 1e4, "smoke: arbitrage does not track p36");
         assertGt(swapsOk, 0, "smoke: no swap executed");
         _csv(
             "SMOKE",

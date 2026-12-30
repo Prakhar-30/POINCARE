@@ -514,7 +514,7 @@ contract McS8ReentrancyTest is McGroupC {
             // the keeper fills the attacker's order: output (maybe the 777 token) goes to the attacker
             uint256 id = reen.orderId();
             if (id == 0) return false;
-            if (_coin(5000)) _next(_u(30, 60) / BT + 1);
+            if (_coin(5000)) _next(_blocksFor(_u(30, 60)) + 1);
             vm.prank(keeper);
             try dca.executeSlice(id) {
                 ok = true;

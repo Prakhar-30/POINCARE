@@ -11,6 +11,7 @@ import {BaseCustomAccounting} from "@openzeppelin/uniswap-hooks/src/base/BaseCus
 import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
 
 import {PoincareHook} from "../../src/PoincareHook.sol";
+import {PoincareConfig} from "../../src/PoincareHook.sol";
 import {PoincareLaunchConfig} from "../../src/periphery/PoincareLaunchConfig.sol";
 import {PoincareLaunchFactory} from "../../src/periphery/PoincareLaunchFactory.sol";
 import {PoincareTestBase} from "../utils/PoincareTestBase.sol";
@@ -90,6 +91,24 @@ contract LaunchFactoryTest is PoincareTestBase {
     }
 
     // ------------------------------------------------------------------ creation
+
+    /// @dev On Base the launch pool samples once per second and locks LP shares for 25 blocks
+    ///      (5 s); everywhere else it is `PoincareLaunchConfig.get()` unchanged.
+    function test_create_baseTiming() public {
+        PoincareConfig memory g = PoincareLaunchConfig.get();
+        PoincareConfig memory b = PoincareLaunchConfig.forChain(8453);
+        assertEq(keccak256(abi.encode(PoincareLaunchConfig.forChain(1301))), keccak256(abi.encode(g)));
+        assertEq(keccak256(abi.encode(PoincareLaunchConfig.forChain(block.chainid))), keccak256(abi.encode(g)));
+        assertEq(b.sampleInterval, 1);
+        assertEq(b.lpLockBlocks, 25);
+        b.sampleInterval = g.sampleInterval;
+        b.lpLockBlocks = g.lpLockBlocks;
+        assertEq(keccak256(abi.encode(b)), keccak256(abi.encode(g)), "only the timing differs");
+
+        (PoincareHook local,) = _create();
+        assertEq(local.sampleInterval(), 0);
+        assertEq(local.lpLockBlocks(), g.lpLockBlocks);
+    }
 
     function test_create_launchConfigPoolOwnedByFactory() public {
         (PoincareHook hook, PoolKey memory key) = _create();

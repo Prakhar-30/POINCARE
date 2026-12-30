@@ -154,7 +154,7 @@ contract McS7DcaTest is McEcon {
         PoincareDCA.Order memory ord = dca.getOrder(o.id);
         uint256 opensAt = uint256(ord.startTime) + o.slot * o.interval;
         // quiet blocks up to block N, the last block before the slot opens
-        uint256 blocksToOpen = opensAt > block.timestamp ? (opensAt - block.timestamp + BT - 1) / BT : 1;
+        uint256 blocksToOpen = opensAt > block.timestamp ? _blocksFor(opensAt - block.timestamp) : 1;
         if (blocksToOpen > 2) _next(blocksToOpen - 2);
         uint256 g = o.attack == 4 ? _u(2, 8) : 0;
         o.pushBps = o.attack == 0 && o.slip < 10_000 ? o.slip * _u(20, 150) / 100 : _lu(10, 1_000);

@@ -298,7 +298,7 @@ assertion).
 | Fall-rate limit | `ControlLaw.rateLimit` / `step` 4-argument overloads (the 3-argument ones delegate); `PoincareHook._projectDetector`; immutable `dMaxDown` | 0.005 per block; the rise stays 0.05, so κ needs at least 10 blocks to fall from its maximum to 0 | `dMaxDown = 0` means `dMax` (symmetric) | A |
 | Flip guard, now one κ per side | `PoincareHook._projectDetector`; immutable `flipGuard`. Each side steps its own κ on its own CUSUM statistic (`kappaUp`, `kappaDown`, appended to `DetectorSnap`); `kappa()` and `trend()` report the larger side | on | `false` | N-1 under a binding fall rate; the pre-arm (*Security review rounds*) |
 | Fee floor | `ControlLaw.volFee` 4-argument overload; `PoincareHook._volFee`, now the only fee path (the swap, the `DetectorSample` event, `_storedFeeWad`, `previewSpread`) | 5 bps; the cap stays 30 bps | `0` | prices sandwiches in quiet markets |
-| LP lock | `PoincareHook._mint` (sets `lpUnlockBlock`), new `_update` override; immutable `lpLockBlocks` | 10 blocks (about 10 s on Unichain) | `0` | B |
+| LP lock | `PoincareHook._mint` (sets `lpUnlockBlock`), new `_update` override; immutable `lpLockBlocks` | 10 blocks (about 10 s on Unichain); 25 blocks (5 s) on Base, see analysis/simulation/mc/BASE-TIMING.md | `0` | B |
 
 New constructor checks: `feeFloor <= feeCap` (`fee cfg`), `lpLockBlocks <= MAX_LP_LOCK_BLOCKS
 = 7,200` (`lock cfg`), and a fall rate that can bind (`dMaxDown < kappaMax - kappaMin`) requires

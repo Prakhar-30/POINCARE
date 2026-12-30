@@ -35,7 +35,7 @@ and PoincareDCA trade through the PoincareRouter the deploy script creates.
 2. **PoincareLens** on the hook.
 3. Pool initialized by the deployer (the only allowed initializer), then seeded with
    `SEED_USDC` / `SEED_WETH`: exact approvals, exact minimums. The deployer receives the seed LP
-   shares; they are locked for 10 blocks (about 20 s on Base) and can be moved after that.
+   shares; they are locked for 25 blocks (5 s on Base) and can be moved after that.
 4. **PoincareRouter** on the PoolManager.
 5. **PoincareDCA** on that Lens and router, minimum slice 1 USDC (6 decimals) and 0.0005 WETH;
    `KEEPER` allowlisted if given.
@@ -109,7 +109,7 @@ FOUNDRY_PROFILE=deploy forge script script/DeployPoincareBase.s.sol:DeployPoinca
 | 6 | Safe owners sign | Safe{Wallet} → Apps → Transaction Builder → drag in the file → check the target is the `poincareDCA` of `base-dca.json` and the call is `acceptOwnership()` → create batch → owners sign up to the threshold → execute |
 | 7 | Anyone | Check on Basescan: `PoincareDCA.owner()` is the Safe and `pendingOwner()` is zero |
 | 8 | Maintainer | Fill `frontend/src/config/contracts.ts` (`hook`, `lens`, `router`, `dca`, `launchFactory`, `deployBlock`) and the SDK's Base entry from the JSON files; set the API/keeper secrets (DCA.md, *Deploy*) |
-| 9 | Deployer (optional) | After 10 blocks, move the seed LP shares wherever they should live |
+| 9 | Deployer (optional) | After 25 blocks (5 s), move the seed LP shares wherever they should live |
 
 The JSON files are written during forge's simulation, before anything is sent, and an anvil fork of
 Base also reports chain 8453. `set-base-addresses.mjs` refuses them unless forge's broadcast record shows

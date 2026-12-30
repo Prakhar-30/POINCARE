@@ -10,9 +10,14 @@ const USER = "0x00000000000000000000000000000000000000A1", ROUTER = "0x000000000
 const tx = (n: number) => `0x${n.toString(16).padStart(64, "0")}` as const;
 
 type Log = Record<string, any>;
-function client(logs: Log[], head = 100n) {
+function client(logs: Log[], head = 100n, regime: { kappa: bigint; trend: number } = { kappa: 0n, trend: 0 }) {
   const asked: [bigint, bigint][] = [];
-  return { asked, client: {
+  const reads: [string, bigint][] = [];
+  return { asked, reads, client: {
+    readContract: async ({ functionName, blockNumber }: { functionName: string; blockNumber: bigint }) => {
+      reads.push([functionName, blockNumber]);
+      return functionName === "kappa" ? regime.kappa : regime.trend;
+    },
     getBlockNumber: async () => head,
     getLogs: async ({ fromBlock, toBlock }: { fromBlock: bigint; toBlock: bigint }) => { asked.push([fromBlock, toBlock]); return logs; },
     getBlock: async ({ blockNumber }: { blockNumber: bigint }) => ({ timestamp: 1_700_000_000n + blockNumber }),
@@ -47,6 +52,21 @@ describe("indexPool", () => {
       expect(r.swaps.find((s) => !s.with_trend)!.lvr_captured_usdc).toBe(0);
     }
     expect(new Set(seen.map((r) => r.samples[0].trend))).toEqual(new Set(["up", "down"]));
+  });
+
+  it("charges swaps between samples by the last sample, as a hook with a sample interval does", async () => {
+    const at = (b: bigint, l: Log) => ({ ...l, blockNumber: b, transactionHash: tx(Number(b)) });
+    const c = client([at(50n, sample(2, W / 100n)), at(50n, swap(3, 100n * W, -W / 20n)), at(53n, swap(1, 100n * W, -W / 20n)), at(54n, swap(1, -100n * W, W / 20n))]);
+    const r = await indexPool({ publicClient: c.client, deployment: UNICHAIN_SEPOLIA, poolId: POOL, fromBlock: 1n });
+    expect(r.swaps.map((s) => [s.block_number, s.kappa, s.with_trend])).toEqual([[50, 0.01, true], [53, 0.01, true], [54, 0.01, false]]);
+    expect(c.reads).toEqual([]); // every swap came after a sample in the page
+  });
+
+  it("reads the regime in force before the page when a swap comes before any sample", async () => {
+    const c = client([{ ...swap(1, 100n * W, -W / 20n), blockNumber: 40n }], 100n, { kappa: W / 50n, trend: 2 }); // 2 reads as "up" on this deployment
+    const r = await indexPool({ publicClient: c.client, deployment: UNICHAIN_SEPOLIA, poolId: POOL, fromBlock: 10n });
+    expect(c.reads).toEqual([["kappa", 9n], ["trend", 9n]]);
+    expect(r.swaps[0]).toMatchObject({ kappa: 0.02, trend: "up", with_trend: true });
   });
 
   it("ignores events of another contract, another pool or outside the range, whatever the RPC returns", async () => {

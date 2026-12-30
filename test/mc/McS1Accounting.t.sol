@@ -367,7 +367,7 @@ abstract contract McS1Base is McBase, IMcS1Ops {
 
     modifier op(uint256 s) {
         require(msg.sender == address(handler), "handler only");
-        if (BT == 0) BT = 1 + (uint256(keccak256(abi.encode(s, "bt"))) & 1); // fresh run: pick the block time
+        if (BT == 0) BT = BMS != 0 ? 1 : 1 + (uint256(keccak256(abi.encode(s, "bt"))) & 1); // fresh run: pick the block time
         epSeed = s;
         _;
     }
@@ -795,7 +795,7 @@ abstract contract McS1Base is McBase, IMcS1Ops {
             _next(_u(1, 20));
             return;
         }
-        _next((target - block.timestamp + BT - 1) / BT);
+        _next(_blocksFor(target - block.timestamp));
     }
 }
 

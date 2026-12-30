@@ -36,4 +36,20 @@ library PoincareLaunchConfig {
         // pool earns what a plain 1% pool would (SECURITY.md, "F-1 again").
         c.runGate = 4;
     }
+
+    /// @notice The launch configuration for the chain a pool is built on. On Base (8453, a block
+    ///         every 0.2 s) the detector's statistics advance once per second, the block time the
+    ///         launch replay was calibrated on (its thresholds are in units of the pool's own
+    ///         volatility, so no rescaling is needed), and the LP lock is 25 blocks (5 s, as on
+    ///         the Base ETH/USDC pool; analysis/simulation/mc/BASE-TIMING.md). Every other chain
+    ///         gets `get()` unchanged.
+    function forChain(uint256 chainId) internal pure returns (PoincareConfig memory c) {
+        c = get();
+        if (chainId == BASE_CHAIN_ID) {
+            c.sampleInterval = 1;
+            c.lpLockBlocks = 25;
+        }
+    }
+
+    uint256 internal constant BASE_CHAIN_ID = 8453;
 }

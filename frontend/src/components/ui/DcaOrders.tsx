@@ -208,7 +208,7 @@ function EditPlan({ o, busy, onClose, onSave }: { o: DcaOrderWithNext; busy: boo
       <div className="field flex items-center gap-3" style={{ padding: "7px 10px", borderRadius: 12, background: "var(--surface)", borderColor: !check.ok && check.reason !== "invalid" && /slice/.test(check.reason) ? "var(--negative)" : undefined }}>
         <label htmlFor={`edit-count-${o.id}`} style={{ fontSize: 12, fontWeight: 600, color: "var(--muted)", flex: 1 }}>Number of {noun} left</label>
         <input ref={first} id={`edit-count-${o.id}`} name={`edit-count-${o.id}`} value={count} inputMode="numeric" autoComplete="off" onChange={(e) => setCount(e.target.value.replace(/\D/g, "").slice(0, 5))}
-          className="text-right num-input" style={{ width: 72, background: "transparent", border: "none", fontSize: 15, fontWeight: 650, color: "var(--text)" }} />
+          className="text-right num-input" style={{ width: 72, background: "transparent", border: "none", fontSize: 16, fontWeight: 650, color: "var(--text)" }} />
       </div>
 
       <Chips label={freqNow || freq ? "Frequency" : `Frequency (now every ${Math.round(o.interval / 60)} min)`} value={freq ?? ""}

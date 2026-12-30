@@ -83,7 +83,11 @@ abstract contract McBase is PoincareTestBase {
     bool internal quoteIs0;
     PoincareDCA internal dca;
     uint256 internal cfg; // index into envs
-    uint256 internal BT; // seconds per block, 1 or 2
+    uint256 internal BT; // seconds per block, 1 or 2 (ignored for time when BMS != 0)
+    /// @notice Milliseconds per block when MC_BLOCK_MS is set (Base: 200); 0 = BT whole seconds.
+    ///         Block timestamps are whole seconds, so at 200 ms five blocks share each second.
+    uint256 internal BMS;
+    uint256 internal msFrac; // milliseconds not yet turned into a whole second, when BMS != 0
     uint256 internal p36; // external price, token0 in token1 raw, 1e36
     uint256 internal epSeed;
     uint256 internal nonce;
@@ -123,13 +127,20 @@ abstract contract McBase is PoincareTestBase {
         vm.deal(address(this), FUND);
 
         PoincareConfig memory c1 = new DeployPoincareUnichain().exposedConfig();
+        // Base timing runs (MC_BLOCK_MS=200): optional overrides for the timing sweep
+        BMS = vm.envOr("MC_BLOCK_MS", uint256(0));
+        c1.sampleInterval = vm.envOr("MC_SAMPLE_INTERVAL", c1.sampleInterval);
+        c1.lpLockBlocks = vm.envOr("MC_LP_LOCK", c1.lpLockBlocks);
+        c1.k = int256(vm.envOr("MC_K", uint256(c1.k)));
         (Currency u0, Currency u1) = _sorted(address(usdc), address(weth));
         bool usdcIs0 = Currency.unwrap(u0) == address(usdc);
         (uint256 s0, uint256 s1) = usdcIs0 ? (uint256(3_000_000e6), uint256(1_000e18)) : (1_000e18, 3_000_000e6);
 
         // C1
         _direct(c1, 0x4441, u0, u1, s0, s1, usdcIs0, 30, 0, true);
-        // C2: launch pool through the real factory, native ETH quote (always currency0)
+        // C2: launch pool through the real factory, native ETH quote (always currency0). In a Base
+        // timing run the factory builds it as on Base (PoincareLaunchConfig.forChain(8453)).
+        if (BMS != 0) vm.chainId(8453);
         _launch();
         // C3: C1 with protocol shares at the cap
         _direct(c1, 0x4443, u0, u1, s0, s1, usdcIs0, 2500, 2500, true);
@@ -246,6 +257,7 @@ abstract contract McBase is PoincareTestBase {
         c = ok[_u(0, n - 1)];
         _use(c);
         BT = _u(1, 2);
+        if (BMS != 0) BT = 1; // families scale moves per block: at 200 ms that is 5x harsher per second
         bgOn = false;
         regimeLeft = 0;
         swapsOk = 0;
@@ -281,11 +293,22 @@ abstract contract McBase is PoincareTestBase {
         lastDown = hook.effectiveSpread(true);
     }
 
-    /// @notice Advance n blocks and n*BT seconds.
+    /// @notice The blocks that cover `secs` seconds: secs / BT rounded up, or at BMS ms per block.
+    function _blocksFor(uint256 secs) internal view returns (uint256) {
+        return BMS == 0 ? (secs + BT - 1) / BT : (secs * 1000 + BMS - 1) / BMS;
+    }
+
+    /// @notice Advance n blocks and n*BT seconds (or n*BMS milliseconds, in whole-second timestamps).
     function _next(uint256 n) internal {
         if (n == 0) return;
         vm.roll(block.number + n);
-        vm.warp(block.timestamp + n * BT);
+        if (BMS == 0) {
+            vm.warp(block.timestamp + n * BT);
+        } else {
+            msFrac += n * BMS;
+            vm.warp(block.timestamp + msFrac / 1000);
+            msFrac %= 1000;
+        }
     }
 
     // ================================================================== RNG
@@ -620,8 +643,7 @@ abstract contract McBase is PoincareTestBase {
             ok = true;
         } catch {}
         if (!ok) return false;
-        vm.roll(block.number + h.lpLockBlocks() + 1);
-        vm.warp(block.timestamp + (h.lpLockBlocks() + 1) * (BT == 0 ? 1 : BT));
+        _next(h.lpLockBlocks() + 1);
         _use(idx);
     }
 
@@ -722,12 +744,14 @@ abstract contract McBase is PoincareTestBase {
 
     // ================================================================== output
 
-    function _csvPath(string memory shape) internal pure returns (string memory) {
-        return string.concat("analysis/simulation/mc/", shape, ".csv");
+    /// @notice MC_CSV_DIR (under analysis/simulation/) keeps a campaign's CSVs apart from others.
+    function _csvPath(string memory shape) internal view returns (string memory) {
+        return string.concat(vm.envOr("MC_CSV_DIR", string("analysis/simulation/mc/")), shape, ".csv");
     }
 
     /// @notice Write the header line once (when the file does not exist yet).
     function _csvHeader(string memory shape, string memory header) internal {
+        vm.createDir(vm.envOr("MC_CSV_DIR", string("analysis/simulation/mc/")), true);
         string memory path = _csvPath(shape);
         if (!vm.exists(path)) vm.writeLine(path, header);
     }

@@ -232,7 +232,7 @@ function DepositTicket({ data, token, quote, pick, lp, unlisted }: {
           <label className="flex flex-col gap-1.5" style={{ fontSize: 12, fontWeight: 700, color: "var(--muted)" }}>
             Token
             <select className="field launch-select" value={token.address} onChange={(e) => { pick(e.target.value as Addr); }}
-              style={{ padding: "9px 12px", fontSize: 14, fontWeight: 650, color: "var(--text)" }}>
+              style={{ padding: "9px 12px", fontSize: 16, fontWeight: 650, color: "var(--text)" }}>
               {data.tokens.map((t) => <option key={t.address} value={t.address}>{t.symbol} · {shorten(t.address)}</option>)}
             </select>
           </label>
@@ -326,7 +326,7 @@ function WithdrawTicket({ pools, lp }: { pools: LaunchPool[]; lp: ReturnType<typ
           <label className="flex flex-col gap-1.5" style={{ fontSize: 12, fontWeight: 700, color: "var(--muted)" }}>
             Pool
             <select className="field launch-select" value={pool.hook} onChange={(e) => setHook(e.target.value as Addr)}
-              style={{ padding: "9px 12px", fontSize: 14, fontWeight: 650, color: "var(--text)" }}>
+              style={{ padding: "9px 12px", fontSize: 16, fontWeight: 650, color: "var(--text)" }}>
               {pools.map((p) => <option key={p.hook} value={p.hook}>{p.token.symbol} / {p.quote.symbol}</option>)}
             </select>
           </label>

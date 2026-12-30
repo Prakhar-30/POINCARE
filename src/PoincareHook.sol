@@ -78,6 +78,8 @@ struct PoincareConfig {
     bool flipGuard; // one kappa per side, so no kappa is ever relabelled (SFS-Labs N-1; v3)
     // v4 (2026-12 battle test, F-1; appended; off at 0)
     uint256 runGate; // a side whose live evidence grew in this many samples passes the D gate; 0 = off
+    // v5 (2026-12, Base's 0.2 s blocks; appended; off at 0)
+    uint256 sampleInterval; // seconds between detector updates; 0 = every block (v1-v4)
 }
 
 /// @title PoincareHook - adaptive custom-curve hook
@@ -87,7 +89,8 @@ struct PoincareConfig {
 ///         on the with-trend side. Whether to lean is decided by a CUSUM quickest-change
 ///         detector confirmed by a directional-efficiency gate.
 ///
-///         The detector samples at most once per block, on pre-swap reserves, so
+///         The detector samples at most once per block (and, with `sampleInterval`, updates its
+///         statistics at most once per that many seconds), on pre-swap reserves, so
 ///         intra-block flashes that unwind never feed it:
 ///           reserves -> executable mid -> r_t = Δln(price), Huber-clipped
 ///                    -> DirectionalSignal (EWMA D, σ̂) + Cusum.updateCapped (evidence S)
@@ -188,6 +191,13 @@ contract PoincareHook is BaseCustomCurve, ERC20, Ownable2Step {
     ///         pass the D gate; 0 = off.
     uint256 public immutable runGate;
     bool public immutable flipGuard;
+    /// @notice v5: the detector's statistics advance at most once per this many seconds, so its
+    ///         per-sample parameters keep their meaning whatever the chain's block time (Base makes
+    ///         a block every 0.2 s; the parameters were calibrated on 1 s blocks). 0 = every block.
+    ///         The block-open mid (`lastSampledMid`) is still recorded once per block.
+    uint256 public immutable sampleInterval;
+    /// @notice Longest `sampleInterval` a pool may be built with.
+    uint256 public constant MAX_SAMPLE_INTERVAL = 60;
 
     /// @notice v2 JIT lock: the block from which an address's LP shares can be burned or moved
     ///         again. Set to `block.number + lpLockBlocks` on every mint to that address; 0 (never
@@ -228,6 +238,10 @@ contract PoincareHook is BaseCustomCurve, ERC20, Ownable2Step {
     uint8 private _runUp;
     uint8 private _runDown; // slot 3
     uint256 private _lastSampledMid; // slot 4, at AsymmetricCurve.MID_SCALE resolution
+    // v5: the mid and time of the last statistics update, when `sampleInterval` != 0. With
+    // sampleInterval == 0 every block sample updates the statistics and these stay unused.
+    uint256 private _statMid; // slot 5
+    uint64 private _statTime; // slot 6
 
     // Base-depth anchor, set once at the first deposit and supply-scaled after.
     uint128 private _a0;
@@ -292,6 +306,7 @@ contract PoincareHook is BaseCustomCurve, ERC20, Ownable2Step {
         uint256 kappaDown;
         uint256 runUp; // v4: samples the up / down evidence grew since it was last zero
         uint256 runDown;
+        bool statsDue; // v5: this sample also updates the statistics (always, at sampleInterval 0); last, so the ABI keeps its order
     }
 
     /// @param key The pool this hook will serve. `hooks` may be left unset: the hook address
@@ -333,6 +348,7 @@ contract PoincareHook is BaseCustomCurve, ERC20, Ownable2Step {
         require(cfg.lpLockBlocks <= MAX_LP_LOCK_BLOCKS, "lock cfg");
         // v4: the run counters saturate at 255, so a longer run could never be met.
         require(cfg.runGate <= type(uint8).max, "gate cfg");
+        require(cfg.sampleInterval <= MAX_SAMPLE_INTERVAL, "interval cfg");
         // v2: a binding fall rate lets kappa lag its target, which is exactly when the SFS-Labs
         // N-1 label flip could carry one side's kappa onto the other. So a config that makes the
         // fall rate bind must also keep a kappa per side. The rate checked is the effective one:
@@ -359,6 +375,7 @@ contract PoincareHook is BaseCustomCurve, ERC20, Ownable2Step {
         lpLockBlocks = cfg.lpLockBlocks;
         flipGuard = cfg.flipGuard;
         runGate = cfg.runGate;
+        sampleInterval = cfg.sampleInterval;
     }
 
     /// @dev Bind only the pool fixed at construction, initialized by the address fixed with it;
@@ -616,7 +633,14 @@ contract PoincareHook is BaseCustomCurve, ERC20, Ownable2Step {
         s.advanced = true;
         s.mid = mid;
         s.priceWad = _midToWad(mid);
+        // v5: with an interval, the statistics move once per `sampleInterval` seconds, and the
+        // return is taken from the mid of the last statistics update, not of the last block.
         uint256 prev = _lastSampledMid;
+        if (sampleInterval != 0) {
+            if (_statMid != 0 && block.timestamp < uint256(_statTime) + sampleInterval) return s;
+            prev = _statMid;
+        }
+        s.statsDue = true;
         if (prev == 0) return s; // first ever sample: establish the baseline, no return yet
 
         s.hasReturn = true;
@@ -709,7 +733,11 @@ contract PoincareHook is BaseCustomCurve, ERC20, Ownable2Step {
 
         _lastSampledMid = s.mid;
         _lastSampledBlock = uint64(block.number);
-        if (!s.hasReturn) return s; // baseline sample: statistics unchanged
+        if (s.statsDue && sampleInterval != 0) {
+            _statMid = s.mid;
+            _statTime = uint64(block.timestamp);
+        }
+        if (!s.hasReturn) return s; // baseline sample, or between statistics updates: unchanged
 
         _sPos = int128(s.sPos);
         _sNeg = int128(s.sNeg);
