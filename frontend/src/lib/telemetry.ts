@@ -15,7 +15,7 @@ import { errorKind } from "@/lib/errors";
  * - Never sends wallet addresses, transaction hashes, balances or amounts: `scrub` removes them from
  *   every property, and clicks are not auto-captured. Events carry only coarse properties (side, plan
  *   kind, slice count) and the `network`, so mainnet and testnet can never be mixed up.
- * - The full event list, and the dashboards built on it, are in analytics/posthog/README.md.
+ * - The full event list and the Base dashboard are in analytics/posthog/ (README.md).
  *
  * Vercel Analytics (page views, Web Vitals) keeps running alongside; PostHog adds product events.
  */
@@ -94,7 +94,7 @@ export function scrub(v: unknown): unknown {
   return v;
 }
 
-type Flow = "swap" | "deposit" | "withdrawal" | "dca_plan" | "launch_deposit" | "launch_withdrawal";
+type Flow = "swap" | "deposit" | "withdrawal" | "dca_plan" | "dca_cancel" | "dca_refund" | "launch_deposit" | "launch_withdrawal";
 
 /** A transaction flow as `<flow>_submitted`, then `<flow>_confirmed` or `<flow>_failed`, so each has its own funnel. */
 export function trackFlow(flow: Flow, props?: Props) {

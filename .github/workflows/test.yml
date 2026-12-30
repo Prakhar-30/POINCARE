@@ -79,6 +79,7 @@ jobs:
         run: |
           pnpm install --frozen-lockfile
           for network in base unichain-sepolia; do VITE_NETWORK=$network pnpm build; done
+          node ../analytics/posthog/check-events.mjs
 
       - name: Database
         run: frontend/scripts/test-schema.sh
