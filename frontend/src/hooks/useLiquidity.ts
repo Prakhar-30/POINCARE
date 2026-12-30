@@ -139,11 +139,10 @@ export function useLiquidity(onDone?: () => void, hookAddress: string = CONTRACT
     const href = `${EXPLORER}/tx/${receipt.transactionHash}`;
     const [usdc, weth] = [fromWei(x.usdc, "USDC"), fromWei(x.weth, "WETH")];
     stepper.complete(kind);
-    stepper.finish(href);
     noteLp({ tx_hash: receipt.transactionHash, wallet: address!, kind, shares: Number(x.shares) / 1e18, amount0: usdc, amount1: weth, value_usdc: x.valueUsdc });
     void qc.invalidateQueries({ queryKey: ["walletLp"] });
     setStatus("success");
-    toast.success(title, `${fmtNum(usdc, 2)} USDC and ${fmtNum(weth, 4)} WETH`, href);
+    stepper.finish({ title, detail: `${fmtNum(usdc, 2)} USDC and ${fmtNum(weth, 4)} WETH`, href });
     onDone?.();
   }
 

@@ -1,6 +1,10 @@
 // Copies the Base addresses from deployments/base*.json into the SDK and the app, once the deploy
-// script has written them. Run from the repo root: node script/set-base-addresses.mjs
+// script has written them, and the mainnet Supabase project into the site's content security policy.
+// Run from the repo root: node script/set-base-addresses.mjs <mainnet Supabase project ref>
 import fs from "node:fs";
+
+const project = process.argv[2] ?? "";
+if (!/^[a-z]{20}$/.test(project)) throw new Error("pass the mainnet Supabase project ref: the 20 letters before .supabase.co");
 
 const read = (name) => JSON.parse(fs.readFileSync(`deployments/${name}.json`, "utf8"));
 const [pool, router, dca, gov] = ["base", "base-router", "base-dca", "base-governance"].map(read);
@@ -38,4 +42,5 @@ edit(app, [
   field("hook", `"${pool.poincareHook}"`), field("lens", `"${pool.poincareLens}"`), field("router", `"${router.router}"`),
   field("deployBlock", `${pool.deployBlock}n`), field("dca", `"${dca.poincareDCA}"`), field("launchFactory", `"${factory}"`),
 ]);
+edit("frontend/vercel.json", [[/https:\/\/[a-z]{20}\.supabase\.co wss:\/\/[a-z]{20}\.supabase\.co/, `https://${project}.supabase.co wss://${project}.supabase.co`]]);
 console.log("Next: pnpm --dir packages/sdk sync:frontend && pnpm --dir packages/api bundle:edge, then run the checks and commit.");

@@ -921,4 +921,4 @@ Earlier builds ran from 3 July, 19 July and 18 September 2026
 
 ## Contact
 
-Prakhar Srivastava — srivastavaprakhar3010@gmail.com / Telegram @prakhar_3010
+Report privately through [GitHub](https://github.com/Prakhar-30/POINCARE/security/advisories/new) or Telegram @prakhar_3010.

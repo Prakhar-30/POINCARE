@@ -295,10 +295,9 @@ export function useDcaActions() {
         stepper.activate("create");
         const receipt = await send(buildCreateOrderTx(dep, params));
         stepper.complete("create");
-        stepper.finish(`${EXPLORER}/tx/${receipt.transactionHash}`);
         const id = orderIdFromReceipt(dep, receipt);
         flow.confirmed();
-        toast.success("Plan started", `Plan #${id}: ${amount} over ${params.slices} ${input.side === "buy" ? "buys" : "sells"}`, `${EXPLORER}/tx/${receipt.transactionHash}`);
+        stepper.finish({ title: "Plan started", detail: `${amount} over ${params.slices} ${input.side === "buy" ? "buys" : "sells"}`, href: `${EXPLORER}/tx/${receipt.transactionHash}` });
         return id;
       } catch (e) {
         flow.failed(e);
@@ -315,7 +314,7 @@ export function useDcaActions() {
       const dep = DCA_DEPLOYMENT!;
       try {
         const receipt = await send(kind === "cancel" ? buildCancelTx(dep, id) : buildCloseExpiredTx(dep, id));
-        toast.success(kind === "cancel" ? "Order cancelled" : "Order refunded", `Order #${id}: the unfilled budget is back in your wallet`, `${EXPLORER}/tx/${receipt.transactionHash}`);
+        toast.success(kind === "cancel" ? "Plan cancelled" : "Plan refunded", "What was left is back in your wallet", `${EXPLORER}/tx/${receipt.transactionHash}`);
       } catch (e) {
         toast.error(kind === "cancel" ? "Cancel failed" : "Refund failed", humanizeError(e));
       }
@@ -332,7 +331,7 @@ export function useDcaActions() {
       const [ok, detail, failed] = COPY[kind];
       try {
         const receipt = await send(build(DCA_DEPLOYMENT!));
-        toast.success(ok, `Order #${id}: ${detail.toLowerCase()}`, `${EXPLORER}/tx/${receipt.transactionHash}`);
+        toast.success(ok, `Plan #${id}: ${detail.toLowerCase()}`, `${EXPLORER}/tx/${receipt.transactionHash}`);
         return true;
       } catch (e) {
         toast.error(failed, humanizeError(e));

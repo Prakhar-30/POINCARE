@@ -37,8 +37,7 @@ export function useLaunchLiquidity(onDone?: () => void) {
       const hash = await body(step);
       flow.confirmed();
       stepper.complete(current);
-      stepper.finish(`${EXPLORER}/tx/${hash}`);
-      toast.success(done, undefined, `${EXPLORER}/tx/${hash}`);
+      stepper.finish({ title: done, href: `${EXPLORER}/tx/${hash}` });
       onDone?.();
     } catch (e) {
       const msg = humanizeError(e);

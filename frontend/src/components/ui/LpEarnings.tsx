@@ -19,10 +19,11 @@ const longDay = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric
  *
  * Every figure says what it is measured against. None is a forecast.
  */
-export function LpEarnings({ price, tvl, sharePct, positionValue, totals, lpEvents }: {
+export function LpEarnings({ price, tvl, sharePct, shares, positionValue, totals, lpEvents }: {
   price: number;
   tvl: number;
   sharePct: number;
+  shares: number;
   positionValue: number;
   totals: PoolTotals | undefined;
   lpEvents: LpEvent[];
@@ -35,19 +36,23 @@ export function LpEarnings({ price, tvl, sharePct, positionValue, totals, lpEven
     if (!(sharePct > 0) || lpEvents.length === 0) return null;
     let usdc = 0;
     let weth = 0;
+    let recorded = 0;
     let first: string | null = null;
     for (const e of lpEvents) {
       const sign = e.kind === "add" ? 1 : -1;
       usdc += sign * (Number(e.amount0) || 0);
       weth += sign * (Number(e.amount1) || 0);
+      recorded += sign * (Number(e.shares) || 0);
       if (e.kind === "add" && e.ts && (!first || e.ts < first)) first = e.ts;
     }
+    // With a deposit missing from the record, the comparison would show it as profit. Say nothing instead.
+    if (Math.abs(recorded - shares) > shares * 0.01) return null;
     if (usdc <= 0 && weth <= 0) return null;
     const held = Math.max(0, usdc) + Math.max(0, weth) * price;
     const since = first ? first.slice(0, 10) : null;
     const keptSince = since ? days.filter((d) => d.day >= since).reduce((a, d) => a + d.kept, 0) : 0;
     return { held, since, keptSince };
-  }, [sharePct, lpEvents, price, days]);
+  }, [sharePct, shares, lpEvents, price, days]);
 
   const perMillion = totals && totals.volume_usdc > 0 ? (totals.lvr_avoided / totals.volume_usdc) * 1e6 : null;
   const exampleShare = tvl > 0 ? EXAMPLE_DEPOSIT / (tvl + EXAMPLE_DEPOSIT) : 0;
@@ -85,7 +90,7 @@ export function LpEarnings({ price, tvl, sharePct, positionValue, totals, lpEven
         <div className="min-w-0 flex flex-col" style={{ gap: 12 }}>
           {mine ? (
             <>
-              <div style={{ fontSize: 12, fontWeight: 600, color: "var(--text-3)" }}>Your liquidity against holding</div>
+              <div style={{ fontSize: 12, fontWeight: 600, color: "var(--text-3)" }}>Your deposit, compared with just holding</div>
               <dl className="flex flex-col" style={{ gap: 7 }}>
                 <Line label="Your position now" value={fmtUsd(positionValue, { dp: 2 })} strong />
                 <Line label="Held instead" value={fmtUsd(mine.held, { dp: 2 })} />

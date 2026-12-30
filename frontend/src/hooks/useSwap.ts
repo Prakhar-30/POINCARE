@@ -86,7 +86,6 @@ export function useSwap() {
       const hash = receipt.transactionHash;
       const href = `${EXPLORER}/tx/${hash}`;
       stepper.complete("swap");
-      stepper.finish(href);
 
       // what arrived, from the receipt itself
       const outWei = parseEventLogs({ abi: erc20Abi, eventName: "Transfer", logs: receipt.logs })
@@ -105,7 +104,7 @@ export function useSwap() {
 
       flow.confirmed();
       setStatus("success");
-      toast.success("Swap done", `${fmtNum(amtIn, 2)} ${inSym} for ${fmtNum(out, outDp)} ${outSym}`, href);
+      stepper.finish({ title: "Swap done", detail: `${fmtNum(amtIn, buy ? 2 : 4)} ${inSym} for ${fmtNum(out, outDp)} ${outSym}`, href });
       return hash;
     } catch (e) {
       flow.failed(e);

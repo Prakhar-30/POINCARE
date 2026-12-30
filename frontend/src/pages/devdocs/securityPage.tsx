@@ -48,7 +48,9 @@ function ReviewCard({ r }: { r: Review }) {
 const DEPLOYED: [string, string, string?][] = [
   ["Poincaré hook", CONTRACTS.hook],
   ["Lens (view quoter)", CONTRACTS.lens],
+  ["Router", CONTRACTS.router],
   ["PoincareDCA", CONTRACTS.dca],
+  ["Launch factory", CONTRACTS.launchFactory],
   ["Uniswap v4 PoolManager", CONTRACTS.poolManager, "Uniswap's canonical deployment"],
 ];
 
@@ -79,14 +81,14 @@ export const SECURITY_PAGE = {
       <P>What each change means for every finding of both reviews is set out in <A href={repoFile("SECURITY.md")}>SECURITY.md</A>, under “Changes after the reviews”.</P>
 
       <H2>Deployed contracts</H2>
-      <Table head={["Contract", "Address", "Note"]} rows={DEPLOYED.map(([name, addr, note]) => [
+      <Table head={["Contract", "Address", "Note"]} rows={DEPLOYED.filter(([, addr]) => addr).map(([name, addr, note]) => [
         name,
         <AddressLink key={name} address={addr} />,
         note ?? CHAIN_NAME,
       ])} />
 
       <H2>Report a vulnerability</H2>
-      <P>Please report privately, not in a public issue. Message <A href="https://t.me/prakhar_3010">@prakhar_3010 on Telegram</A>, or use the contact in <A href={repoFile("SECURITY.md")}>SECURITY.md</A>. Include the contract, the steps to reproduce, and the impact you expect.</P>
+      <P>Please report privately, not in a public issue. Use <A href={`${REPO}/security/advisories/new`}>GitHub's private report form</A>, or message <A href="https://t.me/prakhar_3010">@prakhar_3010 on Telegram</A>. Include the contract, the steps to reproduce, and the impact you expect.</P>
 
       <H2>Source</H2>
       <P>Every contract and test is open source on <A href={REPO}>GitHub</A>.</P>

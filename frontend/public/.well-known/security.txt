@@ -1,0 +1,6 @@
+Contact: https://github.com/Prakhar-30/POINCARE/security/advisories/new
+Contact: https://t.me/prakhar_3010
+Expires: 2027-12-30T00:00:00Z
+Preferred-Languages: en
+Canonical: https://www.poincaretrade.in/.well-known/security.txt
+Policy: https://www.poincaretrade.in/docs/security

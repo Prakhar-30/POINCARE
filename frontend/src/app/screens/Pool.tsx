@@ -68,7 +68,7 @@ export function Pool() {
 
         <section className="card overflow-hidden" aria-label="About this pool">
           <Disclosure label="What depositors earned" value={totals ? usd(totals.lvr_avoided) : undefined} open={panel === "earnings"}>
-            <LpEarnings price={price} tvl={size} sharePct={pos.sharePct} positionValue={pos.valueUsdc} totals={totals} lpEvents={me.lpEvents} />
+            <LpEarnings price={price} tvl={size} sharePct={pos.sharePct} shares={pos.shares} positionValue={pos.valueUsdc} totals={totals} lpEvents={me.lpEvents} />
           </Disclosure>
           <Disclosure label="Pool size" value={size > 0 ? fmtUsd(size, { compact: true }) : undefined}>
             <Facts>

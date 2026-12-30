@@ -6,7 +6,7 @@ import type { Stepper } from "@/hooks/useStepper";
 /** Uniswap-style sequential transaction overlay: steps run top-to-bottom, each with
  *  a spinner while active, a check when done, and a clear error state. */
 export function TxSteps({ stepper, title }: { stepper: Stepper; title: string }) {
-  const { open, steps, error, successHref, close } = stepper;
+  const { open, steps, error, result, close } = stepper;
   const allDone = steps.length > 0 && steps.every((s) => s.state === "done");
   const closable = Boolean(error) || allDone;
   const titleId = useId();
@@ -32,7 +32,7 @@ export function TxSteps({ stepper, title }: { stepper: Stepper; title: string })
     return () => window.removeEventListener("keydown", onKey);
   }, [open, closable, close]);
 
-  const heading = error ? "Not completed" : allDone ? "Done" : title;
+  const heading = error ? "Not completed" : result ? result.title : title;
 
   return (
     <AnimatePresence>
@@ -70,6 +70,7 @@ export function TxSteps({ stepper, title }: { stepper: Stepper; title: string })
             </div>
 
             <div className="px-5 py-5 flex flex-col gap-1">
+              {result?.detail && <p className="mb-3" style={{ fontSize: 17, fontWeight: 600, color: "var(--text)" }}>{result.detail}</p>}
               <ol aria-live="polite" className="flex flex-col gap-1">
                 {steps.map((s, i) => (
                   <li key={s.key}>
@@ -104,8 +105,8 @@ export function TxSteps({ stepper, title }: { stepper: Stepper; title: string })
                   {error ? "Close" : "Done"}
                 </button>
               )}
-              {allDone && successHref && (
-                <a href={successHref} target="_blank" rel="noreferrer" className="quiet-toggle">
+              {result && (
+                <a href={result.href} target="_blank" rel="noreferrer" className="quiet-toggle">
                   View on explorer <Icon name="external" size={14} aria-hidden="true" />
                 </a>
               )}

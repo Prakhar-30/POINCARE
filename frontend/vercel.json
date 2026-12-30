@@ -7,7 +7,7 @@
     { "source": "/docs/design-choices", "destination": "/docs/trust", "permanent": true },
     { "source": "/security", "destination": "/docs/security", "permanent": false }
   ],
-  "rewrites": [{ "source": "/((?!_vercel/).*)", "destination": "/index.html" }],
+  "rewrites": [{ "source": "/((?!_vercel/|assets/|\\.well-known/).*)", "destination": "/index.html" }],
   "headers": [
     {
       "source": "/(.*)",
@@ -19,8 +19,8 @@
         { "key": "Permissions-Policy", "value": "camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()" },
         { "key": "Cross-Origin-Opener-Policy", "value": "same-origin-allow-popups" },
         {
-          "key": "Content-Security-Policy-Report-Only",
-          "value": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self' https://*.supabase.co wss://*.supabase.co https://sepolia.unichain.org https://*.unichain.org https://*.walletconnect.org wss://*.walletconnect.org https://*.walletconnect.com wss://*.walletconnect.com https://api.web3modal.org https://*.reown.com https://*.coinbase.com wss://*.coinbase.com https://*.metamask.io wss://*.metamask.io https://*.rainbow.me https://us.i.posthog.com https://eu.i.posthog.com; frame-src https://verify.walletconnect.org https://verify.walletconnect.com https://secure.walletconnect.org https://keys.coinbase.com; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
+          "key": "Content-Security-Policy",
+          "value": "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self' https://gogjpdgluflntcgsarhn.supabase.co wss://gogjpdgluflntcgsarhn.supabase.co https://mainnet.base.org https://base-mainnet.g.alchemy.com https://sepolia.unichain.org https://us.i.posthog.com wss://relay.walletconnect.org https://rpc.walletconnect.org https://pulse.walletconnect.org https://api.web3modal.org https://verify.walletconnect.org https://verify.walletconnect.com https://rpc.wallet.coinbase.com https://metamask-sdk.api.cx.metamask.io wss://metamask-sdk.api.cx.metamask.io https://mm-sdk-analytics.api.cx.metamask.io; frame-src https://verify.walletconnect.org https://verify.walletconnect.com; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; upgrade-insecure-requests"
         }
       ]
     },
