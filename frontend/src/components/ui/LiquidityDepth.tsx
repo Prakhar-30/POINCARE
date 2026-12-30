@@ -175,12 +175,12 @@ export function LiquidityDepth({ x, y, fee, spreadBuy, spreadSell, range, height
       ? read.live > 0
         ? `Buying until the price reaches ${fmtNum(read.q, 2)} gets ${fmtNum(read.live, 3)} WETH for ${fmtUsd(read.usdc, { compact: read.usdc >= 1e6, dp: 0 })}${leanBuy ? `; the same USDC on a plain pool would get ${fmtNum(plainSame, 3)} WETH (${fmtPct(extraPct, 1)} more)` : ""}.`
         : leanBuy
-          ? `Inside the trend spread: no WETH is offered until ${fmtNum(m.best.ask, 2)}, ${fmtPct(askGap, 1)} above where a plain pool starts selling.`
+          ? `Inside the trend fee: no WETH is offered until ${fmtNum(m.best.ask, 2)}, ${fmtPct(askGap, 1)} above where a plain pool starts selling.`
           : `No ask liquidity below ${fmtNum(m.best.ask, 2)}, the best ask.`
       : read.live > 0
         ? `Selling until the price falls to ${fmtNum(read.q, 2)} sells ${fmtNum(read.live, 3)} WETH for ${fmtUsd(read.usdc, { compact: read.usdc >= 1e6, dp: 0 })}${leanSell ? `; the same WETH on a plain pool would fetch ${fmtUsd(plainSame, { compact: plainSame >= 1e6, dp: 0 })} (${fmtPct(extraPct, 1)} more)` : ""}.`
         : leanSell
-          ? `Inside the trend spread: no bid until ${fmtNum(m.best.bid, 2)}, ${fmtPct(bidGap, 1)} below where a plain pool starts buying.`
+          ? `Inside the trend fee: no bid until ${fmtNum(m.best.bid, 2)}, ${fmtPct(bidGap, 1)} below where a plain pool starts buying.`
           : `No bid liquidity above ${fmtNum(m.best.bid, 2)}, the best bid.`
     : null;
 
@@ -289,7 +289,7 @@ export function LiquidityDepth({ x, y, fee, spreadBuy, spreadSell, range, height
             ) : (
               <div style={{ maxWidth: 210, whiteSpace: "normal" }}>
                 {lean
-                  ? <>Inside the trend spread. Nothing {read.side === "ask" ? "offered" : "bid"} until <b style={{ color: "var(--text)" }}>{fmtNum(read.side === "ask" ? m.best.ask : m.best.bid, 2)}</b>.</>
+                  ? <>Inside the trend fee. Nothing {read.side === "ask" ? "offered" : "bid"} until <b style={{ color: "var(--text)" }}>{fmtNum(read.side === "ask" ? m.best.ask : m.best.bid, 2)}</b>.</>
                   : <>No liquidity between the best quotes.</>}
               </div>
             )}
@@ -314,7 +314,7 @@ export function DepthLegend({ lean }: { lean: boolean }) {
       {item(<span aria-hidden="true" style={{ width: 12, height: 8, borderRadius: 2, background: "var(--down)", opacity: 0.7 }} />, "Asks")}
       {item(<span aria-hidden="true" style={{ width: 14, borderTop: "2px dashed var(--lav)" }} />, "Pool price")}
       {lean && item(<span aria-hidden="true" style={{ width: 14, borderTop: "2px dashed var(--text-3)" }} />, "Plain x·y=k")}
-      {lean && item(<span aria-hidden="true" style={{ width: 12, height: 8, borderRadius: 2, background: "var(--honey)", opacity: 0.5 }} />, "Trend spread → LPs")}
+      {lean && item(<span aria-hidden="true" style={{ width: 12, height: 8, borderRadius: 2, background: "var(--honey)", opacity: 0.5 }} />, "Trend fee, paid to depositors")}
     </div>
   );
 }

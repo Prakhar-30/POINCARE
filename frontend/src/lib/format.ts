@@ -22,3 +22,10 @@ export const fmtPct = (frac: number, dp = 2) => {
 };
 
 export const shorten = (addr?: string) => (addr ? `${addr.slice(0, 6)}…${addr.slice(-4)}` : "");
+
+const compactNum = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 2 });
+/** Plain digits normally; compact (1.2M, 3.5B) once a figure would overflow its column. */
+export const fmtBig = (n: number, dp: number) => (Math.abs(n) >= 1e6 ? compactNum.format(n) : fmtNum(n, dp));
+
+const stamp = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+export const fmtWhen = (ts?: string | number) => (ts ? stamp.format(new Date(ts)) : "Just now");

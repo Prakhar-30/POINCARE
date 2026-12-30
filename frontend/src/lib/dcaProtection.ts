@@ -1,4 +1,4 @@
-import { PROTECTIONS as SDK_PROTECTIONS, PROTECTION_TEXT as SDK_PROTECTION_TEXT, type Protection } from "@/lib/poincare-sdk";
+import { PROTECTIONS as SDK_PROTECTIONS, type Protection } from "@/lib/poincare-sdk";
 
 /**
  * The app's DCA protection defaults (battle test F-3). A slice's `maxSlippageBps` only bounds a
@@ -23,10 +23,7 @@ export const PROTECTIONS: Record<Protection, Preset> = {
 };
 
 export const PROTECTION_TEXT: Record<Protection, { title: string; detail: string }> = {
-  ...SDK_PROTECTION_TEXT,
-  always: {
-    title: SDK_PROTECTION_TEXT.always.title,
-    detail:
-      "Fills every period through an ordinary trend, like a plain recurring order on an exchange. Waits only while the trend spread on your side is above 1%, which is also what a pushed pool looks like; later fills catch up.",
-  },
+  "spread-guard": { title: "Wait until it ends", detail: "Swaps only when there is no trend fee on your side. Later swaps catch up." },
+  "trend-pause": { title: "Wait out the whole trend", detail: "Also waits while the price is still moving your way, even without a fee." },
+  always: { title: "Pay it", detail: "Swaps on time, and waits only if the fee goes above 1%." },
 };

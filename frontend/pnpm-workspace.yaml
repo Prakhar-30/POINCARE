@@ -1,0 +1,17 @@
+# Supply-chain rules: no release younger than a week, no packages from git or tarball URLs, no install
+# scripts except those listed, and patched versions of what the wallet kits pull in.
+minimumReleaseAge: 10080
+blockExoticSubdeps: true
+ignoredBuiltDependencies: [bufferutil, core-js, esbuild, keccak, utf-8-validate]
+overrides:
+  qr: "0.5.5" # 0.6.0 rejects the border RainbowKit passes, which crashes the app on the QR screen
+  "ws@>=8 <8.23.4": "8.23.4"
+  "ws@>=7 <7.5.16": "7.5.16"
+  "axios@>=1 <1.22.0": "1.22.0"
+  "follow-redirects@<1.16.3": "1.16.3"
+  "hono@>=4 <4.13.28": "4.13.28"
+  "socket.io-parser@>=4 <4.2.8": "4.2.8"
+  "decode-uri-component@<0.5.1": "0.5.1"
+  "es-toolkit@<1.53.2": "1.53.2"
+  "dompurify@>=3 <3.5.2": "3.5.2"
+  "zod@>=4 <4.6.7": "4.6.7"

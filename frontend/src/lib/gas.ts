@@ -1,36 +1,43 @@
-import type { Abi, Chain, ContractFunctionArgs, ContractFunctionName, EstimateContractGasParameters, Hash, PublicClient, TransactionReceipt } from "viem";
+import {
+  BaseError, ContractFunctionRevertedError,
+  type Abi, type Chain, type ContractFunctionArgs, type ContractFunctionName, type EstimateContractGasParameters, type Hash, type PublicClient, type TransactionReceipt, type WriteContractParameters,
+} from "viem";
+import type { Signer } from "@/hooks/useSigner";
+
+/** Sent, but the network has not told us the result. Never shown as a failure: sending again could do it twice. */
+export class UnconfirmedTx extends Error {
+  readonly hash: Hash;
+  constructor(hash: Hash) {
+    super("Sent, but not confirmed yet. Check it on the explorer before trying again.");
+    this.hash = hash;
+    this.name = "UnconfirmedTx";
+  }
+}
 
 /**
- * Wait for a transaction and REJECT it if it reverted.
- *
- * `waitForTransactionReceipt` resolves for any mined transaction, successful or
- * not, so awaiting it alone treats a revert as a success. That matters more here
- * than on most chains: we deliberately pass an explicit `gas` to every write (see
- * `resolveGas`), which skips the wallet simulation that would normally catch a
- * failing call before it is ever sent. A reverted swap therefore reaches the chain,
- * and without this check the app would report it as confirmed, invent an execution
- * price from a zero balance change, and write the phantom trade to the shared tape.
+ * Wait for a transaction and reject it if it reverted, or if the wallet cancelled or replaced it with
+ * a different one (a sped-up copy counts as the same transaction). `waitForTransactionReceipt` alone
+ * resolves for all of those, and would report them as done.
  */
 export async function waitForSuccess(publicClient: PublicClient, hash: Hash): Promise<TransactionReceipt> {
-  const receipt = await publicClient.waitForTransactionReceipt({ hash });
+  let replaced: string | undefined;
+  const receipt = await publicClient
+    .waitForTransactionReceipt({ hash, timeout: 90_000, retryCount: 10, onReplaced: (r) => { if (r.reason !== "repriced") replaced = r.reason; } })
+    .catch(() => { throw new UnconfirmedTx(hash); });
+  if (replaced) throw new Error("This transaction was cancelled or replaced in your wallet.");
   if (receipt.status !== "success") {
     throw new Error("Transaction reverted on chain. Nothing was executed; you were only charged gas.");
   }
   return receipt;
 }
 
+const isRevert = (e: unknown) => e instanceof BaseError && e.walk((x) => x instanceof ContractFunctionRevertedError) !== null;
+
 /**
- * Resolve a gas limit ourselves instead of letting the wallet estimate.
- *
- * Some public RPCs have a flaky `eth_estimateGas`
- * for hook calls: the node mis-simulates the v4 unlock/settle path and reverts
- * the estimate, so MetaMask refuses to send even though the tx itself is valid
- * (which is why entering a manual limit worked). Try a node estimate with a
- * buffer; if that throws, fall back to a known-safe constant. Passing an
- * explicit `gas` to `writeContract` makes viem skip the wallet's own estimation.
- *
- * A gas limit is only a ceiling; the sender still pays for gas actually used,
- * so a generous fallback costs nothing extra when the call is cheap.
+ * A gas limit we resolve ourselves, because some public RPCs fail `eth_estimateGas` for hook calls
+ * that are valid. When the estimate fails, the call itself is simulated: a real revert is shown now,
+ * before the wallet opens, and anything else falls back to a known-safe limit (only a ceiling: unused
+ * gas is not charged).
  */
 export async function resolveGas<
   const abi extends Abi | readonly unknown[],
@@ -44,8 +51,13 @@ export async function resolveGas<
   try {
     const est = await publicClient.estimateContractGas(params as Parameters<PublicClient["estimateContractGas"]>[0]);
     const buffered = est + est / 4n; // +25% headroom
-    return buffered > fallback ? buffered : fallback; // never below the safe floor
+    return buffered > fallback ? buffered : fallback;
   } catch {
+    try {
+      await publicClient.simulateContract(params as Parameters<PublicClient["simulateContract"]>[0]);
+    } catch (e) {
+      if (isRevert(e)) throw e;
+    }
     return fallback;
   }
 }
@@ -59,13 +71,32 @@ export const GAS = {
   createPool: 6_000_000n, // ~4.6M measured: the hook is deployed fresh
 } as const;
 
+/** Unix time after which a transaction must no longer execute: ten minutes from now. */
+export const txDeadline = () => BigInt(Math.floor(Date.now() / 1000) + 600);
+
 /**
- * The account's next nonce, read from the node's pending state and passed explicitly
- * to every write. MetaMask keeps its own nonce cache, and that cache can go stale when
- * transactions are sent back-to-back (approve -> swap): the wallet reuses a nonce, the node rejects it, and the user
- * sees "nonce out of sync" that even resetting the activity tab doesn't reliably fix.
- * Pinning the nonce from the node sidesteps the wallet's cache entirely.
+ * The account's next nonce from the node, passed explicitly to every write: MetaMask's own nonce
+ * cache goes stale when transactions follow each other quickly (approve, then swap).
  */
 export async function nextNonce(publicClient: PublicClient, address: `0x${string}`): Promise<number> {
   return publicClient.getTransactionCount({ address, blockTag: "pending" });
+}
+
+/** The one path every contract call takes: checked gas, fresh nonce, the right chain, and a receipt that succeeded. */
+export async function sendCall<
+  const abi extends Abi | readonly unknown[],
+  functionName extends ContractFunctionName<abi, "nonpayable" | "payable">,
+  args extends ContractFunctionArgs<abi, "nonpayable" | "payable", functionName>,
+>(
+  publicClient: PublicClient,
+  wallet: Signer,
+  account: `0x${string}`,
+  call: { address: `0x${string}`; abi: abi; functionName: functionName; args: args; value?: bigint },
+  fallbackGas: bigint,
+): Promise<TransactionReceipt> {
+  const gas = await resolveGas(publicClient, { ...call, account } as unknown as EstimateContractGasParameters<abi, functionName, args, Chain>, fallbackGas);
+  const nonce = await nextNonce(publicClient, account);
+  // `chain` makes viem refuse if the wallet is on any other network
+  const hash = await wallet.writeContract({ ...call, gas, nonce, chain: publicClient.chain } as unknown as WriteContractParameters);
+  return waitForSuccess(publicClient, hash);
 }

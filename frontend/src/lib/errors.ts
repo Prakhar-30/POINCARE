@@ -5,6 +5,7 @@ export function humanizeError(e: unknown): string {
   const raw = e instanceof Error ? e.message : String(e ?? "Transaction failed");
   const m = raw.toLowerCase();
 
+  if (e instanceof Error && e.name === "UnconfirmedTx") return raw;
   if (m.includes("user rejected") || m.includes("user denied") || m.includes("rejected the request"))
     return "You rejected the request in your wallet.";
   if (m.includes("insufficient funds"))
@@ -37,7 +38,21 @@ export function humanizeError(e: unknown): string {
   if (m.includes("chain") && m.includes("mismatch"))
     return `Wrong network. Switch your wallet to ${CHAIN_NAME}.`;
 
+  if (m.includes("fetch failed") || m.includes("failed to fetch") || m.includes("http request failed") || m.includes("took too long"))
+    return `Can't reach ${CHAIN_NAME} right now. Nothing was sent. Try again in a moment.`;
+
   // viem stuffs the useful bit in the first line
   const first = raw.split("\n")[0].replace(/^Error:\s*/i, "").trim();
   return first.length > 140 ? first.slice(0, 140) + "…" : first || "Transaction failed.";
+}
+
+/** The same error as one coarse word, for analytics: never the message, which can hold addresses. */
+export function errorKind(e: unknown): string {
+  if (e instanceof Error && e.name === "UnconfirmedTx") return "unconfirmed";
+  const m = (e instanceof Error ? e.message : String(e)).toLowerCase();
+  if (m.includes("reject") || m.includes("denied")) return "rejected";
+  if (m.includes("insufficient funds")) return "no_gas";
+  if (m.includes("slippage") || m.includes("too little") || m.includes("price moved")) return "price_moved";
+  if (m.includes("fetch") || m.includes("http") || m.includes("timeout")) return "network";
+  return m.includes("revert") ? "reverted" : "other";
 }

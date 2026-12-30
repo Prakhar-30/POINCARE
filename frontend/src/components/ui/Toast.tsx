@@ -9,6 +9,8 @@ type ToastApi = {
   success: (title: string, message?: string, href?: string) => void;
   error: (title: string, message?: string) => void;
   info: (title: string, message?: string) => void;
+  /** Sent but not confirmed yet: neither a success nor a failure. */
+  pending: (message: string, href: string) => void;
 };
 
 const ToastContext = createContext<ToastApi | null>(null);
@@ -45,6 +47,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       success: (title, message, href) => push("success", title, message, href),
       error: (title, message) => push("error", title, message),
       info: (title, message) => push("info", title, message),
+      pending: (message, href) => push("info", "Waiting for the network", message, href),
     }),
     [push],
   );

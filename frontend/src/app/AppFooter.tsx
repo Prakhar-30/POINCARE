@@ -1,74 +1,26 @@
+import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
-import { Wordmark } from "@/components/brand/Logo";
 import { Icon } from "@/components/ui/Icon";
-import { GetTokens } from "@/components/ui/GetTokens";
-import { CONTRACTS, EXPLORER, CHAIN_NAME } from "@/config/contracts";
-import { shorten } from "@/lib/format";
-import { SECURITY_PATH } from "@/config/security";
+import { CHAIN_NAME, CONTRACTS, EXPLORER } from "@/config/contracts";
 import { X_PROFILE } from "@/config/links";
+import { SECURITY_PATH } from "@/config/security";
 
-function ExplorerLink({ label, address }: { label: string; address: string }) {
-  return (
-    <a
-      href={`${EXPLORER}/address/${address}`}
-      target="_blank"
-      rel="noreferrer"
-      className="link-quiet inline-flex items-center gap-1.5 rounded-md py-1"
-      style={{ fontSize: 13, fontWeight: 500 }}
-      aria-label={`${label} contract ${address} on the block explorer (opens in a new tab)`}
-    >
-      <span>{label}</span>
-      <span translate="no" style={{ fontFamily: "var(--font-mono)", fontWeight: 600, color: "var(--text-2)" }}>{shorten(address)}</span>
-      <Icon name="external" size={12} aria-hidden="true" />
-    </a>
-  );
-}
+const Out = ({ href, children }: { href: string; children: ReactNode }) => (
+  <a href={href} target="_blank" rel="noreferrer" className="link-quiet inline-flex items-center gap-1">
+    {children} <Icon name="external" size={12} aria-hidden="true" /><span className="sr-only">(opens in a new tab)</span>
+  </a>
+);
 
-/** Footer for the wallet-gated app. Links contract addresses out to the explorer. */
 export function AppFooter() {
   return (
-    // on the page, split off by a hairline, as the landing footer is (no separate grey band)
-    <footer className="mt-4" style={{ borderTop: "1px solid var(--lx-line)" }}>
-      <div className="mx-auto px-4 sm:px-6 py-8" style={{ maxWidth: 1600 }}>
-        <div className="flex flex-wrap items-center justify-between gap-5">
-          <div className="flex items-center gap-4 flex-wrap">
-            <Wordmark size={26} />
-            <span className="flex items-center gap-1.5" style={{ fontSize: 13, fontWeight: 600, color: "var(--text-3)" }}>
-              <span aria-hidden="true" style={{ width: 7, height: 7, borderRadius: 99, background: "var(--lav)" }} />
-              {CHAIN_NAME}
-            </span>
-          </div>
-
-          <nav aria-label="Contracts and links" className="flex items-center gap-x-5 gap-y-1 flex-wrap">
-            {[["Hook", CONTRACTS.hook], ["Pool manager", CONTRACTS.poolManager], ["Router", CONTRACTS.router]].map(
-              ([label, address]) => address && <ExplorerLink key={label} label={label} address={address} />,
-            )}
-            <a
-              href={X_PROFILE}
-              target="_blank"
-              rel="noreferrer"
-              className="link-quiet inline-flex items-center gap-1.5 rounded-md py-1"
-              style={{ fontSize: 13, fontWeight: 500 }}
-              aria-label="Poincaré on X (opens in a new tab)"
-            >
-              <Icon name="xSocial" size={13} aria-hidden="true" />
-              @Poincare_AMM
-            </a>
-          </nav>
-        </div>
-
-        <div className="mt-5 flex flex-wrap items-center justify-between gap-4">
-          <GetTokens className="btn btn-soft btn-sm" />
-          <div className="flex flex-wrap items-center gap-2">
-            <Link to={SECURITY_PATH} className="btn btn-secondary btn-sm">
-              <Icon name="shield" size={14} aria-hidden="true" /> Security
-            </Link>
-            <Link to="/docs" className="btn btn-secondary btn-sm">
-              <Icon name="layers" size={14} aria-hidden="true" /> Build on Poincaré · Docs
-            </Link>
-          </div>
-        </div>
-      </div>
+    <footer className="app-footer">
+      <span>Poincaré on {CHAIN_NAME}</span>
+      <nav aria-label="Links">
+        <Link to="/docs" className="link-quiet">Docs</Link>
+        <Link to={SECURITY_PATH} className="link-quiet">Security</Link>
+        {CONTRACTS.hook && <Out href={`${EXPLORER}/address/${CONTRACTS.hook}`}>Contract</Out>}
+        <Out href={X_PROFILE}>X</Out>
+      </nav>
     </footer>
   );
 }

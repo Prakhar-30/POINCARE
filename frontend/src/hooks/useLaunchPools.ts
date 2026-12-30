@@ -23,6 +23,8 @@ const NATIVE_TOKEN: LaunchToken = { address: NATIVE, symbol: CONTRACTS.nativeSym
 const unique = (xs: Address[]) => [...new Set(xs.map((x) => x.toLowerCase()))] as Address[];
 const same = (a: Address, b: Address) => a.toLowerCase() === b.toLowerCase();
 const refetchInterval = 8000;
+/** A token names itself, so its symbol is untrusted text: no control or text-direction characters, and short. */
+const cleanSymbol = (s: string) => [...s.replace(/[\p{C}\p{Z}]/gu, "")].slice(0, 12).join("") || "?";
 
 /**
  * Everything the Launch screen shows, read from the factory in three batched rounds: what it
@@ -80,7 +82,7 @@ export function useLaunchPools() {
     const i = erc20s.findIndex((x) => same(x, a));
     const symbol = meta.data?.[2 * i]?.result as string | undefined;
     const decimals = meta.data?.[2 * i + 1]?.result as number | undefined;
-    return symbol === undefined || decimals === undefined ? undefined : { address: a, symbol, decimals };
+    return symbol === undefined || decimals === undefined ? undefined : { address: a, symbol: cleanSymbol(symbol), decimals };
   };
 
   const pools: LaunchPool[] = hooks.flatMap((hook, i) => {

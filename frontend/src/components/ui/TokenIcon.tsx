@@ -1,10 +1,15 @@
+import { CONTRACTS } from "@/config/contracts";
+import { NATIVE } from "@/lib/launch";
+
 /**
  * Real token glyphs for the WETH / USDC chips: the Ethereum diamond and the
  * USDC dollar disc, rendered inline so they theme with the rest of the UI. Any other token (a
- * launch pool's) gets its initial on a neutral disc rather than someone else's logo.
+ * launch pool's) gets its initial on a neutral disc rather than someone else's logo. Give `address`
+ * where the token is not ours: anyone can name a token "USDC", so the logo then follows the address.
  */
-export function TokenIcon({ sym, size = 20 }: { sym: string; size?: number }) {
-  const s = sym.toUpperCase();
+export function TokenIcon({ sym, size = 20, address }: { sym: string; size?: number; address?: string }) {
+  const ours = !address || [NATIVE, CONTRACTS.weth, CONTRACTS.usdc].some((a) => a.toLowerCase() === address.toLowerCase());
+  const s = ours ? sym.toUpperCase() : `?${sym}`;
   if (s === "WETH" || s === "ETH") {
     return (
       <svg width={size} height={size} viewBox="0 0 32 32" aria-label="WETH" role="img">
@@ -24,7 +29,7 @@ export function TokenIcon({ sym, size = 20 }: { sym: string; size?: number }) {
     return (
       <svg width={size} height={size} viewBox="0 0 32 32" aria-label={sym} role="img">
         <circle cx="16" cy="16" r="15.5" fill="var(--surface-2)" stroke="var(--border-strong)" />
-        <text x="16" y="21.5" textAnchor="middle" fontSize="15" fontWeight="700" fill="var(--text-2)" fontFamily="var(--font-sans)">{s.slice(0, 1)}</text>
+        <text x="16" y="21.5" textAnchor="middle" fontSize="15" fontWeight="700" fill="var(--text-2)" fontFamily="var(--font-sans)">{[...sym.toUpperCase()][0]}</text>
       </svg>
     );
   }

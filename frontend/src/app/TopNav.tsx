@@ -7,7 +7,6 @@ import { Mark } from "@/components/brand/Logo";
 import { ThemeToggle } from "@/components/ui/ThemeToggle";
 import { Icon, type IconName } from "@/components/ui/Icon";
 import { useIsMobile } from "@/hooks/useMediaQuery";
-import { MOD } from "@/lib/platform";
 
 export type Tab = "dashboard" | "trade" | "pool" | "launch" | "analytics";
 
@@ -17,11 +16,11 @@ const tabHref = (t: Tab) => ({ search: t === "dashboard" ? "" : `?tab=${t}` });
 const plainClick = (e: MouseEvent) => e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey;
 
 export const TABS: { id: Tab; label: string; icon: IconName }[] = [
-  { id: "dashboard", label: "Dashboard", icon: "dashboard" },
-  { id: "trade", label: "Trade", icon: "swap" },
-  { id: "pool", label: "Pool", icon: "pool" },
+  { id: "dashboard", label: "Home", icon: "dashboard" },
+  { id: "trade", label: "Swap", icon: "swap" },
+  { id: "pool", label: "Earn", icon: "pool" },
   { id: "launch", label: "Launch", icon: "spark" },
-  { id: "analytics", label: "Analytics", icon: "analytics" },
+  { id: "analytics", label: "Stats", icon: "analytics" },
 ];
 
 /**
@@ -29,10 +28,10 @@ export const TABS: { id: Tab; label: string; icon: IconName }[] = [
  *   phones (<640)      logo · network chip · theme · wallet; the tabs move to the bottom bar (BottomNav)
  *   tablets (640-1023) icon tabs
  *   1024+              labelled tabs
- *   1280+              command-menu trigger and chain chip
+ *   1280+              chain chip
  * The wallet button is never allowed to shrink or wrap: it is the one control every screen needs.
  */
-export function TopNav({ tab, setTab, openMenu }: { tab: Tab; setTab: (t: Tab) => void; openMenu: () => void }) {
+export function TopNav({ tab, setTab }: { tab: Tab; setTab: (t: Tab) => void }) {
   const mobile = useIsMobile();
   return (
     <header
@@ -110,15 +109,6 @@ export function TopNav({ tab, setTab, openMenu }: { tab: Tab; setTab: (t: Tab) =
         >
           <span aria-hidden="true" style={{ width: 7, height: 7, borderRadius: 99, background: "var(--lav)" }} />
           {CHAIN_NAME}
-        </div>
-        {/* Wrapped: .btn sets its own display, which would override a `hidden` utility on the button itself. */}
-        <div className="hidden xl:block">
-          {/* the command menu's trigger doubles as its shortcut hint */}
-          <button type="button" onClick={openMenu} aria-label="Open command menu" aria-keyshortcuts="Control+K Meta+K"
-            className="btn btn-secondary btn-sm" style={{ gap: 6, color: "var(--text-3)", boxShadow: "none" }}>
-            <Icon name="target" size={14} aria-hidden="true" />
-            Commands <kbd className="kbd">{MOD} K</kbd>
-          </button>
         </div>
         <ThemeToggle />
         <div className="shrink-0 whitespace-nowrap">

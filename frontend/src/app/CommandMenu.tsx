@@ -18,7 +18,7 @@ const typing = (el: EventTarget | null) =>
 
 /**
  * Command menu (⌘K / Ctrl+K). Jumps between screens, flips the theme and reaches the hook's
- * address and the research from the keyboard. Screens also answer to 1–4 when nothing that
+ * address and the research from the keyboard. Screens also answer to 1–5 when nothing that
  * takes text has focus. A modal listbox: focus stays in the search field, arrows move the
  * selection, Enter runs it, Esc closes and returns focus to where it was.
  */
@@ -34,7 +34,7 @@ export function CommandMenu({ setTab, open, setOpen }: { setTab: (t: Tab) => voi
   const commands = useMemo<Command[]>(() => [
     ...TABS.map((t, i) => ({ id: `go-${t.id}`, label: `Go to ${t.label}`, icon: t.icon, hint: String(i + 1), run: () => setTab(t.id) })),
     {
-      id: "dca", label: "Start a spread-aware DCA plan", icon: "layers",
+      id: "dca", label: "Swap over time", icon: "layers",
       run: () => { navigate({ pathname: "/app", search: "?tab=trade&mode=dca" }); window.scrollTo({ top: 0 }); },
     },
     { id: "developers", label: "Developer docs: SDK, MCP, API", icon: "spark", run: () => navigate("/docs") },

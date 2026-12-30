@@ -1,13 +1,16 @@
 import { base, unichainSepolia } from "wagmi/chains";
-import { createConfig, http, type Config } from "wagmi";
+import { createConfig, fallback, http, type Config } from "wagmi";
 import type { Chain } from "viem";
-import { IS_MAINNET } from "./contracts";
+import { CONTRACTS, IS_MAINNET } from "./contracts";
 
 const chain: Chain = IS_MAINNET ? base : unichainSepolia;
 export const LIVE_CHAINS: [Chain, ...Chain[]] = [chain];
 
+// VITE_RPC_URL first (it ships in the bundle, so its key must be locked to our domains and capped),
+// then the public RPC, so a used-up or revoked key slows the app down instead of stopping it.
+const ownRpc = import.meta.env.VITE_RPC_URL?.trim();
 export const TRANSPORTS = {
-  [chain.id]: http(IS_MAINNET ? "https://mainnet.base.org" : "https://sepolia.unichain.org"),
+  [chain.id]: fallback([...(ownRpc ? [http(ownRpc)] : []), http(CONTRACTS.rpcUrl)]),
 };
 
 /**

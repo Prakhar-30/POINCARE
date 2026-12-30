@@ -6,14 +6,14 @@ import { useSigner } from "@/hooks/useSigner";
 import { useStepper } from "@/hooks/useStepper";
 import { useToast } from "@/components/ui/Toast";
 import { approveExact, allowanceOf } from "@/lib/approve";
-import { GAS, nextNonce, resolveGas, waitForSuccess } from "@/lib/gas";
+import { GAS, sendCall, txDeadline, UnconfirmedTx } from "@/lib/gas";
+import { trackFlow } from "@/lib/telemetry";
 import { humanizeError } from "@/lib/errors";
 import { mineHookSalt, NATIVE, sortPair } from "@/lib/launch";
 import { DEFAULT_SWAP_SLIPPAGE_BPS, depositTaken, minOutFor, withdrawalOut } from "@/lib/poincare-sdk";
 import type { LaunchToken } from "@/hooks/useLaunchPools";
 
 const factory = { address: CONTRACTS.launchFactory as Address, abi: LAUNCH_FACTORY_ABI } as const;
-const deadline = () => BigInt(Math.floor(Date.now() / 1000) + 1200);
 
 /** Open a launch pool if it is not open yet, deposit into it, or withdraw from it. */
 export function useLaunchLiquidity(onDone?: () => void) {
@@ -25,23 +25,27 @@ export function useLaunchLiquidity(onDone?: () => void) {
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
 
-  async function run(steps: { key: string; label: string }[], body: (step: (key: string) => void) => Promise<`0x${string}`>, done: string) {
+  async function run(steps: { key: string; label: string }[], body: (step: (key: string) => void) => Promise<`0x${string}`>, done: string, flowName: "launch_deposit" | "launch_withdrawal") {
     if (inFlight.current || !address || !pc) return;
     inFlight.current = true;
+    const flow = trackFlow(flowName);
     let current = steps[0].key;
     const step = (key: string) => { current = key; stepper.activate(key); };
     try {
       stepper.begin(steps);
       setBusy(true);
       const hash = await body(step);
+      flow.confirmed();
       stepper.complete(current);
       stepper.finish(`${EXPLORER}/tx/${hash}`);
       toast.success(done, undefined, `${EXPLORER}/tx/${hash}`);
       onDone?.();
     } catch (e) {
       const msg = humanizeError(e);
+      flow.failed(e);
       stepper.fail(current, msg);
-      toast.error("Transaction failed", msg);
+      if (e instanceof UnconfirmedTx) toast.pending(msg, `${EXPLORER}/tx/${e.hash}`);
+      else toast.error("Transaction failed", msg);
     } finally {
       setBusy(false);
       inFlight.current = false;
@@ -64,6 +68,10 @@ export function useLaunchLiquidity(onDone?: () => void) {
       ? await Promise.all(legs.map(async (t) => (await allowanceOf(pc, t.address, address, p.hook!)) < (t === p.token ? p.amountToken : p.amountQuote)))
       : legs.map(() => true);
 
+    // The pool as it was when the visitor confirmed. Approvals take time; if the ratio moves meanwhile
+    // the minimums below make the deposit revert instead of following it.
+    const atConfirm = p.hook ? await pc.readContract({ address: p.hook, abi: HOOK_ABI, functionName: "reserves" }) : ([0n, 0n] as const);
+
     await run([
       ...(p.hook ? [] : [{ key: "open", label: "Open the pool" }]),
       ...legs.flatMap((t, i) => (short[i] ? [{ key: `approve-${t.address}`, label: `Approve ${t.symbol}` }] : [])),
@@ -73,9 +81,7 @@ export function useLaunchLiquidity(onDone?: () => void) {
       if (!hook) {
         step("open");
         const salt = await mineHookSalt(factory.address, await pc.readContract({ ...factory, functionName: "initCodeHash", args: [p.token.address, p.quote.address] }));
-        const call = { ...factory, functionName: "createPool", args: [p.token.address, p.quote.address, salt] } as const;
-        const gas = await resolveGas(pc, { ...call, account: address }, GAS.createPool);
-        await waitForSuccess(pc, await wallet.writeContract({ ...call, gas, nonce: await nextNonce(pc, address) }));
+        await sendCall(pc, wallet, address, { ...factory, functionName: "createPool", args: [p.token.address, p.quote.address, salt] }, GAS.createPool);
         hook = await pc.readContract({ ...factory, functionName: "poolOf", args: [p.token.address, p.quote.address] });
         stepper.complete("open");
       }
@@ -88,21 +94,17 @@ export function useLaunchLiquidity(onDone?: () => void) {
       step("add");
       const [r0, r1] = await pc.readContract({ address: hook, abi: HOOK_ABI, functionName: "reserves" });
       if (p.firstDeposit && (r0 > 0n || r1 > 0n)) throw new Error("Someone added liquidity first and set the price. Review the pool again before depositing.");
-      // minimums from the live reserves less 0.5%; on a fresh pool the full amounts
-      const taken = depositTaken(r0, r1, a0, a1);
+      // minimums from those reserves less 0.5%; on a fresh pool the full amounts
+      const taken = depositTaken(atConfirm[0], atConfirm[1], a0, a1);
       if (taken.amount0 === 0n || taken.amount1 === 0n) throw new Error("Amount too small for the pool's ratio.");
       const args = [{
         amount0Desired: a0, amount1Desired: a1,
         amount0Min: minOutFor(taken.amount0, DEFAULT_SWAP_SLIPPAGE_BPS), amount1Min: minOutFor(taken.amount1, DEFAULT_SWAP_SLIPPAGE_BPS),
-        deadline: deadline(), tickLower: 0, tickUpper: 0, userInputSalt: zeroHash,
+        deadline: txDeadline(), tickLower: 0, tickUpper: 0, userInputSalt: zeroHash,
       }] as const;
       const value = c0 === NATIVE ? a0 : 0n; // the hook refunds what the ratio leaves unused
-      const call = { address: hook, abi: HOOK_LP_ABI, functionName: "addLiquidity", args, value } as const;
-      const gas = await resolveGas(pc, { ...call, account: address }, GAS.addLiquidity);
-      const h = await wallet.writeContract({ ...call, gas, nonce: await nextNonce(pc, address) });
-      await waitForSuccess(pc, h);
-      return h;
-    }, p.hook ? "Liquidity added" : "Pool opened and liquidity added");
+      return (await sendCall(pc, wallet, address, { address: hook, abi: HOOK_LP_ABI, functionName: "addLiquidity", args, value }, GAS.addLiquidity)).transactionHash;
+    }, p.hook ? "Liquidity added" : "Pool opened and liquidity added", "launch_deposit");
   }
 
   /** Burn `shares` of `hook`, with minimums from the live reserves less 0.5%. */
@@ -119,14 +121,10 @@ export function useLaunchLiquidity(onDone?: () => void) {
       const args = [{
         liquidity: shares,
         amount0Min: minOutFor(out.amount0, DEFAULT_SWAP_SLIPPAGE_BPS), amount1Min: minOutFor(out.amount1, DEFAULT_SWAP_SLIPPAGE_BPS),
-        deadline: deadline(), tickLower: 0, tickUpper: 0, userInputSalt: zeroHash,
+        deadline: txDeadline(), tickLower: 0, tickUpper: 0, userInputSalt: zeroHash,
       }] as const;
-      const call = { address: hook, abi: HOOK_LP_ABI, functionName: "removeLiquidity", args } as const;
-      const gas = await resolveGas(pc, { ...call, account: address }, GAS.removeLiquidity);
-      const h = await wallet.writeContract({ ...call, gas, nonce: await nextNonce(pc, address) });
-      await waitForSuccess(pc, h);
-      return h;
-    }, "Liquidity withdrawn");
+      return (await sendCall(pc, wallet, address, { address: hook, abi: HOOK_LP_ABI, functionName: "removeLiquidity", args }, GAS.removeLiquidity)).transactionHash;
+    }, "Liquidity withdrawn", "launch_withdrawal");
   }
 
   return { deposit, withdraw, busy, stepper };

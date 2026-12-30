@@ -10,7 +10,7 @@ import { initAnalytics } from "./lib/telemetry";
 // out there (npm READMEs, shared posts), so rewrite them to the new path before the router reads
 // the URL. An in-page anchor (#section) is left alone.
 if (window.location.hash.startsWith("#/")) {
-  window.history.replaceState(null, "", window.location.hash.slice(1));
+  window.history.replaceState(null, "", `/${window.location.hash.slice(1).replace(/^[/\\]+/, "")}`);
 }
 
 installSoftScrollbars();

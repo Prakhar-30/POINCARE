@@ -33,25 +33,25 @@ export function DcaOrders({ maxHeight, startLink }: { maxHeight?: number; startL
   const { isConnected } = useAccount();
   const start = startLink ? (
     <Link to={{ search: "?tab=trade&mode=dca" }} onClick={() => window.scrollTo({ top: 0 })} className="btn btn-soft btn-sm" style={{ marginTop: 10 }}>
-      <Icon name="layers" size={14} aria-hidden="true" /> Start a DCA plan
+      <Icon name="layers" size={14} aria-hidden="true" /> Start a plan
     </Link>
   ) : null;
 
   if (!hasDca) {
-    return <Empty action={start}>DCA goes live once its contract is deployed on this network. You can already plan one on the Trade screen.</Empty>;
+    return <Empty action={start}>Not live on this network yet. You can already plan one under Swap.</Empty>;
   }
   if (!isConnected) {
-    return <Empty action={<div style={{ marginTop: 10 }}><ConnectCta size="sm" block={false} /></div>}>Connect a wallet to see your DCA plans. You can already build and review one on the Trade screen.</Empty>;
+    return <Empty action={<div style={{ marginTop: 10 }}><ConnectCta size="sm" block={false} /></div>}>Connect your wallet to see your plans.</Empty>;
   }
-  if (q.isLoading) return <Empty>Loading your DCA plans…</Empty>;
+  if (q.isLoading) return <Empty>Loading your plans…</Empty>;
   if (q.isError) return <Empty>Couldn't read your plans. Retrying…</Empty>;
   const orders = q.data ?? [];
   if (!orders.length) {
-    return <Empty action={start}>No DCA plans yet. Buy or sell on a schedule, and skip the trend spread while you do.</Empty>;
+    return <Empty action={start}>No plans yet.</Empty>;
   }
 
   return (
-    <ul className="overflow-y-auto" style={{ maxHeight }} aria-label="Your DCA orders">
+    <ul className="overflow-y-auto" style={{ maxHeight }} aria-label="Your plans">
       {orders.map((o) => (
         <OrderRow key={o.id.toString()} o={o} actions={actions} />
       ))}
@@ -261,7 +261,7 @@ const STATUS_LABEL: Record<DcaStatus, string> = {
   expired: "Expired",
   "not-started": "Scheduled",
   "waiting-for-slot": "Running",
-  "spread-too-high": "Held · spread",
+  "spread-too-high": "Waiting · trend fee",
   "trend-against": "Held · trend",
   "below-limit": "Held · limit",
   paused: "Paused",
@@ -307,7 +307,7 @@ function nextText(o: DcaOrderWithNext): string {
   const one = o.side === "buy" ? "buy" : "sell";
   switch (n.status) {
     case "ready":
-      return `Next ${one} is due; the keeper fills it within a minute.`;
+      return `Next ${one} is due and runs within a minute.`;
     case "waiting-for-slot":
       return n.nextSlotAt > 0n ? `Next ${one} ${relative(n.nextSlotAt)}.` : "No slot left before the end time.";
     case "not-started":

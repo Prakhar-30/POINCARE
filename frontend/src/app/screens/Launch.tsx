@@ -1,11 +1,12 @@
 import { useState, type ReactNode } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useAccount } from "wagmi";
-import { formatUnits, parseUnits, type Address } from "viem";
+import { formatUnits, parseUnits, type Address as Addr } from "viem";
 import { CHAIN_NAME, EXPLORER, hasLaunchFactory } from "@/config/contracts";
 import { X_PROFILE } from "@/config/links";
 import { useLaunchPools, useTokenBalance, type LaunchPool, type LaunchToken } from "@/hooks/useLaunchPools";
 import { useLaunchLiquidity } from "@/hooks/useLaunchLiquidity";
+import { AmountBox } from "@/components/ui/AmountBox";
 import { PanelHead, Seg } from "@/components/ui/Panel";
 import { TokenIcon } from "@/components/ui/TokenIcon";
 import { TxSteps } from "@/components/ui/TxSteps";
@@ -13,7 +14,8 @@ import { Icon } from "@/components/ui/Icon";
 import { Skel } from "@/components/ui/Skeleton";
 import { ConnectCta } from "@/components/ui/ConnectCta";
 import { PausedNotice } from "@/components/ui/PausedNotice";
-import { InlineSecurityNotice } from "@/components/ui/InlineSecurityNotice";
+import { ReviewSheet } from "@/components/ui/ReviewSheet";
+import { NATIVE } from "@/lib/launch";
 import { fmtNum, fmtPct, shorten } from "@/lib/format";
 
 /**
@@ -44,9 +46,12 @@ export function Launch() {
   const [params, setParams] = useSearchParams();
   const [mode, setMode] = useState<"add" | "remove">("add");
 
-  const token = data.tokens.find((t) => same(t.address, params.get("token") ?? undefined)) ?? data.tokens[0];
+  // A link naming a token that is not listed must say so, never open on another token in its place.
+  const asked = params.get("token") ?? undefined;
+  const listed = data.tokens.find((t) => same(t.address, asked));
+  const token = asked ? listed : data.tokens[0];
   const quote = data.quotes.find((q) => same(q.address, params.get("quote") ?? undefined)) ?? data.quotes[0];
-  const pick = (t?: Address, q?: Address) =>
+  const pick = (t?: Addr, q?: Addr) =>
     setParams((prev) => {
       const next = new URLSearchParams(prev);
       if (t) next.set("token", t);
@@ -57,45 +62,28 @@ export function Launch() {
   const lp = useLaunchLiquidity(data.refetch);
 
   return (
-    <div className="px-3 sm:px-4 pt-4 pb-8 flex flex-col" style={{ gap: 12 }}>
-      <section className="card" aria-labelledby="launch-head" style={{ padding: "18px 20px" }}>
-        <h2 id="launch-head" className="font-display" style={{ fontSize: 20, fontWeight: 650, color: "var(--text)", letterSpacing: "-0.02em" }}>Launch pools</h2>
-        <p style={{ marginTop: 6, maxWidth: "68ch", fontSize: 14, lineHeight: 1.55, color: "var(--text-2)", textWrap: "pretty" }}>
-          Launching a token? Run a Poincaré pool for it beside your other venues. While the price trends, traders on the trend's side pay a little more,
-          so less of your liquidity goes to arbitrage in the volatile first days.
-        </p>
-        <ul className="flex flex-wrap" style={{ marginTop: 12, gap: "6px 18px", fontSize: 13, fontWeight: 600, color: "var(--text-2)" }}>
-          <Fact icon="shield">Listed tokens only</Fact>
-          <Fact icon="lock">Your liquidity stays yours: withdraw any time</Fact>
-          <Fact icon="spark">Tuned for a token's first days</Fact>
-        </ul>
-      </section>
+    <div className="screen" data-size="wide-single"><div className="screen-main">
+      <header className="screen-head">
+        <h2>Launch pools</h2>
+        <p>Launching a token? Open a pool for it here. You can withdraw any time.</p>
+      </header>
 
       {!hasLaunchFactory ? <NotLive /> : (
-        <div className="grid gap-3 grid-cols-[minmax(0,1fr)] lg:grid-cols-[minmax(0,1fr)_400px] items-start">
+        <div className="grid gap-3 grid-cols-[minmax(0,1fr)] lg:grid-cols-[minmax(0,1fr)_380px] items-start">
           <PoolList data={data} selected={token && quote ? data.poolFor(token.address, quote.address) : undefined}
             onPick={(p) => { pick(p.token.address, p.quote.address); setMode("add"); }} />
           <section className="card order-first lg:order-none" aria-labelledby="launch-ticket">
-            <PanelHead id="launch-ticket" title={mode === "add" ? "Add liquidity" : "Withdraw"}>
+            <PanelHead id="launch-ticket" title={mode === "add" ? "Deposit" : "Withdraw"}>
               <Seg value={mode} onChange={setMode} label="Ticket" options={[{ id: "add", label: "Deposit" }, { id: "remove", label: "Withdraw" }]} />
             </PanelHead>
             {mode === "add"
-              ? <DepositTicket data={data} token={token} quote={quote} pick={pick} lp={lp} />
+              ? <DepositTicket key={`${token?.address}-${quote?.address}`} unlisted={!!asked && !listed && !data.loading} data={data} token={token} quote={quote} pick={pick} lp={lp} />
               : <WithdrawTicket pools={data.pools.filter((p) => p.shares > 0n)} lp={lp} />}
           </section>
         </div>
       )}
-      <TxSteps stepper={lp.stepper} title={mode === "add" ? "Adding liquidity" : "Withdrawing"} />
-    </div>
-  );
-}
-
-function Fact({ icon, children }: { icon: "shield" | "lock" | "spark"; children: ReactNode }) {
-  return (
-    <li className="flex items-center gap-1.5">
-      <Icon name={icon} size={15} aria-hidden="true" style={{ color: "var(--lav-ink)" }} />
-      {children}
-    </li>
+      <TxSteps stepper={lp.stepper} title={mode === "add" ? "Depositing" : "Withdrawing"} />
+    </div></div>
   );
 }
 
@@ -139,8 +127,8 @@ function PoolList({ data, selected, onPick }: { data: ReturnType<typeof useLaunc
                   style={{ background: active ? "var(--lav-soft)" : undefined }}>
                   <span className="flex items-center gap-2.5 min-w-0" style={{ flex: "1 1 180px" }}>
                     <span className="flex shrink-0" aria-hidden="true">
-                      <TokenIcon sym={p.token.symbol} size={24} />
-                      <span style={{ marginLeft: -8 }}><TokenIcon sym={p.quote.symbol} size={24} /></span>
+                      <TokenIcon sym={p.token.symbol} address={p.token.address} size={24} />
+                      <span style={{ marginLeft: -8 }}><TokenIcon sym={p.quote.symbol} address={p.quote.address} size={24} /></span>
                     </span>
                     <span className="truncate" style={{ fontSize: 14, fontWeight: 650, color: "var(--text)" }}>{p.token.symbol} / {p.quote.symbol}</span>
                     {p.paused && <span className="rounded-full px-2 py-0.5 shrink-0" style={{ fontSize: 12, fontWeight: 650, color: "var(--warn-label)", background: "var(--warn-bg)" }}>Paused</span>}
@@ -159,20 +147,30 @@ function PoolList({ data, selected, onPick }: { data: ReturnType<typeof useLaunc
   );
 }
 
-function DepositTicket({ data, token, quote, pick, lp }: {
+function DepositTicket({ data, token, quote, pick, lp, unlisted }: {
+  unlisted: boolean;
   data: ReturnType<typeof useLaunchPools>;
   token?: LaunchToken;
   quote?: LaunchToken;
-  pick: (t?: Address, q?: Address) => void;
+  pick: (t?: Addr, q?: Addr) => void;
   lp: ReturnType<typeof useLaunchLiquidity>;
 }) {
   const { isConnected } = useAccount();
   const [amtToken, setAmtToken] = useState("");
   const [amtQuote, setAmtQuote] = useState("");
+  const [reviewOpen, setReviewOpen] = useState(false);
   const balToken = useTokenBalance(token);
   const balQuote = useTokenBalance(quote);
 
   if (data.loading) return <div className="flex flex-col gap-3 px-5 py-4">{[0, 1, 2].map((i) => <Skel key={i} />)}</div>;
+  if (unlisted) {
+    return (
+      <div className="ticket">
+        <p className="empty-line">This token is not listed here. Check the link with whoever sent it.</p>
+        {data.tokens[0] && <button type="button" className="btn btn-secondary btn-sm" onClick={() => pick(data.tokens[0].address)}>See listed tokens</button>}
+      </div>
+    );
+  }
   if (!token || !quote) {
     return (
       <div className="flex flex-col items-start gap-3 px-5 py-4">
@@ -198,7 +196,6 @@ function DepositTicket({ data, token, quote, pick, lp }: {
     setAmtQuote(v);
     if (priced) setAmtToken(formatUnits((toUnits(v, quote.decimals) * rToken) / rQuote, token.decimals));
   };
-  const reset = () => { setAmtToken(""); setAmtQuote(""); };
 
   const shortToken = isConnected && balToken.value !== undefined && a > balToken.value;
   const shortQuote = isConnected && balQuote.value !== undefined && b > balQuote.value;
@@ -212,30 +209,44 @@ function DepositTicket({ data, token, quote, pick, lp }: {
   return (
     <form noValidate className="flex flex-col" onSubmit={(e) => {
       e.preventDefault();
-      if (disabled) return;
-      void lp.deposit({ token, quote, amountToken: a, amountQuote: b, hook: pool?.hook, firstDeposit: !priced }).then(() => { balToken.refetch(); balQuote.refetch(); });
+      if (!disabled) setReviewOpen(true);
     }}>
+      <ReviewSheet
+        open={reviewOpen} title={pool ? "Review deposit" : "Review new pool"}
+        legs={[{ label: "You deposit", amount: <>{amtToken} {token.symbol} + {amtQuote} {quote.symbol}</> }]}
+        rows={[
+          { label: priced ? "Pool price" : "Starting price", value: price > 0 ? `1 ${token.symbol} = ${fmtNum(price, price >= 1 ? 4 : 8)} ${quote.symbol}` : "—", tone: priced ? undefined : "warn" },
+          { label: token.symbol, value: <Address value={token.address} /> },
+          ...(quote.address === NATIVE ? [] : [{ label: quote.symbol, value: <Address value={quote.address} /> }]),
+        ]}
+        note="Anyone can copy a token's name. Check that the full address above is the token you mean."
+        confirmLabel={pool ? "Confirm deposit" : "Open pool and deposit"} confirmDisabled={disabled} onClose={() => setReviewOpen(false)}
+        onConfirm={() => {
+          if (disabled) return;
+          setReviewOpen(false);
+          void lp.deposit({ token, quote, amountToken: a, amountQuote: b, hook: pool?.hook, firstDeposit: !priced }).then(() => { balToken.refetch(); balQuote.refetch(); });
+        }}
+      />
       <div style={{ padding: "14px 16px 10px" }} className="flex flex-col gap-3">
         <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-2 items-end">
           <label className="flex flex-col gap-1.5" style={{ fontSize: 12, fontWeight: 700, color: "var(--muted)" }}>
             Token
-            <select className="field launch-select" value={token.address} onChange={(e) => { pick(e.target.value as Address); reset(); }}
+            <select className="field launch-select" value={token.address} onChange={(e) => { pick(e.target.value as Addr); }}
               style={{ padding: "9px 12px", fontSize: 14, fontWeight: 650, color: "var(--text)" }}>
               {data.tokens.map((t) => <option key={t.address} value={t.address}>{t.symbol} · {shorten(t.address)}</option>)}
             </select>
           </label>
-          <Seg value={quote.address} onChange={(q) => { pick(undefined, q); reset(); }} label="Paired with"
+          <Seg value={quote.address} onChange={(q) => { pick(undefined, q); }} label="Paired with"
             options={data.quotes.map((q) => ({ id: q.address, label: q.symbol }))} />
         </div>
 
         <PoolStatus pool={pool} token={token} quote={quote} rToken={rToken} rQuote={rQuote} />
 
-        <Amount token={token} value={amtToken} onInput={onToken} balance={balToken.value} short={shortToken} />
-        <Amount token={quote} value={amtQuote} onInput={onQuote} balance={balQuote.value} short={shortQuote} />
+        <AmountField token={token} value={amtToken} onInput={onToken} balance={balToken.value} short={shortToken} />
+        <AmountField token={quote} value={amtQuote} onInput={onQuote} balance={balQuote.value} short={shortQuote} />
 
         <dl className="flex flex-col gap-2 pt-3" style={{ borderTop: "1px solid var(--divider)", fontSize: 13 }}>
           <Row label={priced ? "Pool price" : "Starting price"}>{price > 0 ? `1 ${token.symbol} = ${fmtNum(price, price >= 1 ? 4 : 8)} ${quote.symbol}` : "—"}</Row>
-          <Row label="Added at">{priced ? "The pool's current ratio" : "The ratio you enter"}</Row>
         </dl>
       </div>
 
@@ -247,17 +258,18 @@ function DepositTicket({ data, token, quote, pick, lp }: {
           </p>
         )}
         {paused && <PausedNotice what="Deposits" />}
-        {!isConnected ? <ConnectCta label="Connect wallet to add liquidity" /> : (
-          <button type="submit" disabled={disabled} aria-busy={lp.busy} className="btn btn-positive btn-lg btn-block">
+        {!isConnected ? <ConnectCta label="Connect wallet" /> : (
+          <button type="submit" disabled={disabled} aria-busy={lp.busy} className="btn btn-primary btn-lg btn-block">
             {lp.busy && <Icon name="spinner" size={17} className="animate-spin" aria-hidden="true" />}
-            {paused ? "Deposits paused" : lp.busy ? "Confirming…" : shortToken || shortQuote ? "Insufficient balance" : pool ? "Add liquidity" : "Open pool and add liquidity"}
+            {paused ? "Deposits paused" : lp.busy ? "Confirming…" : shortToken || shortQuote ? "Insufficient balance" : pool ? "Deposit" : "Open pool and deposit"}
           </button>
         )}
-        <InlineSecurityNotice />
       </div>
     </form>
   );
 }
+
+const Address = ({ value }: { value: string }) => <span translate="no" style={{ fontFamily: "var(--font-mono)", fontSize: 12, overflowWrap: "anywhere" }}>{value}</span>;
 
 function PoolStatus({ pool, token, quote, rToken, rQuote }: { pool?: LaunchPool; token: LaunchToken; quote: LaunchToken; rToken: bigint; rQuote: bigint }) {
   const text = !pool ? `No ${token.symbol} / ${quote.symbol} pool yet. Your deposit opens it.`
@@ -276,27 +288,10 @@ function PoolStatus({ pool, token, quote, rToken, rQuote }: { pool?: LaunchPool;
   );
 }
 
-function Amount({ token, value, onInput, balance, short }: { token: LaunchToken; value: string; onInput: (v: string) => void; balance?: bigint; short: boolean }) {
-  const id = `launch-amt-${token.address}`;
+function AmountField({ token, value, onInput, balance, short }: { token: LaunchToken; value: string; onInput: (v: string) => void; balance?: bigint; short: boolean }) {
   return (
-    <div>
-      <div className="field" style={{ padding: "10px 14px", borderColor: short ? "var(--negative)" : undefined }}>
-        <div className="field-label">
-          <label htmlFor={id}>{token.symbol} amount</label>
-          {balance !== undefined && <span className="truncate">Avbl {human(balance, token.decimals)}</span>}
-        </div>
-        <div className="flex items-center gap-2.5">
-          <input id={id} value={value} onChange={(e) => onInput(e.target.value.replace(/[^0-9.]/g, ""))} inputMode="decimal"
-            autoComplete="off" spellCheck={false} placeholder="0.0" aria-invalid={short} aria-describedby={short ? `${id}-error` : undefined}
-            className="num-input" style={{ flex: 1, minWidth: 0, background: "transparent", border: "none", color: "var(--text)", fontSize: 22, fontWeight: 650 }} />
-          <span className="flex items-center gap-2 shrink-0" style={{ background: "var(--surface)", border: "1px solid var(--nav-border)", borderRadius: 22, padding: "5px 11px 5px 6px" }}>
-            <TokenIcon sym={token.symbol} size={18} />
-            <span style={{ fontSize: 13, fontWeight: 650, color: "var(--text)" }}>{token.symbol}</span>
-          </span>
-        </div>
-      </div>
-      {short && <p id={`${id}-error`} style={{ fontSize: 12, fontWeight: 600, color: "var(--down-ink)", marginTop: 4 }}>More than your balance</p>}
-    </div>
+    <AmountBox id={`launch-amt-${token.address}`} label="You deposit" sym={token.symbol} icon={<TokenIcon sym={token.symbol} address={token.address} size={20} />}
+      value={value} onChange={onInput} balance={balance === undefined ? undefined : human(balance, token.decimals)} error={short ? "More than your balance" : null} />
   );
 }
 
@@ -313,7 +308,7 @@ const PCTS = [25, 50, 75, 100] as const;
 
 function WithdrawTicket({ pools, lp }: { pools: LaunchPool[]; lp: ReturnType<typeof useLaunchLiquidity> }) {
   const { isConnected } = useAccount();
-  const [hook, setHook] = useState<Address>();
+  const [hook, setHook] = useState<Addr>();
   const [pct, setPct] = useState<(typeof PCTS)[number]>(100);
   const pool = pools.find((p) => p.hook === hook) ?? pools[0];
 
@@ -330,7 +325,7 @@ function WithdrawTicket({ pools, lp }: { pools: LaunchPool[]; lp: ReturnType<typ
         {pools.length > 1 && (
           <label className="flex flex-col gap-1.5" style={{ fontSize: 12, fontWeight: 700, color: "var(--muted)" }}>
             Pool
-            <select className="field launch-select" value={pool.hook} onChange={(e) => setHook(e.target.value as Address)}
+            <select className="field launch-select" value={pool.hook} onChange={(e) => setHook(e.target.value as Addr)}
               style={{ padding: "9px 12px", fontSize: 14, fontWeight: 650, color: "var(--text)" }}>
               {pools.map((p) => <option key={p.hook} value={p.hook}>{p.token.symbol} / {p.quote.symbol}</option>)}
             </select>
@@ -344,7 +339,7 @@ function WithdrawTicket({ pools, lp }: { pools: LaunchPool[]; lp: ReturnType<typ
         </dl>
       </div>
       <div style={{ padding: "10px 16px 14px", borderTop: "1px solid var(--divider)" }}>
-        <button type="button" onClick={() => void lp.withdraw(pool.hook, shares)} disabled={lp.busy || shares === 0n} aria-busy={lp.busy} className="btn btn-negative btn-lg btn-block">
+        <button type="button" onClick={() => void lp.withdraw(pool.hook, shares)} disabled={lp.busy || shares === 0n} aria-busy={lp.busy} className="btn btn-primary btn-lg btn-block">
           {lp.busy && <Icon name="spinner" size={17} className="animate-spin" aria-hidden="true" />}
           {lp.busy ? "Confirming…" : `Withdraw ${pct}%`}
         </button>

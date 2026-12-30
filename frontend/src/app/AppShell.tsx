@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useAccount } from "wagmi";
-import { IS_LIVE } from "@/config/contracts";
+import { ACTIVE_CHAIN_ID, IS_LIVE } from "@/config/contracts";
 import { TopNav, BottomNav, TABS, type Tab } from "./TopNav";
 import { useIsMobile } from "@/hooks/useMediaQuery";
 import { Dashboard } from "./screens/Dashboard";
@@ -14,7 +14,7 @@ import { CommandMenu } from "./CommandMenu";
 import { SecurityStatusBar } from "@/components/ui/SecurityStatusBar";
 import { LaunchingOnBase } from "@/components/ui/LaunchingOnBase";
 import { WrongNetworkBanner } from "@/components/ui/WrongNetworkBanner";
-import { useFlushPendingRecords, useWalletIdentity } from "@/hooks/useBackend";
+import { useWalletIdentity } from "@/hooks/useBackend";
 import { track } from "@/lib/telemetry";
 
 /** One `wallet_connected` event per page load: the chain id only, never the address.
@@ -23,11 +23,11 @@ import { track } from "@/lib/telemetry";
  *  guard left reloaded visits looking as if they had no wallet, even when they went on to swap. */
 let connectedTracked = false;
 function useConnectedEvent() {
-  const { isConnected, chain } = useAccount();
+  const { isConnected, chainId } = useAccount();
   useEffect(() => {
     if (!isConnected || connectedTracked) return;
     connectedTracked = true;
-    track("wallet_connected", { chain_id: chain?.id });
+    track("wallet_connected", { chain_id: chainId, right_network: chainId === ACTIVE_CHAIN_ID });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isConnected]);
 }
@@ -52,7 +52,6 @@ export function AppShell() {
   const [menu, setMenu] = useState(false);
   const mobile = useIsMobile();
   useWalletIdentity();
-  useFlushPendingRecords();
   useConnectedEvent();
 
   return (
@@ -60,11 +59,11 @@ export function AppShell() {
       <a href="#main" className="skip-link" onClick={(e) => { e.preventDefault(); document.getElementById("main")?.focus(); }}>
         Skip to content
       </a>
-      <TopNav tab={tab} setTab={setTab} openMenu={() => setMenu(true)} />
+      <TopNav tab={tab} setTab={setTab} />
       <CommandMenu setTab={setTab} open={menu} setOpen={setMenu} />
       <WrongNetworkBanner />
-      {/* the tabs where people hold positions or trade; not Analytics, which only reads */}
-      {tab !== "analytics" && <SecurityStatusBar />}
+      {/* where people trade or deposit: said once, here, and not again on the forms */}
+      {(tab === "trade" || tab === "pool" || tab === "launch") && <SecurityStatusBar />}
       <main id="main" tabIndex={-1} className="flex-1 mx-auto w-full" style={{ maxWidth: 1600, outline: "none" }} aria-labelledby="screen-title">
         <h1 id="screen-title" className="sr-only">{TABS.find((t) => t.id === tab)?.label}</h1>
         {!IS_LIVE && tab !== "launch" && <LaunchingOnBase />}

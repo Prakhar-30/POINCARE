@@ -166,7 +166,7 @@ export function CurveDepth({
           </dd>
           <dt style={{ color: "var(--text-3)" }}>Depth ±{fmtPct(rangePct, 1)}</dt>
           <dd className="text-right" style={{ fontWeight: 600, color: "var(--text-2)" }}>{fx(bidDepth, 2)} / {fx(askDepth, 2)} WETH</dd>
-          <dt style={{ color: "var(--text-3)" }}>Trend spread</dt>
+          <dt style={{ color: "var(--text-3)" }}>Trend fee</dt>
           <dd className="text-right" style={{ fontWeight: 600, color: spreadBuy > 0 || spreadSell > 0 ? "var(--honey-ink)" : "var(--up-ink)" }}>
             {spreadBuy > 0 ? `Buy +${fmtPct(spreadBuy)}` : spreadSell > 0 ? `Sell +${fmtPct(spreadSell)}` : "None · both sides free"}
           </dd>

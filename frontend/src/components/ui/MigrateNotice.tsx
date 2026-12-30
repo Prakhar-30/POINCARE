@@ -24,7 +24,7 @@ function Migrate({ hook, onWithdrawn }: { hook: string; onWithdrawn: () => void 
           {fmtNum(old.redeemsUsdc, 2)} USDC and {fmtNum(old.redeemsWeth, 4)} WETH, then deposit them here.
         </p>
         <button type="button" className="btn btn-secondary" disabled={busy} aria-busy={busy}
-          onClick={() => void lp.remove({ shares: old.sharesWei, valueUsdc: old.valueUsdc, usdc: old.redeemsUsdc, weth: old.redeemsWeth })}>
+          onClick={() => void lp.remove({ shares: old.sharesWei, valueUsdc: old.valueUsdc })}>
           {busy ? "Confirming…" : "Withdraw from previous pool"}
         </button>
       </section>

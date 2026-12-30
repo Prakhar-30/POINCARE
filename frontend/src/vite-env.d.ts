@@ -10,6 +10,8 @@ interface ImportMetaEnv {
   readonly VITE_POSTHOG_KEY?: string;
   /** PostHog ingestion host, e.g. https://eu.i.posthog.com for an EU project. */
   readonly VITE_POSTHOG_HOST?: string;
+  /** RPC endpoint for the browser. Public in the bundle: use a key locked to our domains. */
+  readonly VITE_RPC_URL?: string;
   /** Contract overrides for local testing; the deployed addresses live in config/contracts.ts. */
   readonly VITE_POINCARE_DCA_ADDRESS?: string;
   readonly VITE_POINCARE_LAUNCH_FACTORY?: string;

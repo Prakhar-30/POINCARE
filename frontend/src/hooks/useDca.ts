@@ -34,7 +34,8 @@ import {
   type SlicePreview,
   type TxRequest,
 } from "@/lib/poincare-sdk";
-import { nextNonce, waitForSuccess } from "@/lib/gas";
+import { nextNonce, UnconfirmedTx, waitForSuccess } from "@/lib/gas";
+import { trackFlow } from "@/lib/telemetry";
 import { fetchDcaFills, fetchDcaOrders, type DcaOrderDbRow } from "@/lib/db";
 import { humanizeError } from "@/lib/errors";
 import { useStepper } from "@/hooks/useStepper";
@@ -47,7 +48,8 @@ export const DCA_DEPLOYMENT: PoincareDeployment | null = hasDca
       {
         chainId: CONTRACTS.chainId,
         name: CONTRACTS.name,
-        rpcUrl: "https://mainnet.base.org",
+        rpcUrl: CONTRACTS.rpcUrl,
+        blockMs: CONTRACTS.blockMs,
         explorer: CONTRACTS.explorer,
         poolManager: CONTRACTS.poolManager as `0x${string}`,
         hook: CONTRACTS.hook as `0x${string}`,
@@ -237,9 +239,11 @@ export function useDcaActions() {
 
   async function send(tx: TxRequest) {
     const walletClient = signer.current!;
+    // run it first: a call that would revert says why here, before the wallet opens
+    await publicClient!.call({ account: address!, to: tx.to, data: tx.data, value: tx.value });
     const hash = await walletClient.sendTransaction({
       account: address!,
-      chain: walletClient.chain,
+      chain: publicClient!.chain, // viem refuses if the wallet is on another network
       to: tx.to,
       data: tx.data,
       value: tx.value,
@@ -275,9 +279,10 @@ export function useDcaActions() {
       const amount = `${fmtNum(Number(formatLeg(dep, inputLeg(input.side), params.amountIn)), inSym === "WETH" ? 4 : 2)} ${inSym}`;
       const needApprove = (await allowanceFor(publicClient!, dep, address!, input.side, lastBlock.current)) < params.amountIn;
       stepper.begin([
-        ...(needApprove ? [{ key: "approve", label: `Approve ${amount} for the DCA contract` }] : []),
-        { key: "create", label: `Escrow ${amount} · ${params.slices} slices` },
+        ...(needApprove ? [{ key: "approve", label: `Approve ${amount}` }] : []),
+        { key: "create", label: `Start the plan with ${amount}` },
       ]);
+      const flow = trackFlow("dca_plan", { side: input.side, slices: params.slices });
       let current = "create";
       try {
         if (needApprove) {
@@ -292,12 +297,15 @@ export function useDcaActions() {
         stepper.complete("create");
         stepper.finish(`${EXPLORER}/tx/${receipt.transactionHash}`);
         const id = orderIdFromReceipt(dep, receipt);
-        toast.success("DCA order created", `Order #${id}: ${amount} over ${params.slices} slices`, `${EXPLORER}/tx/${receipt.transactionHash}`);
+        flow.confirmed();
+        toast.success("Plan started", `Plan #${id}: ${amount} over ${params.slices} ${input.side === "buy" ? "buys" : "sells"}`, `${EXPLORER}/tx/${receipt.transactionHash}`);
         return id;
       } catch (e) {
+        flow.failed(e);
         const msg = humanizeError(e);
         stepper.fail(current, msg);
-        toast.error("DCA order failed", msg);
+        if (e instanceof UnconfirmedTx) toast.pending(msg, `${EXPLORER}/tx/${e.hash}`);
+        else toast.error("Plan failed", msg);
         return undefined;
       }
     });

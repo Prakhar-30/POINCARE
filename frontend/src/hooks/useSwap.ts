@@ -1,20 +1,22 @@
 import { useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { erc20Abi, isAddressEqual, parseEventLogs } from "viem";
 import { useAccount, usePublicClient } from "wagmi";
 import { useSigner } from "@/hooks/useSigner";
-import { CONTRACTS, ERC20_ABI, EXPLORER, POOL_KEY, ROUTER_ABI } from "@/config/contracts";
-import { recordSwap } from "@/lib/db";
-import { resolveGas, GAS, nextNonce, waitForSuccess } from "@/lib/gas";
+import { CONTRACTS, EXPLORER, LENS_ABI, POOL_KEY, ROUTER_ABI } from "@/config/contracts";
+import { allowanceOf, approveExact } from "@/lib/approve";
+import { noteSwap } from "@/lib/db";
+import { GAS, sendCall, txDeadline, UnconfirmedTx } from "@/lib/gas";
 import { humanizeError } from "@/lib/errors";
 import { fromWei, legsOf, toWei } from "@/lib/units";
 import { sideToZeroForOne, swapTokens, type Side } from "@/lib/poincare-sdk";
 import { useStepper } from "@/hooks/useStepper";
 import { useToast } from "@/components/ui/Toast";
 import { fmtNum } from "@/lib/format";
+import { trackFlow } from "@/lib/telemetry";
 import type { TradeQuote } from "@/hooks/useQuote";
 
 export type SwapStatus = "idle" | "busy" | "success" | "error";
-
-const erc20 = (address: `0x${string}`) => ({ address, abi: ERC20_ABI } as const);
 
 export function useSwap() {
   const { address } = useAccount();
@@ -22,6 +24,7 @@ export function useSwap() {
   const { getSigner } = useSigner();
   const stepper = useStepper();
   const toast = useToast();
+  const qc = useQueryClient();
   const [status, setStatus] = useState<SwapStatus>("idle");
 
   // One transaction flow at a time. Status only turns "busy" after the allowance read, so a fast
@@ -34,99 +37,82 @@ export function useSwap() {
   };
 
   const swap = once(runSwap);
-  async function runSwap(params: { amountIn: string; side: Side; minOutWei: bigint; quote: TradeQuote }) {
+  /** `minOutWei` is what the visitor accepted in the review; nothing later may lower it. */
+  async function runSwap(params: { amountIn: string; side: Side; minOutWei: bigint; slippageBps: bigint; quote: TradeQuote }) {
     if (!address || !publicClient) return;
-    const walletClient = await getSigner();
-    if (!walletClient) return;
-    const { amountIn, side, minOutWei, quote } = params;
+    const wallet = await getSigner();
+    if (!wallet) return;
+    const { amountIn, side, minOutWei, slippageBps, quote } = params;
     const buy = side === "buy";
     const zeroForOne = sideToZeroForOne(CONTRACTS, side);
     const { inSym, outSym } = legsOf(side);
     const { tokenIn, tokenOut } = swapTokens(CONTRACTS, side);
+    // PoincareRouter, where only this wallet can spend its own approval (payer = msg.sender). Never
+    // point this at hookmate's V4Router, where anyone could (finding F-2).
     const router = CONTRACTS.router as `0x${string}`;
     const amountInWei = toWei(amountIn, inSym);
     const outDp = outSym === "WETH" ? 5 : 2;
 
+    const flow = trackFlow("swap", { side });
     let current = "swap";
     try {
-      const allowance = (await publicClient.readContract({ ...erc20(tokenIn), functionName: "allowance", args: [address, router] })) as bigint;
-      const needApprove = allowance < amountInWei;
-
-      // The step labels double as the trade preview (pay / receive amounts): the wallet's
-      // own simulation is unreliable on this chain, so the app states the numbers itself.
+      const needApprove = (await allowanceOf(publicClient, tokenIn, address, router)) < amountInWei;
       stepper.begin([
         ...(needApprove ? [{ key: "approve", label: `Approve ${fmtNum(Number(amountIn), 2)} ${inSym}` }] : []),
-        { key: "swap", label: `Pay ${fmtNum(Number(amountIn), 2)} ${inSym} · receive ≥ ${fmtNum(fromWei(minOutWei, outSym), outDp)} ${outSym}` },
+        { key: "swap", label: `Pay ${fmtNum(Number(amountIn), 2)} ${inSym}, get at least ${fmtNum(fromWei(minOutWei, outSym), outDp)} ${outSym}` },
       ]);
       setStatus("busy");
 
-      // Approve the exact amount, never infinite. The approve and the swap are two transactions,
-      // so a swap that fails or is abandoned leaves this approval behind. CONTRACTS.router is
-      // PoincareRouter, where only this wallet can spend its own approval (payer = msg.sender);
-      // never point it at hookmate's V4Router, where anyone could (finding F-2).
       if (needApprove) {
         current = "approve";
         stepper.activate("approve");
-        const gas = await resolveGas(publicClient, { ...erc20(tokenIn), functionName: "approve", args: [router, amountInWei], account: address }, GAS.approve);
-        const aHash = await walletClient.writeContract({ ...erc20(tokenIn), functionName: "approve", args: [router, amountInWei], gas, nonce: await nextNonce(publicClient, address) });
-        await waitForSuccess(publicClient, aHash);
+        await approveExact(publicClient, wallet, address, tokenIn, router, amountInWei);
         stepper.complete("approve");
       }
 
-      const balBefore = (await publicClient.readContract({ ...erc20(tokenOut), functionName: "balanceOf", args: [address] })) as bigint;
-
-      // minOut is wei-exact from the Lens quote, so slippage protection is real.
+      // The approval took time: quote again, so the minimum tracks the price now, and stop if the
+      // pool can no longer give what was accepted.
       current = "swap";
       stepper.activate("swap");
-      const deadline = BigInt(Math.floor(Date.now() / 1000) + 1200);
-      const swapArgs = [amountInWei, minOutWei, zeroForOne, POOL_KEY, "0x", address, deadline] as const;
-      const gas = await resolveGas(
-        publicClient,
-        { address: router, abi: ROUTER_ABI, functionName: "swapExactTokensForTokens", args: swapArgs, account: address },
-        GAS.swap,
-      );
-      const hash = await walletClient.writeContract({ address: router, abi: ROUTER_ABI, functionName: "swapExactTokensForTokens", args: swapArgs, gas, nonce: await nextNonce(publicClient, address) });
-      const receipt = await waitForSuccess(publicClient, hash);
+      const fresh = await publicClient.readContract({ address: CONTRACTS.lens as `0x${string}`, abi: LENS_ABI, functionName: "quoteExactInput", args: [zeroForOne, amountInWei] });
+      if (fresh < minOutWei) throw new Error("The price moved while you were confirming. Check the new price and try again.");
+      const freshMin = (fresh * (10_000n - slippageBps)) / 10_000n;
+      const min = freshMin > minOutWei ? freshMin : minOutWei;
+
+      const receipt = await sendCall(publicClient, wallet, address, {
+        address: router, abi: ROUTER_ABI, functionName: "swapExactTokensForTokens",
+        args: [amountInWei, min, zeroForOne, POOL_KEY, "0x", address, txDeadline()],
+      }, GAS.swap);
+      const hash = receipt.transactionHash;
+      const href = `${EXPLORER}/tx/${hash}`;
       stepper.complete("swap");
-      stepper.finish(`${EXPLORER}/tx/${hash}`);
+      stepper.finish(href);
 
-      const balAfter = (await publicClient.readContract({ ...erc20(tokenOut), functionName: "balanceOf", args: [address] })) as bigint;
-      const actualOut = fromWei(balAfter - balBefore, outSym);
+      // what arrived, from the receipt itself
+      const outWei = parseEventLogs({ abi: erc20Abi, eventName: "Transfer", logs: receipt.logs })
+        .filter((l) => isAddressEqual(l.address, tokenOut) && isAddressEqual(l.args.to, address))
+        .reduce((sum, l) => sum + l.args.value, 0n);
       const amtIn = fromWei(amountInWei, inSym);
-      // Executed price from the legs; fall back to the quote if the balance diff failed.
-      const execPrice =
-        actualOut > 0
-          ? buy
-            ? amtIn / actualOut // pay USDC, receive WETH
-            : actualOut / amtIn // pay WETH, receive USDC
-          : quote.execPrice;
+      const out = fromWei(outWei, outSym);
 
-      await recordSwap({
-        tx_hash: hash,
-        block_number: Number(receipt.blockNumber),
-        trader: address,
-        zero_for_one: zeroForOne,
-        side: buy ? "buy_weth" : "sell_weth",
-        amount_in: amtIn,
-        amount_out: actualOut > 0 ? actualOut : quote.out,
-        price: execPrice,
-        notional_usdc: quote.notionalUsdc,
-        kappa: quote.spread,
-        // UI convention: buying WETH pushes the USDC/WETH chart up -> "up"
-        trend: quote.withTrend ? (buy ? "up" : "down") : "none",
-        spread_frac: quote.spread,
-        with_trend: quote.withTrend,
-        lvr_captured_usdc: quote.lvrToLps,
+      noteSwap({
+        tx_hash: hash, block_number: Number(receipt.blockNumber), trader: address, zero_for_one: zeroForOne, side: buy ? "buy_weth" : "sell_weth",
+        amount_in: amtIn, amount_out: out, price: out > 0 ? (buy ? amtIn / out : out / amtIn) : 0, notional_usdc: buy ? amtIn : out,
+        kappa: quote.spread, trend: quote.withTrend ? (buy ? "up" : "down") : "none", spread_frac: quote.spread, with_trend: quote.withTrend, lvr_captured_usdc: quote.lvrToLps,
       });
+      void qc.invalidateQueries({ queryKey: ["walletSwaps"] });
+      void qc.invalidateQueries({ queryKey: ["tape"] });
 
+      flow.confirmed();
       setStatus("success");
-      const outShown = actualOut > 0 ? actualOut : quote.out;
-      toast.success("Swap confirmed", `${fmtNum(amtIn, 2)} ${inSym} for ${fmtNum(outShown, outDp)} ${outSym}`, `${EXPLORER}/tx/${hash}`);
+      toast.success("Swap done", `${fmtNum(amtIn, 2)} ${inSym} for ${fmtNum(out, outDp)} ${outSym}`, href);
       return hash;
     } catch (e) {
+      flow.failed(e);
       const msg = humanizeError(e);
       stepper.fail(current, msg);
-      toast.error("Swap failed", msg);
+      if (e instanceof UnconfirmedTx) toast.pending(msg, `${EXPLORER}/tx/${e.hash}`);
+      else toast.error("Swap failed", msg);
       setStatus("error");
     }
   }

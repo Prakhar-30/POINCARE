@@ -1,7 +1,6 @@
 import { useMemo, type ReactNode } from "react";
 import { useDailyEarnings } from "@/hooks/useBackend";
 import { EarningsChart } from "@/components/ui/EarningsChart";
-import { Icon } from "@/components/ui/Icon";
 import { Skel } from "@/components/ui/Skeleton";
 import { fmtPct, fmtUsd } from "@/lib/format";
 import type { LpEvent, PoolTotals } from "@/lib/db";
@@ -56,15 +55,10 @@ export function LpEarnings({ price, tvl, sharePct, positionValue, totals, lpEven
   const diff = mine ? positionValue - mine.held : 0;
 
   return (
-    <section className="card min-w-0" aria-labelledby="lp-earn-title" style={{ padding: 0 }}>
-      <div className="flex items-center gap-2 px-5 pt-4 pb-3" style={{ borderBottom: "1px solid var(--divider)" }}>
-        <Icon name="spark" size={15} aria-hidden="true" style={{ color: "var(--green-label)" }} />
-        <h2 id="lp-earn-title" className="font-display" style={{ fontSize: 16, fontWeight: 650, color: "var(--text)" }}>What LPs earn here</h2>
-      </div>
-
-      <div className="grid lg:grid-cols-2">
+    <div className="min-w-0">
+      <div className="flex flex-col gap-4">
         {/* pool-wide history */}
-        <div className="min-w-0" style={{ padding: "16px 20px 14px" }}>
+        <div className="min-w-0" >
           {earnings.isLoading ? (
             <div style={{ height: 220 }}><Skel /></div>
           ) : earnings.isError || days.length === 0 ? (
@@ -75,12 +69,12 @@ export function LpEarnings({ price, tvl, sharePct, positionValue, totals, lpEven
             <EarningsChart days={days} range="all" asTable={false} height={150}
               header={({ total, day, dayKept, hovering }) => (
                 <div className="min-w-0">
-                  <div style={{ fontSize: 12, fontWeight: 600, color: "var(--text-3)" }}>Kept for LPs, all time</div>
+                  <div style={{ fontSize: 12, fontWeight: 600, color: "var(--text-3)" }}>Trend fees paid to depositors</div>
                   <div className="font-display" style={{ fontSize: 26, fontWeight: 650, color: "var(--green-label)", lineHeight: 1.2 }}>{fmtUsd(total)}</div>
                   <div style={{ fontSize: 12, color: "var(--text-3)", minHeight: 18 }}>
                     {hovering && day
                       ? <>{longDay.format(new Date(`${day}T00:00:00Z`))}{dayKept > 0 && <> · +{fmtUsd(dayKept)} that day</>}</>
-                      : "The trend spread, on top of the base fee every swap pays"}
+                      : "On top of the base fee every swap pays"}
                   </div>
                 </div>
               )} />
@@ -88,7 +82,7 @@ export function LpEarnings({ price, tvl, sharePct, positionValue, totals, lpEven
         </div>
 
         {/* the depositor's own view */}
-        <div className="lp-earn-side min-w-0 flex flex-col" style={{ padding: "16px 20px 18px", gap: 12 }}>
+        <div className="min-w-0 flex flex-col" style={{ gap: 12 }}>
           {mine ? (
             <>
               <div style={{ fontSize: 12, fontWeight: 600, color: "var(--text-3)" }}>Your liquidity against holding</div>
@@ -99,7 +93,7 @@ export function LpEarnings({ price, tvl, sharePct, positionValue, totals, lpEven
                   color={diff >= 0 ? "var(--up-ink)" : "var(--down-ink)"} strong />
               </dl>
               <Box>
-                <div style={{ fontSize: 12, fontWeight: 600, color: "var(--green-label)" }}>Kept for LPs since your first deposit</div>
+                <div style={{ fontSize: 12, fontWeight: 600, color: "var(--green-label)" }}>Trend fees since your first deposit</div>
                 <div className="font-display" style={{ fontSize: 20, fontWeight: 650, color: "var(--green-label)", lineHeight: 1.25 }}>
                   {earnings.isLoading ? <Skel w="6ch" /> : fmtUsd(mine.keptSince * sharePct, { dp: 2 })}
                 </div>
@@ -116,7 +110,7 @@ export function LpEarnings({ price, tvl, sharePct, positionValue, totals, lpEven
               <div style={{ fontSize: 12, fontWeight: 600, color: "var(--text-3)" }}>Per $1M traded</div>
               <div className="font-display" style={{ fontSize: 26, fontWeight: 650, color: "var(--text)", lineHeight: 1.2 }}>
                 {perMillion === null ? (totals ? "—" : <Skel w="7ch" />) : fmtUsd(perMillion, { dp: 0 })}
-                <span style={{ fontSize: 13, fontWeight: 600, color: "var(--text-3)", fontFamily: "var(--font-sans)" }}> kept for LPs</span>
+                <span style={{ fontSize: 13, fontWeight: 600, color: "var(--text-3)", fontFamily: "var(--font-sans)" }}> in trend fees</span>
               </div>
               <Box>
                 <div style={{ fontSize: 12, fontWeight: 600, color: "var(--green-label)" }}>A {fmtUsd(EXAMPLE_DEPOSIT, { dp: 0 })} deposit today</div>
@@ -134,7 +128,7 @@ export function LpEarnings({ price, tvl, sharePct, positionValue, totals, lpEven
           )}
         </div>
       </div>
-    </section>
+    </div>
   );
 }
 

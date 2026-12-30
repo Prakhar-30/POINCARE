@@ -2,6 +2,7 @@ import { useAccount, useReadContracts } from "wagmi";
 import { CONTRACTS, HOOK_ABI } from "@/config/contracts";
 import { fromPair } from "@/lib/poincare-sdk";
 import { fromWei } from "@/lib/units";
+import { keepLastGood } from "@/lib/keepLastGood";
 
 /** LP shares are the hook's own ERC20, fixed at 18 decimals by the contract
  *  (a protocol constant, not a token-decimals assumption). */
@@ -35,7 +36,7 @@ export function usePosition(hookAddress: string = CONTRACTS.hook): Position {
       { ...hook, functionName: "totalSupply" },
       { ...hook, functionName: "balanceOf", args: [(address ?? ZERO) as `0x${string}`] },
     ],
-    query: { refetchInterval: 6000 },
+    query: { refetchInterval: 6000, structuralSharing: keepLastGood },
   });
 
   const reserves = data?.[0]?.result as readonly [bigint, bigint] | undefined;

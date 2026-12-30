@@ -1,6 +1,7 @@
 import { useAccount, useSwitchChain } from "wagmi";
 import { ACTIVE_CHAIN_ID, CHAIN_NAME } from "@/config/contracts";
 import { Icon } from "@/components/ui/Icon";
+import { track } from "@/lib/telemetry";
 
 /**
  * Shown when the wallet is connected to a chain Poincaré is not deployed on.
@@ -12,11 +13,11 @@ import { Icon } from "@/components/ui/Icon";
  * inside viem. Say it up front instead, and offer the switch.
  */
 export function WrongNetworkBanner() {
-  const { isConnected, chain } = useAccount();
+  const { isConnected, chain, chainId } = useAccount();
   const { switchChain, isPending } = useSwitchChain();
 
-  // `chain` is undefined while the connector is still resolving; don't flash a warning.
-  if (!isConnected || !chain || chain.id === ACTIVE_CHAIN_ID) return null;
+  // chainId, not `chain`: `chain` is also undefined on a network wagmi does not know, which is when this matters
+  if (!isConnected || !chainId || chainId === ACTIVE_CHAIN_ID) return null;
 
   return (
     <div
@@ -33,12 +34,11 @@ export function WrongNetworkBanner() {
     >
       <span className="inline-flex items-center gap-2">
         <Icon name="shield" size={15} aria-hidden="true" />
-        Your wallet is on <strong style={{ color: "var(--text)" }}>{chain.name}</strong>. Trading and
-        liquidity need <strong style={{ color: "var(--text)" }}>{CHAIN_NAME}</strong>.
+        Your wallet is on <strong style={{ color: "var(--text)" }}>{chain?.name ?? "another network"}</strong>. Poincaré runs on {CHAIN_NAME}.
       </span>
       <button
         type="button"
-        onClick={() => switchChain({ chainId: ACTIVE_CHAIN_ID })}
+        onClick={() => { track("network_switch_clicked"); switchChain({ chainId: ACTIVE_CHAIN_ID }); }}
         disabled={isPending}
         aria-busy={isPending}
         className="btn btn-primary btn-sm"

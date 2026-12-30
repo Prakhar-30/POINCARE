@@ -32,7 +32,7 @@ export function TxSteps({ stepper, title }: { stepper: Stepper; title: string })
     return () => window.removeEventListener("keydown", onKey);
   }, [open, closable, close]);
 
-  const heading = error ? "Transaction failed" : allDone ? "Confirmed" : title;
+  const heading = error ? "Not completed" : allDone ? "Done" : title;
 
   return (
     <AnimatePresence>
@@ -99,15 +99,16 @@ export function TxSteps({ stepper, title }: { stepper: Stepper; title: string })
                 </div>
               )}
 
-              {allDone && successHref ? (
-                <a href={successHref} target="_blank" rel="noreferrer" className="btn btn-positive btn-block mt-3">
+              {closable && (
+                <button type="button" onClick={close} className={`btn ${error ? "btn-secondary" : "btn-primary"} btn-block mt-4`}>
+                  {error ? "Close" : "Done"}
+                </button>
+              )}
+              {allDone && successHref && (
+                <a href={successHref} target="_blank" rel="noreferrer" className="quiet-toggle">
                   View on explorer <Icon name="external" size={14} aria-hidden="true" />
                 </a>
-              ) : (error ? (
-                <button type="button" onClick={close} className="btn btn-secondary btn-block mt-3">
-                  Close
-                </button>
-              ) : null)}
+              )}
             </div>
           </motion.div>
         </motion.div>

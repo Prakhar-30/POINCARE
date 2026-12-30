@@ -21,10 +21,10 @@ import {
 } from "@/lib/poincare-sdk";
 import { fmtNum, fmtPct } from "@/lib/format";
 import { AUTO_LIMIT_TOLERANCE, PROTECTIONS, PROTECTION_TEXT } from "@/lib/dcaProtection";
+import { AmountBox } from "@/components/ui/AmountBox";
 import { Icon } from "@/components/ui/Icon";
 import { TokenIcon } from "@/components/ui/TokenIcon";
 import { TxSteps } from "@/components/ui/TxSteps";
-import { track } from "@/lib/telemetry";
 import { useAccount } from "wagmi";
 import { ConnectCta } from "@/components/ui/ConnectCta";
 
@@ -120,6 +120,7 @@ export function DcaTicket({
   const { isConnected } = useAccount();
   // signed out there is no balance to be short of: the plan can still be built and reviewed
   const insufficient = isConnected && !empty && totalNum > payBal + 1e-9;
+  const balance = isConnected ? fmtNum(payBal, dp(paySym)) : undefined;
   const setupBlocked = empty || insufficient || !plan.ok;
 
   const setupCta = empty ? "Enter an amount" : insufficient ? `Insufficient ${paySym}` : !plan.ok ? "Check the plan" : "Review plan";
@@ -158,7 +159,6 @@ export function DcaTicket({
     if (!hasDca || busy || setupBlocked) return;
     const id = await create(input);
     if (id !== undefined) {
-      track("dca_plan_created", { side, kind, slices: plan.ok ? plan.p.slices : undefined, protection });
       setStep("setup");
       onCreated?.();
     }
@@ -171,44 +171,36 @@ export function DcaTicket({
 
   return (
     <>
-      <TxSteps stepper={stepper} title={`DCA · ${side === "buy" ? "buying" : "selling"} WETH`} />
+      <TxSteps stepper={stepper} title={`${side === "buy" ? "Buying" : "Selling"} WETH over time`} />
       {step === "review" && plan.ok ? (
         <Review
-          plan={plan.p} first={plan.first} now={plan.now} side={side} kind={kind} freq={freq} windowSec={windowSec}
-          protection={protection} catchUp={catchUp} slip={slip} limit={effLimit ?? ""} autoLimit={!userLimit} s={s} perNum={perNum} totalNum={totalNum}
+          plan={plan.p} first={plan.first} side={side} kind={kind} freq={freq} windowSec={windowSec}
+          protection={protection} limit={effLimit ?? ""} s={s} perNum={perNum} totalNum={totalNum}
           paySym={paySym} getSym={getSym} busy={busy} onBack={backToSetup} onConfirm={() => void onConfirm()}
         />
       ) : (
-        <form onSubmit={onSubmitSetup} noValidate className="flex flex-col flex-1 min-h-0" aria-label="DCA plan">
-          <div className="flex flex-col flex-1 min-h-0 overflow-y-auto" style={{ gap: 10, padding: "12px 16px 10px" }}>
+        <form onSubmit={onSubmitSetup} noValidate className="flex flex-col flex-1 min-h-0" aria-label="Swap over time">
+          <div className="flex flex-col flex-1 min-h-0 overflow-y-auto" style={{ gap: 16, padding: "16px 16px 12px" }}>
             <SideToggle side={side} s={s} onChange={switchSide} />
-
-            {/* A setting of the DCA plan, so it is drawn like the plan's other settings (Frequency,
-                Number of buys): a labelled chip group, not a third full-width switch that would read
-                as independent of the order type above it. */}
-            <Chips label="Plan type" value={kind} onChange={(v) => setKind(v as "recurring" | "twap")}
-              options={[{ id: "recurring", label: "Recurring" }, { id: "twap", label: "TWAP · one total over a window" }]} />
 
             {kind === "recurring" ? (
               <>
-                <AmountField id="dca-per" label={one === "buy" ? "Each buy" : "Each sell"} value={perBuy} onChange={setPerBuy} sym={paySym} error={amountError}
-                  foot={<>Avbl <b style={{ color: "var(--text-2)" }}>{fmtNum(payBal, dp(paySym))} {paySym}</b></>} />
-                <Chips label="Frequency" value={freq} onChange={(v) => setFreq(v as Frequency)}
+                <AmountBox id="dca-per" label={one === "buy" ? "Each time, pay" : "Each time, sell"} value={perBuy} onChange={setPerBuy} sym={paySym} error={amountError} balance={balance} />
+                <Chips label="How often" value={freq} onChange={(v) => setFreq(v as Frequency)}
                   options={FREQS.map((f) => ({ id: f, label: FREQUENCY_LABEL[f].replace("Every ", "") }))} />
-                <Chips label={`Number of ${one}s`} value={String(count)} onChange={(v) => setCount(Number(v))}
+                <Chips label="How many times" value={String(count)} onChange={(v) => setCount(Number(v))}
                   options={COUNTS.map((n) => ({ id: String(n), label: String(n) }))} />
               </>
             ) : (
               <>
-                <AmountField id="dca-total" label="Total" value={total} onChange={setTotal} sym={paySym} error={amountError}
-                  foot={<>Avbl <b style={{ color: "var(--text-2)" }}>{fmtNum(payBal, dp(paySym))} {paySym}</b></>} />
+                <AmountBox id="dca-total" label="In total" value={total} onChange={setTotal} sym={paySym} error={amountError} balance={balance} />
                 <Chips label="Spread it over" value={String(windowSec)} onChange={(v) => setWindowSec(Number(v))}
                   options={TWAP_WINDOWS.map((w) => ({ id: String(w.s), label: w.label }))} />
               </>
             )}
 
             {/* polite, not an alert: this line changes on every keystroke */}
-            <p aria-live="polite" style={{ fontSize: 12, color: "var(--text-3)", lineHeight: 1.45 }}>
+            <p aria-live="polite" style={{ fontSize: 14, color: "var(--text-2)", lineHeight: 1.45 }}>
               {plan.ok
                 ? kind === "recurring"
                   ? <>{fmtNum(totalNum, dp(paySym))} {paySym} in total, {FREQUENCY_LABEL[freq].toLowerCase()}, done by {when(plan.p.deadline)}.</>
@@ -218,24 +210,25 @@ export function DcaTicket({
                   : <span style={{ color: "var(--down-ink)", fontWeight: 600 }}>{paramHint(plan.error ?? "")}</span>}
             </p>
 
-            <fieldset>
-              <legend style={{ fontSize: 12, fontWeight: 600, color: "var(--muted)", marginBottom: 6 }}>Protection from the trend spread</legend>
-              {/* Native radios: arrow keys move the choice, screen readers announce "1 of 3". */}
-              <div className="flex flex-col" style={{ gap: 6 }}>
-                {PROTECTION_ORDER.map((p) => (
-                  <ProtectionCard key={p} id={p} name="dca-protection" selected={protection === p} onSelect={() => setProtection(p)}
-                    now={protectionNow(p, side, sideSpread, trendWithSide)} recommended={p === "spread-guard"} />
-                ))}
-              </div>
-            </fieldset>
-
             <div>
               <button type="button" className="link-quiet inline-flex items-center gap-1.5" aria-expanded={advanced} onClick={() => setAdvanced(!advanced)}
                 style={{ fontSize: 12, fontWeight: 650, minHeight: 28 }}>
-                <Icon name={advanced ? "minus" : "plus"} size={12} aria-hidden="true" /> Advanced: limit price, slippage, catch-up
+                <Icon name={advanced ? "minus" : "plus"} size={12} aria-hidden="true" /> More options
               </button>
               {advanced && (
-                <div className="flex flex-col" style={{ gap: 8, marginTop: 6 }}>
+                <div className="flex flex-col" style={{ gap: 12, marginTop: 6 }}>
+                  <Chips label="Plan type" value={kind} onChange={(v) => setKind(v as "recurring" | "twap")}
+                    options={[{ id: "recurring", label: "Same amount each time" }, { id: "twap", label: "One total, split up" }]} />
+                  <fieldset>
+                    <legend style={{ fontSize: 12, fontWeight: 600, color: "var(--muted)", marginBottom: 6 }}>When there is a trend fee</legend>
+                    {/* Native radios: arrow keys move the choice, screen readers announce "1 of 3". */}
+                    <div className="flex flex-col" style={{ gap: 6 }}>
+                      {PROTECTION_ORDER.map((p) => (
+                        <ProtectionCard key={p} id={p} name="dca-protection" selected={protection === p} onSelect={() => setProtection(p)}
+                          now={protectionNow(p, side, sideSpread, trendWithSide)} recommended={p === "spread-guard"} />
+                      ))}
+                    </div>
+                  </fieldset>
                   <div className="grid grid-cols-2" style={{ gap: 8 }}>
                     <div className="field" style={{ padding: "7px 10px", borderRadius: 12 }}>
                       <label htmlFor="dca-limit" style={{ display: "block", fontSize: 11, fontWeight: 600, color: "var(--muted)" }}>
@@ -259,8 +252,7 @@ export function DcaTicket({
                     </div>
                   </div>
                   <p style={{ fontSize: 11, color: "var(--text-3)", lineHeight: 1.4 }}>
-                    Slippage guards each {one} against a move inside its own block. A price pushed in an earlier block is
-                    stopped by the {side === "buy" ? "max" : "min"} price and the trend-spread cap, so keep the price limit unless you need a wider one.
+                    No {one} happens at a price worse than this limit.
                   </p>
                   <Toggle checked={catchUp} onChange={setCatchUp} label={`Catch up skipped ${one}s`} hint={`Later ${one}s grow so the plan still completes by its end time.`} />
                 </div>
@@ -273,9 +265,7 @@ export function DcaTicket({
               {setupCta}
               {!setupBlocked && <Icon name="arrowRight" size={16} aria-hidden="true" />}
             </button>
-            <p className="text-center" style={{ fontSize: 12, color: "var(--text-3)", lineHeight: 1.4 }}>
-              {hasDca ? "Nothing is sent until you confirm on the next screen." : "The DCA contract is not deployed on this network yet; you can still plan and review."}
-            </p>
+            {!hasDca && <p className="empty-line text-center">Not live on this network yet. You can still plan and review.</p>}
           </div>
         </form>
       )}
@@ -287,18 +277,16 @@ export function DcaTicket({
 // Review
 
 function Review({
-  plan, first, now, side, kind, freq, windowSec, protection, catchUp, slip, limit, autoLimit, s, perNum, totalNum, paySym, getSym, busy, onBack, onConfirm,
+  plan, first, side, kind, freq, windowSec, protection, limit, s, perNum, totalNum, paySym, getSym, busy, onBack, onConfirm,
 }: {
-  plan: DcaOrderParams; first: DcaStatus; now: number; side: Side; kind: "recurring" | "twap"; freq: Frequency; windowSec: number;
-  protection: Protection; catchUp: boolean; slip: number; limit: string; autoLimit: boolean; s: PoolState; perNum: number; totalNum: number;
+  plan: DcaOrderParams; first: DcaStatus; side: Side; kind: "recurring" | "twap"; freq: Frequency; windowSec: number;
+  protection: Protection; limit: string; s: PoolState; perNum: number; totalNum: number;
   paySym: string; getSym: string; busy: boolean; onBack: () => void; onConfirm: () => void;
 }) {
   const { isConnected } = useAccount();
   const dp = (sym: string) => (sym === "WETH" ? 4 : 2);
   const one = side === "buy" ? "buy" : "sell";
   const sideSpread = side === "buy" ? s.spreadBuy : s.spreadSell;
-  const start = plan.startTime === 0n ? BigInt(now) : plan.startTime;
-  const times = Array.from({ length: Math.min(plan.slices, 3) }, (_, i) => start + BigInt(i * plan.interval));
   // The guarded presets wait the spread out; "Always fill" pays today's spread on every buy.
   const paysSpread = protection === "always" && sideSpread > 0;
   const keep = (1 - s.fee) * (paysSpread ? 1 - sideSpread : 1);
@@ -308,11 +296,11 @@ function Review({
   const label = kind === "recurring" ? `${FREQUENCY_LABEL[freq]} · ${plan.slices} ${one}s` : `Over ${windowLabel(windowSec)} · ${plan.slices} ${one}s`;
   const firstText =
     first === "ready"
-      ? sideSpread > 0 ? `Now, paying the ${fmtPct(sideSpread)} trend spread` : "Now"
+      ? sideSpread > 0 ? `Now, with a ${fmtPct(sideSpread)} trend fee` : "Now"
       : first === "spread-too-high"
-        ? `When the spread clears (${side === "buy" ? "buyers" : "sellers"} pay ${fmtPct(sideSpread)} now)`
+        ? `When the ${fmtPct(sideSpread)} trend fee ends`
         : first === "trend-against"
-          ? "When the trend in your direction ends"
+          ? "When the current trend ends"
           : DCA_STATUS_TEXT[first];
 
   return (
@@ -335,32 +323,20 @@ function Review({
           <div className="font-display" style={{ fontSize: 22, fontWeight: 650, color: "var(--text)", marginTop: 4 }}>
             {fmtNum(totalNum, dp(paySym))} {paySym}
           </div>
-          <div style={{ fontSize: 12, color: "var(--text-3)" }}>escrowed now · ≈{fmtNum(perNum, dp(paySym))} {paySym} per {one}</div>
+          <div style={{ fontSize: 12, color: "var(--text-3)" }}>taken now · ≈{fmtNum(perNum, dp(paySym))} {paySym} per {one}</div>
         </div>
 
         <dl className="flex flex-col" style={{ gap: 6 }}>
           <Row label={`First ${one}`}>{firstText}</Row>
           <Row label="Done by">{when(plan.deadline)}</Row>
-          <Row label="Protection">{PROTECTION_TEXT[protection].title}{catchUp ? " · catches up" : ""}</Row>
-          <Row label="Limit">{limit && Number(limit) > 0 ? `${side === "buy" ? "Max" : "Min"} ${fmtNum(Number(limit), 2)} USDC/WETH${autoLimit ? " · auto, 10% from now" : ""}` : "None"}</Row>
-          <Row label={`Slippage per ${one}`}>{slip}%</Row>
-          <Row label={`Fee per ${one}`}>{fmtPct(s.fee)} base fee{protection === "always" ? " + any trend spread up to 1%" : ""}</Row>
-          <Row label={paysSpread ? `≈ ${getSym} at today's price and spread` : `≈ ${getSym} at today's price`}>{estOut > 0 ? `${fmtNum(estOut, dp(getSym))} ${getSym}` : "—"}</Row>
+          <Row label="If there is a trend fee">{PROTECTION_TEXT[protection].title}</Row>
+          <Row label={side === "buy" ? "Never pay more than" : "Never sell for less than"}>{limit && Number(limit) > 0 ? `${fmtNum(Number(limit), 0)} USDC per WETH` : "No limit"}</Row>
+          <Row label={`Fee per ${one}`}>{fmtPct(s.fee)} {protection === "always" ? " + a trend fee up to 1%" : ""}</Row>
+          <Row label={paysSpread ? `≈ ${getSym} at today's price and trend fee` : `≈ ${getSym} at today's price`}>{estOut > 0 ? `${fmtNum(estOut, dp(getSym))} ${getSym}` : "—"}</Row>
         </dl>
 
-        <div>
-          <div style={{ fontSize: 12, fontWeight: 600, color: "var(--muted)", marginBottom: 4 }}>Schedule</div>
-          <ol className="flex flex-col" style={{ gap: 3, fontSize: 12, color: "var(--text-2)" }}>
-            {times.map((t, i) => (
-              <li key={i} className="flex justify-between"><span>{one === "buy" ? "Buy" : "Sell"} {i + 1}</span><span>{when(t)}</span></li>
-            ))}
-            {plan.slices > times.length && <li style={{ color: "var(--text-3)" }}>… and {plan.slices - times.length} more, every {intervalLabel(plan.interval)}</li>}
-          </ol>
-        </div>
-
-        <p className="rounded-lg" style={{ padding: "8px 10px", fontSize: 12, lineHeight: 1.5, color: "var(--text-2)", background: "var(--lav-soft)", border: "1px solid var(--lav-dim)" }}>
-          Your budget is held by the PoincareDCA contract. A keeper submits each {one} and the contract re-checks your protection
-          every time; skipped {one}s {catchUp ? "are made up later" : "are not made up"}. Cancel any time to get the rest back.
+        <p className="empty-line">
+          The full amount leaves your wallet now and waits in the contract. Cancel any time to get back whatever is not used yet.
         </p>
       </div>
 
@@ -368,9 +344,9 @@ function Review({
         {!isConnected && hasDca ? (
           <ConnectCta label="Connect wallet to start the plan" />
         ) : (
-          <button type="button" onClick={onConfirm} disabled={!hasDca || busy} aria-busy={busy} className={`btn btn-lg btn-block ${side === "buy" ? "btn-positive" : "btn-negative"}`}>
+          <button type="button" onClick={onConfirm} disabled={!hasDca || busy} aria-busy={busy} className="btn btn-primary btn-lg btn-block">
             {busy && <Icon name="spinner" size={17} className="animate-spin" aria-hidden="true" />}
-            {!hasDca ? "DCA not live yet" : busy ? "Confirming…" : "Confirm & start plan"}
+            {!hasDca ? "Not live yet" : busy ? "Confirming…" : "Confirm plan"}
           </button>
         )}
         <button type="button" onClick={onBack} className="link-quiet w-full" style={{ fontSize: 12, fontWeight: 650, minHeight: 28 }}>Edit plan</button>
@@ -430,45 +406,16 @@ function ProtectionCard({ id, name, selected, onSelect, now, recommended }: { id
 
 function SideToggle({ side, s, onChange }: { side: Side; s: PoolState; onChange: (s: Side) => void }) {
   return (
-    <div className="grid grid-cols-2 gap-1.5 rounded-xl p-1" role="group" aria-label="DCA side" style={{ background: "var(--surface-2)" }}>
+    <div className="seg" role="group" aria-label="Buy or sell">
       {(["buy", "sell"] as const).map((id) => {
-        const on = side === id;
-        const sp = id === "buy" ? s.spreadBuy : s.spreadSell;
+        const fee = id === "buy" ? s.spreadBuy : s.spreadSell;
         return (
-          <button key={id} type="button" aria-pressed={on} onClick={() => onChange(id)}
-            className={on ? (id === "buy" ? "btn btn-positive btn-sm" : "btn btn-negative btn-sm") : "btn btn-sm"}
-            style={on ? { minHeight: 36, borderRadius: 8 } : { minHeight: 36, borderRadius: 8, background: "transparent", color: "var(--text-3)", boxShadow: "none", border: "1px solid transparent" }}>
-            <Icon name="arrowRight" size={14} aria-hidden="true" style={{ transform: `rotate(${id === "buy" ? -90 : 90}deg)` }} />
-            <span>{id === "buy" ? "Buy" : "Sell"}<span className="sr-only"> WETH</span></span>
-            {sp > 0 && (
-              <span className="rounded-full px-1.5" style={{ fontSize: 11, fontWeight: 650, background: on ? "rgba(255,255,255,.22)" : "var(--warn-bg)", color: on ? "#fff" : "var(--honey-ink)" }}>
-                +{fmtPct(sp, 1)}
-              </span>
-            )}
+          <button key={id} type="button" className="seg-item" aria-pressed={side === id} onClick={() => onChange(id)}>
+            {id === "buy" ? "Buy WETH" : "Sell WETH"}
+            {fee > 0 && <span style={{ color: "var(--honey-ink)" }}>+{fmtPct(fee, 1)}</span>}
           </button>
         );
       })}
-    </div>
-  );
-}
-
-function AmountField({ id, label, value, onChange, sym, foot, error }: { id: string; label: string; value: string; onChange: (v: string) => void; sym: string; foot: ReactNode; error?: string | null }) {
-  return (
-    <div>
-      <div className="field" style={{ padding: "9px 12px", borderRadius: 12, borderColor: error ? "var(--negative)" : undefined }}>
-        <div className="flex items-center gap-3">
-          <label htmlFor={id} style={{ fontSize: 12, fontWeight: 600, color: "var(--muted)", width: 64, flexShrink: 0 }}>{label}</label>
-          <input id={id} name={id} value={value} inputMode="decimal" autoComplete="off" spellCheck={false} placeholder={sym === "WETH" ? "0.5…" : "100…"}
-            aria-invalid={Boolean(error)} aria-describedby={error ? `${id}-error` : undefined}
-            onChange={(e) => onChange(cleanDecimal(e.target.value))} className="flex-1 min-w-0 text-right num-input"
-            style={{ background: "transparent", border: "none", fontSize: 16, fontWeight: 650, color: "var(--text)" }} />
-          <span className="flex items-center gap-1.5 shrink-0" style={{ fontSize: 13, fontWeight: 650, color: "var(--text-2)" }}>
-            <TokenIcon sym={sym} size={16} />{sym}
-          </span>
-        </div>
-        <div style={{ marginTop: 6, fontSize: 12, color: "var(--text-3)" }}>{foot}</div>
-      </div>
-      {error && <p id={`${id}-error`} role="alert" style={{ fontSize: 12, fontWeight: 600, color: "var(--down-ink)", marginTop: 4 }}>{error}</p>}
     </div>
   );
 }
@@ -477,13 +424,13 @@ export function Chips({ label, value, onChange, options }: { label: string; valu
   const lid = `chips-${label.replace(/\W+/g, "-").toLowerCase()}`;
   return (
     <div>
-      <div id={lid} style={{ fontSize: 12, fontWeight: 600, color: "var(--muted)", marginBottom: 5 }}>{label}</div>
-      <div className="flex flex-wrap" style={{ gap: 4 }} role="group" aria-labelledby={lid}>
+      <div id={lid} style={{ fontSize: 13, fontWeight: 550, color: "var(--text-3)", marginBottom: 7 }}>{label}</div>
+      <div className="flex flex-wrap" style={{ gap: 6 }} role="group" aria-labelledby={lid}>
         {options.map((o) => {
           const on = o.id === value;
           return (
-            <button key={o.id} type="button" aria-pressed={on} onClick={() => onChange(o.id)} className="rounded-md chip-touch"
-              style={{ fontSize: 12, fontWeight: 650, padding: "0 10px", minHeight: 30, cursor: "pointer", color: on ? "var(--lav-ink)" : "var(--text-3)", background: on ? "var(--lav-soft)" : "var(--surface-2)", border: `1px solid ${on ? "var(--action)" : "var(--border)"}` }}>
+            <button key={o.id} type="button" aria-pressed={on} onClick={() => onChange(o.id)} className="rounded-lg chip-touch"
+              style={{ fontSize: 13, fontWeight: 600, padding: "0 12px", minHeight: 36, cursor: "pointer", color: on ? "var(--lav-ink)" : "var(--text-3)", background: on ? "var(--lav-soft)" : "var(--surface-2)", border: `1px solid ${on ? "var(--action)" : "var(--border)"}` }}>
               {o.label}
             </button>
           );
@@ -511,7 +458,7 @@ function Toggle({ checked, onChange, label, hint }: { checked: boolean; onChange
 
 function Row({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div className="flex justify-between items-start gap-3" style={{ fontSize: 12 }}>
+    <div className="flex justify-between items-start gap-3" style={{ fontSize: 14 }}>
       <dt style={{ color: "var(--text-3)" }}>{label}</dt>
       <dd style={{ color: "var(--text-2)", fontWeight: 600, textAlign: "right" }}>{children}</dd>
     </div>
@@ -543,4 +490,3 @@ export function paramHint(reason: string): string {
 }
 
 const windowLabel = (s: number) => (s >= 3600 ? `${s / 3600} hour${s === 3600 ? "" : "s"}` : `${s / 60} min`);
-const intervalLabel = (s: number) => (s % 86_400 === 0 ? `${s / 86_400} day${s === 86_400 ? "" : "s"}` : s % 3600 === 0 ? `${s / 3600} h` : `${Math.round(s / 60)} min`);

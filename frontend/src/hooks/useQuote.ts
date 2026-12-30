@@ -5,12 +5,17 @@ import { fromWei, legsOf, toWei } from "@/lib/units";
 import { sideToZeroForOne, type Side } from "@/lib/poincare-sdk";
 import type { PoolState } from "@/hooks/usePoolState";
 
+/** A quote older than this is not traded on, milliseconds. */
+const QUOTE_MAX_AGE = 15_000;
+
 export type TradeQuote = Quote & {
   /** Wei-exact output from the PoincareLens (null when the Lens isn't deployed /
    *  the amount is empty). This is the number to build minOut from. */
   outWei: bigint | null;
   /** Where the executable numbers came from. */
   source: "lens" | "local";
+  /** False while the contract's quote is missing, failing or old: the app then refuses to trade on it. */
+  fresh: boolean;
 };
 
 /**
@@ -38,11 +43,11 @@ export function useTradeQuote(s: PoolState, amountIn: string, side: Side): Trade
   });
 
   const outWei = hasLens && typeof lens.data === "bigint" ? lens.data : null;
-  if (outWei === null) return { ...local, outWei: null, source: "local" };
+  if (outWei === null) return { ...local, outWei: null, source: "local", fresh: !hasLens };
 
   const out = fromWei(outWei, outSym);
   const execPrice = out > 0 ? (side === "buy" ? amt / out : out / amt) : local.execPrice;
   const mid = s.price;
   const impact = mid > 0 && execPrice > 0 ? Math.abs(execPrice - mid) / mid : local.impact;
-  return { ...local, out, execPrice, impact, outWei, source: "lens" };
+  return { ...local, out, execPrice, impact, outWei, source: "lens", fresh: !lens.isError && Date.now() - lens.dataUpdatedAt < QUOTE_MAX_AGE };
 }

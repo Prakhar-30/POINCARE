@@ -12,6 +12,10 @@ type Deployment = {
   chainId: number;
   name: string;
   nativeSymbol: string;
+  /** The chain's own public RPC: the fallback behind VITE_RPC_URL. */
+  rpcUrl: string;
+  /** Average block time in milliseconds. */
+  blockMs: number;
   explorer: string;
   poolManager: string;
   hook: string;
@@ -43,6 +47,8 @@ const DEPLOYMENTS = {
     chainId: 8453,
     name: "Base",
     nativeSymbol: "ETH",
+    rpcUrl: "https://mainnet.base.org",
+    blockMs: 200,
     explorer: "https://basescan.org",
     poolManager: "0x498581fF718922c3f8e6A244956aF099B2652b2b",
     hook: "",
@@ -61,6 +67,8 @@ const DEPLOYMENTS = {
     chainId: 1301,
     name: "Unichain Sepolia",
     nativeSymbol: "ETH",
+    rpcUrl: "https://sepolia.unichain.org",
+    blockMs: 1000,
     explorer: "https://sepolia.uniscan.xyz",
     poolManager: "0x00B036B58a818B1BC34d502D3fE730Db729e62AC",
     hook: "0x50060b3dCcDD222767aAdeAAB324343f7C746A88",

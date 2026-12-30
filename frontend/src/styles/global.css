@@ -1347,3 +1347,534 @@ a.lx-card:hover {
   padding-right: 32px !important;
   border-radius: 12px;
 }
+
+/* ---------------------------------------------------------------------------------------------
+   App screens: one centred column per task. `data-wide` puts a second column beside it. */
+.screen {
+  display: grid;
+  justify-content: center;
+  align-items: start;
+  grid-template-columns: minmax(0, 480px);
+  gap: 16px;
+  padding: 28px 12px 48px;
+}
+.screen[data-size="wide-single"] {
+  grid-template-columns: minmax(0, 880px);
+}
+@media (min-width: 1024px) {
+  .screen {
+    padding-top: 44px;
+  }
+  .screen[data-wide] {
+    grid-template-columns: minmax(0, 640px) minmax(0, 480px);
+    padding-inline: 24px;
+  }
+  .screen[data-wide] > .screen-main {
+    order: 2;
+  }
+}
+.screen-main {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+.screen-head {
+  padding: 0 4px 4px;
+}
+.screen-head h2 {
+  font-size: 22px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  color: var(--text);
+  text-wrap: balance;
+}
+.screen-head p {
+  margin-top: 4px;
+  max-width: 60ch;
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--text-2);
+}
+.screen-figure {
+  display: block;
+  font-size: 32px;
+  font-weight: 650;
+  letter-spacing: -0.025em;
+  line-height: 1.2;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.card-title {
+  padding: 16px 20px 10px;
+  font-size: 15px;
+  font-weight: 650;
+  color: var(--text);
+}
+
+/* Two choices across the top of a card */
+.tabs {
+  display: flex;
+  gap: 20px;
+  padding: 0 20px;
+  border-bottom: 1px solid var(--divider);
+}
+.tabs button {
+  min-height: 52px;
+  margin-bottom: -1px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-3);
+  border-bottom: 2px solid transparent;
+  cursor: pointer;
+  transition: color 0.15s ease-out, border-color 0.15s ease-out;
+}
+.tabs button:hover {
+  color: var(--text);
+}
+.tabs button[aria-pressed="true"] {
+  color: var(--text);
+  border-bottom-color: var(--action);
+}
+
+.ticket {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+}
+.amount-box {
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--surface-2);
+  transition: border-color 0.15s ease-out;
+}
+.amount-box:not([data-readonly]):hover {
+  border-color: var(--border-strong);
+}
+.amount-box:focus-within {
+  border-color: var(--action);
+}
+.amount-box[data-error] {
+  border-color: var(--negative);
+}
+.amount-row,
+.amount-main {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.amount-row {
+  min-height: 24px;
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--text-3);
+}
+.amount-balance {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.amount-max {
+  position: relative;
+  font-weight: 650;
+  color: var(--lav-ink);
+  cursor: pointer;
+}
+.amount-max::after {
+  content: "";
+  position: absolute;
+  inset: -10px;
+}
+.amount-main input,
+.amount-main output {
+  flex: 1;
+  min-width: 0;
+  font-size: 30px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.3;
+  color: var(--text);
+  background: transparent;
+  outline: none;
+}
+/* the box carries the focus state, so the figure itself needs no underline */
+.amount-main .num-input {
+  border-bottom: 0 !important;
+  padding: 0;
+}
+.amount-sub {
+  min-height: 20px;
+  font-size: 13px;
+  color: var(--text-3);
+  white-space: pre;
+}
+.token-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text);
+}
+.field-error {
+  margin-top: 6px;
+  padding-left: 4px;
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--down-ink);
+}
+.swap-pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  position: relative;
+}
+.swap-flip {
+  justify-self: center;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  margin: -20px 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--text-2);
+  cursor: pointer;
+  transition: color 0.15s ease-out, background-color 0.15s ease-out;
+}
+.swap-flip svg {
+  transform: rotate(90deg);
+}
+.swap-flip:hover {
+  color: var(--lav-ink);
+  background: var(--lav-soft);
+}
+
+.fee-note {
+  display: flex;
+  gap: 8px;
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--text-2);
+}
+.fee-note > svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+.fee-note[data-tone="good"] {
+  padding: 0 4px;
+}
+.fee-note[data-tone="good"] > svg {
+  color: var(--up-ink);
+}
+.fee-note[data-tone="warn"],
+.consent {
+  padding: 12px 14px;
+  border: 1px solid var(--warn-border);
+  border-radius: 14px;
+  background: var(--warn-bg);
+}
+.fee-note[data-tone="warn"] > svg,
+.fee-note[data-tone="warn"] b {
+  color: var(--warn-label);
+}
+.fee-note button {
+  font-weight: 650;
+  color: var(--lav-ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.consent {
+  display: flex;
+  gap: 10px;
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--text-2);
+  cursor: pointer;
+}
+.consent input {
+  flex-shrink: 0;
+  width: 18px;
+  height: 18px;
+  margin-top: 1px;
+  accent-color: var(--action);
+}
+.get-tokens p,
+.empty-line {
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--text-2);
+}
+.get-tokens p {
+  margin-bottom: 10px;
+}
+
+/* A row that opens */
+.disclosure + .disclosure {
+  border-top: 1px solid var(--divider);
+}
+.disclosure summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 44px;
+  font-size: 14px;
+  font-weight: 550;
+  color: var(--text-2);
+  list-style: none;
+  cursor: pointer;
+}
+.disclosure summary::-webkit-details-marker {
+  display: none;
+}
+.disclosure summary:hover {
+  color: var(--text);
+}
+.card > .disclosure summary {
+  min-height: 56px;
+  padding: 0 20px;
+}
+.disclosure-value {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.disclosure-chevron {
+  color: var(--text-3);
+  transition: transform 0.2s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.disclosure[open] .disclosure-chevron {
+  transform: rotate(180deg);
+}
+.disclosure-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 4px 0 8px;
+}
+.card > .disclosure .disclosure-body {
+  padding: 4px 20px 20px;
+}
+.ticket .disclosure summary {
+  padding: 0 4px;
+}
+.ticket .disclosure-body {
+  padding: 4px;
+}
+
+.facts {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 14px;
+}
+.facts > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+}
+.facts dt {
+  color: var(--text-3);
+}
+.facts dd {
+  text-align: right;
+  font-weight: 600;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+.facts dd[data-tone="good"] { color: var(--up-ink); }
+.facts dd[data-tone="warn"] { color: var(--honey-ink); }
+.facts dd[data-tone="bad"] { color: var(--down-ink); }
+.slippage {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 14px;
+  color: var(--text-3);
+}
+
+/* Lists of what you have and what you did */
+.rows > li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 60px;
+  padding: 9px 20px;
+}
+.card .disclosure-body .rows > li {
+  padding-inline: 0;
+}
+.rows > li + li {
+  border-top: 1px solid var(--divider);
+}
+.rows li > span:not(.row-icon) {
+  min-width: 0;
+}
+.rows li > span:not(.row-icon):not(:first-child):not(.row-icon + span),
+.rows li > span:last-of-type {
+  margin-left: auto;
+  text-align: right;
+}
+.rows b {
+  display: block;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.rows small {
+  display: block;
+  font-size: 13px;
+  color: var(--text-3);
+}
+.row-icon {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  color: var(--lav-ink);
+}
+.rows-more,
+.quiet-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 44px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-2);
+  cursor: pointer;
+}
+.rows-more {
+  width: 100%;
+  border-top: 1px solid var(--divider);
+}
+.quiet-toggle {
+  align-self: center;
+  padding: 0 14px;
+}
+.rows-more:hover,
+.quiet-toggle:hover {
+  color: var(--lav-ink);
+}
+
+/* Home */
+.actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1.5fr;
+  gap: 8px;
+}
+.actions .btn {
+  padding-inline: 8px;
+  gap: 7px;
+  white-space: nowrap;
+}
+.choice {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-height: 84px;
+  padding: 14px 20px;
+  color: var(--text-3);
+  transition: background-color 0.15s ease-out;
+}
+.choice + .choice {
+  border-top: 1px solid var(--divider);
+}
+.choice:hover {
+  background: var(--surface-2);
+}
+.choice > svg:first-child {
+  flex-shrink: 0;
+  color: var(--lav-ink);
+}
+.choice span {
+  flex: 1;
+  font-size: 14px;
+  line-height: 1.4;
+}
+.choice b {
+  display: block;
+  font-size: 17px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  color: var(--text);
+}
+
+/* Stats */
+.stats {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px 12px;
+  padding: 18px 20px;
+}
+@media (min-width: 640px) {
+  .stats {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+.stats dt,
+.stat-label,
+.stat-sub {
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--text-3);
+}
+.stat-sub {
+  font-weight: 450;
+}
+.stats dd {
+  font-size: 20px;
+  font-weight: 650;
+  letter-spacing: -0.015em;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.prose-plain {
+  max-width: 70ch;
+  font-size: 15px;
+  line-height: 1.6;
+  color: var(--text-2);
+}
+.prose-plain p {
+  margin-bottom: 10px;
+}
+.prose-plain small {
+  color: var(--text-3);
+}
+
+.app-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 24px;
+  padding: 18px 24px;
+  border-top: 1px solid var(--lx-line);
+  font-size: 13px;
+  color: var(--text-3);
+}
+.app-footer nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+}
+.app-footer nav a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+}

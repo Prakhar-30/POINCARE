@@ -1,4 +1,6 @@
 import type { PostHog } from "posthog-js";
+import { NETWORK } from "@/config/contracts";
+import { errorKind } from "@/lib/errors";
 
 /**
  * Product analytics (PostHog), privacy-first and inert without a key.
@@ -10,9 +12,10 @@ import type { PostHog } from "posthog-js";
  *   anonymous profile (a random ID, no identify() call), so a visit's journey can be followed.
  * - Respects Do Not Track; no session recording; no remote scripts (surveys, toolbar) are pulled
  *   in, which also keeps the content-security policy simple.
- * - Never sends wallet addresses, balances or amounts (the amount in the trade URL is stripped
- *   before anything is sent): events carry only coarse, non-identifying
- *   properties (side, plan kind, slice count).
+ * - Never sends wallet addresses, transaction hashes, balances or amounts: `scrub` removes them from
+ *   every property, and clicks are not auto-captured. Events carry only coarse properties (side, plan
+ *   kind, slice count) and the `network`, so mainnet and testnet can never be mixed up.
+ * - The full event list, and the dashboards built on it, are in analytics/posthog/README.md.
  *
  * Vercel Analytics (page views, Web Vitals) keeps running alongside; PostHog adds product events.
  */
@@ -46,16 +49,14 @@ export async function initAnalytics(): Promise<void> {
       person_profiles: "always",
       capture_pageview: false, // client-side navigation: pageviews are sent from the router
       capture_pageleave: true,
-      autocapture: true, // clicks on buttons and links; input values are never captured
+      autocapture: false, // the events below say more, and a clicked link can hold an address
       disable_session_recording: true,
       disable_surveys: true,
       disable_external_dependency_loading: true,
       advanced_disable_flags: true, // no feature flags in use: skip that request
       respect_dnt: true,
-      // every event carries the page URL; keep the trade amount out of it
       before_send: (event) => {
-        const url = event?.properties?.$current_url;
-        if (event && typeof url === "string") event.properties.$current_url = publicUrl(url);
+        if (event) event.properties = { ...(scrub(event.properties) as object), network: NETWORK };
         return event;
       },
     });
@@ -83,6 +84,33 @@ export function publicSearch(search: string): string {
   for (const k of PRIVATE_PARAMS) p.delete(k);
   const s = p.toString();
   return s ? `?${s}` : "";
+}
+
+/** Addresses and hashes out of every string, and private parameters out of every URL, at any depth. */
+export function scrub(v: unknown): unknown {
+  if (typeof v === "string") return (/^https?:/.test(v) ? publicUrl(v) : v).replace(/0x[0-9a-fA-F]{40,}/g, "0x…");
+  if (Array.isArray(v)) return v.map(scrub);
+  if (v && typeof v === "object" && Object.getPrototypeOf(v) === Object.prototype) return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, scrub(x)]));
+  return v;
+}
+
+type Flow = "swap" | "deposit" | "withdrawal" | "dca_plan" | "launch_deposit" | "launch_withdrawal";
+
+/** A transaction flow as `<flow>_submitted`, then `<flow>_confirmed` or `<flow>_failed`, so each has its own funnel. */
+export function trackFlow(flow: Flow, props?: Props) {
+  track(`${flow}_submitted`, props);
+  return {
+    confirmed: () => track(`${flow}_confirmed`, props),
+    failed: (e: unknown) => track(`${flow}_failed`, { ...props, reason: errorKind(e) }),
+  };
+}
+
+const once = new Set<string>();
+/** An event worth counting once per page load, such as "looked at a quote". */
+export function trackOnce(event: string, props?: Props): void {
+  if (once.has(event)) return;
+  once.add(event);
+  track(event, props);
 }
 
 function publicUrl(href: string): string {

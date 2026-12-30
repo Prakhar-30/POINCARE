@@ -1,7 +1,8 @@
 import { useAccount, useConfig, useWalletClient } from "wagmi";
-import { getWalletClient } from "wagmi/actions";
+import { getWalletClient, switchChain } from "wagmi/actions";
 import { useConnectModal } from "@rainbow-me/rainbowkit";
 import { useToast } from "@/components/ui/Toast";
+import { ACTIVE_CHAIN_ID, CHAIN_NAME } from "@/config/contracts";
 
 const WALLET_TIMEOUT_MS = 10_000;
 
@@ -15,7 +16,7 @@ const WALLET_TIMEOUT_MS = 10_000;
  *  fresh one, and tells the user what actually went wrong when that fails. */
 export function useSigner() {
   const config = useConfig();
-  const { address } = useAccount();
+  const { address, chainId } = useAccount();
   const { data: cached } = useWalletClient();
   const { openConnectModal } = useConnectModal();
   const toast = useToast();
@@ -26,10 +27,17 @@ export function useSigner() {
       else toast.info("Connect a wallet", "Use the Connect button at the top of the page.");
       return undefined;
     }
-    if (cached && cached.account?.address?.toLowerCase() === address.toLowerCase()) return cached;
+    if (chainId !== ACTIVE_CHAIN_ID) {
+      try {
+        await switchChain(config, { chainId: ACTIVE_CHAIN_ID });
+      } catch {
+        toast.error(`Switch to ${CHAIN_NAME}`, `Your wallet is on another network. Change it to ${CHAIN_NAME} in your wallet and try again.`);
+        return undefined;
+      }
+    } else if (cached && cached.account?.address?.toLowerCase() === address.toLowerCase()) return cached;
     try {
       const fresh = await Promise.race([
-        getWalletClient(config, { account: address }),
+        getWalletClient(config, { account: address, chainId: ACTIVE_CHAIN_ID }),
         new Promise<never>((_, reject) => setTimeout(() => reject(new Error("timeout")), WALLET_TIMEOUT_MS)),
       ]);
       return fresh;

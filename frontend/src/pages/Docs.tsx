@@ -70,7 +70,7 @@ export function Docs() {
   }, []);
 
   // pages folded into others keep their old links working (the server also redirects them)
-  if (slug && UNDERSTAND_MOVED[slug]) return <Navigate to={`/docs/${UNDERSTAND_MOVED[slug]}`} replace />;
+  if (slug && Object.hasOwn(UNDERSTAND_MOVED, slug)) return <Navigate to={`/docs/${UNDERSTAND_MOVED[slug]}`} replace />;
 
   return (
     <div className="lx min-h-screen">

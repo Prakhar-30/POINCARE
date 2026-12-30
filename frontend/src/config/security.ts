@@ -1,6 +1,6 @@
 /**
- * Security disclosure copy and facts, defined once. The status bar, the inline notes beside the
- * swap and add-liquidity buttons, and the /docs/security page all read from here.
+ * Security disclosure copy and facts, defined once. The status bar and the /docs/security page
+ * both read from here.
  *
  * Every fact below comes from SECURITY.md. Anything the repository does not record is marked
  * TODO and rendered as "not published yet" rather than guessed.
@@ -13,13 +13,10 @@ export const SECURITY_PATH = "/docs/security";
 export const STATUS_BAR_PARTS = ["Pre-audit scan by Olympix", "Independent scoped review by SFS-Labs"] as const;
 export const STATUS_BAR_LINK = "View security details";
 /** Phones: the same bar in one line, so it does not push the trade and deposit forms off-screen. */
-export const STATUS_BAR_SHORT = "Scanned by Olympix · Reviewed by SFS-Labs";
+export const STATUS_BAR_SHORT = "Olympix scan · SFS-Labs review";
 export const STATUS_BAR_LINK_SHORT = "Details";
 export const STATUS_BAR_TEXT = `${STATUS_BAR_PARTS.join(" · ")} · ${STATUS_BAR_LINK}`;
 
-/** One line under the swap and add-liquidity buttons. The link text follows it. */
-export const INLINE_NOTICE = "Core contracts pre-audit scanned by Olympix, with an independent scoped review by SFS-Labs.";
-export const INLINE_NOTICE_LINK = "Details";
 
 /** A short, stable fingerprint of the bar's text, so a dismissal lapses when the text changes. */
 function fingerprint(s: string): string {

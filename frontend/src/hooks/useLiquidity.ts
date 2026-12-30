@@ -1,12 +1,14 @@
 import { useRef, useState } from "react";
 import { useAccount, usePublicClient } from "wagmi";
-import { useSigner, type Signer } from "@/hooks/useSigner";
-import { zeroHash } from "viem";
+import { useQueryClient } from "@tanstack/react-query";
+import { useSigner } from "@/hooks/useSigner";
+import { erc20Abi, isAddressEqual, parseEventLogs, zeroHash, type TransactionReceipt } from "viem";
 import { CONTRACTS, EXPLORER, HOOK_ABI, HOOK_LP_ABI } from "@/config/contracts";
 import { allowanceOf, approveExact } from "@/lib/approve";
 import { fromWei, toWei } from "@/lib/units";
-import { recordLpEvent } from "@/lib/db";
-import { resolveGas, GAS, nextNonce, waitForSuccess } from "@/lib/gas";
+import { noteLp } from "@/lib/db";
+import { GAS, sendCall, txDeadline, UnconfirmedTx } from "@/lib/gas";
+import { trackFlow } from "@/lib/telemetry";
 import { humanizeError } from "@/lib/errors";
 import { useStepper } from "@/hooks/useStepper";
 import { useToast } from "@/components/ui/Toast";
@@ -25,6 +27,7 @@ export function useLiquidity(onDone?: () => void, hookAddress: string = CONTRACT
   const { getSigner } = useSigner();
   const stepper = useStepper();
   const toast = useToast();
+  const qc = useQueryClient();
   const [status, setStatus] = useState<LiquidityStatus>("idle");
 
   // One transaction flow at a time. Status only turns "busy" after the allowance read, so a fast
@@ -47,116 +50,108 @@ export function useLiquidity(onDone?: () => void, hookAddress: string = CONTRACT
     return { r0: reserves[0], r1: reserves[1], supply };
   }
 
-  /** Approve exactly what the hook needs for this token, never infinite. */
-  async function approveStep(walletClient: Signer, stepKey: string, token: `0x${string}`, need: bigint) {
-    if (!address || !publicClient) return;
-    stepper.activate(stepKey);
-    await approveExact(publicClient, walletClient, address, token, hook, need);
-    stepper.complete(stepKey);
-  }
-
   const add = once(runAdd);
   const remove = once(runRemove);
   async function runAdd(params: { usdc: string; weth: string; valueUsdc: number }) {
     if (!address || !publicClient) return;
-    const walletClient = await getSigner();
-    if (!walletClient) return;
+    const wallet = await getSigner();
+    if (!wallet) return;
     const usdc = toWei(params.usdc || "0", "USDC");
     const weth = toWei(params.weth || "0", "WETH");
     const [a0, a1] = toPair(CONTRACTS, { usdc, weth });
 
+    const flow = trackFlow("deposit");
     let current = "add";
     try {
-      const alUsdc = await allowanceOf(publicClient, CONTRACTS.usdc, address, hook);
-      const alWeth = await allowanceOf(publicClient, CONTRACTS.weth, address, hook);
-
-      stepper.begin([
-        ...(alUsdc < usdc ? [{ key: "approveUsdc", label: "Approve USDC" }] : []),
-        ...(alWeth < weth ? [{ key: "approveWeth", label: "Approve WETH" }] : []),
-        { key: "add", label: "Add liquidity" },
-      ]);
-      setStatus("busy");
-
-      current = "approveUsdc";
-      await approveStep(walletClient, "approveUsdc", CONTRACTS.usdc, usdc);
-      current = "approveWeth";
-      await approveStep(walletClient, "approveWeth", CONTRACTS.weth, weth);
-
-      current = "add";
-      stepper.activate("add");
-      // The deposit's minted LP shares are not in the call's return path here, so read the
-      // share balance either side of it; the history then records what was actually minted.
-      const sharesOf = async () =>
-        (await publicClient.readContract({ address: hook, abi: HOOK_ABI, functionName: "balanceOf", args: [address] })) as bigint;
-      const before = await sharesOf().catch(() => null);
-      const deadline = BigInt(Math.floor(Date.now() / 1000) + 1200);
-      // Minimums from the live reserves (what the hook will actually take, less 0.5%), never zero:
-      // a zero floor lets a sandwich move the ratio against the deposit for free.
+      // Minimums come from the pool as it was when the visitor confirmed (what the hook will take, less
+      // 0.5%), never zero and never from a later read: approvals take time, and a pool pushed off its
+      // price meanwhile must make the deposit revert, not move the minimums with it.
       const { r0, r1 } = await readPool();
       const taken = depositTaken(r0, r1, a0, a1);
       if (taken.amount0 === 0n || taken.amount1 === 0n) throw new Error("Amount too small for the pool's ratio.");
-      const lpArgs = [{
-        amount0Desired: a0, amount1Desired: a1,
-        amount0Min: minOutFor(taken.amount0, DEFAULT_SWAP_SLIPPAGE_BPS), amount1Min: minOutFor(taken.amount1, DEFAULT_SWAP_SLIPPAGE_BPS),
-        deadline, tickLower: 0, tickUpper: 0, userInputSalt: zeroHash,
-      }] as const;
-      const gas = await resolveGas(publicClient, { address: hook, abi: HOOK_LP_ABI, functionName: "addLiquidity", args: lpArgs, account: address }, GAS.addLiquidity);
-      const hash = await walletClient.writeContract({ address: hook, abi: HOOK_LP_ABI, functionName: "addLiquidity", args: lpArgs, gas, nonce: await nextNonce(publicClient, address) });
-      await waitForSuccess(publicClient, hash);
-      stepper.complete("add");
-      stepper.finish(`${EXPLORER}/tx/${hash}`);
+      const legs = [{ sym: "USDC", token: CONTRACTS.usdc, need: usdc }, { sym: "WETH", token: CONTRACTS.weth, need: weth }] as const;
+      const short = await Promise.all(legs.map(async (l) => (await allowanceOf(publicClient, l.token, address, hook)) < l.need));
+      const approvals = legs.filter((_, i) => short[i]);
+      stepper.begin([...approvals.map((l) => ({ key: l.sym, label: `Approve ${l.sym}` })), { key: "add", label: "Deposit" }]);
+      setStatus("busy");
 
-      const after = before === null ? null : await sharesOf().catch(() => null);
-      const minted = before !== null && after !== null && after > before ? Number(after - before) / 1e18 : 0;
-      await recordLpEvent({ tx_hash: hash, wallet: address, kind: "add", shares: minted, amount0: fromWei(usdc, "USDC"), amount1: fromWei(weth, "WETH"), value_usdc: params.valueUsdc });
-      setStatus("success");
-      toast.success("Liquidity added", `${fmtNum(fromWei(usdc, "USDC"), 2)} USDC and ${fmtNum(fromWei(weth, "WETH"), 4)} WETH`, `${EXPLORER}/tx/${hash}`);
-      onDone?.();
-      return hash;
+      for (const l of approvals) {
+        current = l.sym;
+        stepper.activate(l.sym);
+        await approveExact(publicClient, wallet, address, l.token, hook, l.need);
+        stepper.complete(l.sym);
+      }
+
+      current = "add";
+      stepper.activate("add");
+      const receipt = await sendCall(publicClient, wallet, address, {
+        address: hook, abi: HOOK_LP_ABI, functionName: "addLiquidity",
+        args: [{
+          amount0Desired: a0, amount1Desired: a1,
+          amount0Min: minOutFor(taken.amount0, DEFAULT_SWAP_SLIPPAGE_BPS), amount1Min: minOutFor(taken.amount1, DEFAULT_SWAP_SLIPPAGE_BPS),
+          deadline: txDeadline(), tickLower: 0, tickUpper: 0, userInputSalt: zeroHash,
+        }],
+      }, GAS.addLiquidity);
+      flow.confirmed();
+      done("add", receipt, "Deposit done", { usdc: moved(receipt, CONTRACTS.usdc, "from"), weth: moved(receipt, CONTRACTS.weth, "from"), shares: moved(receipt, hook, "to"), valueUsdc: params.valueUsdc });
     } catch (e) {
+      flow.failed(e);
       fail(current, e);
     }
   }
 
-  async function runRemove(params: { shares: bigint; valueUsdc: number; usdc: number; weth: number }) {
+  async function runRemove(params: { shares: bigint; valueUsdc: number }) {
     if (!address || !publicClient) return;
-    const walletClient = await getSigner();
-    if (!walletClient) return;
-    let current = "remove";
+    const wallet = await getSigner();
+    if (!wallet) return;
+    const flow = trackFlow("withdrawal");
     try {
-      stepper.begin([{ key: "remove", label: "Remove liquidity" }]);
+      stepper.begin([{ key: "remove", label: "Withdraw" }]);
       setStatus("busy");
-      current = "remove";
       stepper.activate("remove");
-      const deadline = BigInt(Math.floor(Date.now() / 1000) + 1200);
       // Minimums from the live reserves less 0.5%, never zero, so the burn cannot be sandwiched for free.
       const { r0, r1, supply } = await readPool();
       const out = withdrawalOut(params.shares, r0, r1, supply);
-      const rmArgs = [{
-        liquidity: params.shares,
-        amount0Min: minOutFor(out.amount0, DEFAULT_SWAP_SLIPPAGE_BPS), amount1Min: minOutFor(out.amount1, DEFAULT_SWAP_SLIPPAGE_BPS),
-        deadline, tickLower: 0, tickUpper: 0, userInputSalt: zeroHash,
-      }] as const;
-      const gas = await resolveGas(publicClient, { address: hook, abi: HOOK_LP_ABI, functionName: "removeLiquidity", args: rmArgs, account: address }, GAS.removeLiquidity);
-      const hash = await walletClient.writeContract({ address: hook, abi: HOOK_LP_ABI, functionName: "removeLiquidity", args: rmArgs, gas, nonce: await nextNonce(publicClient, address) });
-      await waitForSuccess(publicClient, hash);
-      stepper.complete("remove");
-      stepper.finish(`${EXPLORER}/tx/${hash}`);
-
-      await recordLpEvent({ tx_hash: hash, wallet: address, kind: "remove", shares: Number(params.shares) / 1e18, amount0: params.usdc, amount1: params.weth, value_usdc: params.valueUsdc });
-      setStatus("success");
-      toast.success("Liquidity removed", `${fmtNum(params.usdc, 2)} USDC and ${fmtNum(params.weth, 4)} WETH returned`, `${EXPLORER}/tx/${hash}`);
-      onDone?.();
-      return hash;
+      const receipt = await sendCall(publicClient, wallet, address, {
+        address: hook, abi: HOOK_LP_ABI, functionName: "removeLiquidity",
+        args: [{
+          liquidity: params.shares,
+          amount0Min: minOutFor(out.amount0, DEFAULT_SWAP_SLIPPAGE_BPS), amount1Min: minOutFor(out.amount1, DEFAULT_SWAP_SLIPPAGE_BPS),
+          deadline: txDeadline(), tickLower: 0, tickUpper: 0, userInputSalt: zeroHash,
+        }],
+      }, GAS.removeLiquidity);
+      flow.confirmed();
+      done("remove", receipt, "Withdrawal done", { usdc: moved(receipt, CONTRACTS.usdc, "to"), weth: moved(receipt, CONTRACTS.weth, "to"), shares: params.shares, valueUsdc: params.valueUsdc });
     } catch (e) {
-      fail(current, e);
+      flow.failed(e);
+      fail("remove", e);
     }
+  }
+
+  /** How much of `token` left or reached the wallet, from the receipt. LP shares are the hook's own token. */
+  function moved(receipt: TransactionReceipt, token: `0x${string}`, side: "from" | "to") {
+    return parseEventLogs({ abi: erc20Abi, eventName: "Transfer", logs: receipt.logs })
+      .filter((l) => isAddressEqual(l.address, token) && isAddressEqual(l.args[side], address!))
+      .reduce((sum, l) => sum + l.args.value, 0n);
+  }
+
+  function done(kind: "add" | "remove", receipt: TransactionReceipt, title: string, x: { usdc: bigint; weth: bigint; shares: bigint; valueUsdc: number }) {
+    const href = `${EXPLORER}/tx/${receipt.transactionHash}`;
+    const [usdc, weth] = [fromWei(x.usdc, "USDC"), fromWei(x.weth, "WETH")];
+    stepper.complete(kind);
+    stepper.finish(href);
+    noteLp({ tx_hash: receipt.transactionHash, wallet: address!, kind, shares: Number(x.shares) / 1e18, amount0: usdc, amount1: weth, value_usdc: x.valueUsdc });
+    void qc.invalidateQueries({ queryKey: ["walletLp"] });
+    setStatus("success");
+    toast.success(title, `${fmtNum(usdc, 2)} USDC and ${fmtNum(weth, 4)} WETH`, href);
+    onDone?.();
   }
 
   function fail(stepKey: string, e: unknown) {
     const msg = humanizeError(e);
     stepper.fail(stepKey, msg);
-    toast.error("Transaction failed", msg);
+    if (e instanceof UnconfirmedTx) toast.pending(msg, `${EXPLORER}/tx/${e.hash}`);
+    else toast.error("Transaction failed", msg);
     setStatus("error");
   }
 

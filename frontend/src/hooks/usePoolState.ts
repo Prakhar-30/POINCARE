@@ -2,6 +2,7 @@ import { useReadContracts } from "wagmi";
 import { CONTRACTS, IS_LIVE, HOOK_ABI, type TrendLabel } from "@/config/contracts";
 import { fromPair, marketTrend, sideToZeroForOne, usdcPerWeth } from "@/lib/poincare-sdk";
 import { fromWad } from "@/lib/units";
+import { keepLastGood } from "@/lib/keepLastGood";
 
 const BUY = sideToZeroForOne(CONTRACTS, "buy");
 const hook = { address: CONTRACTS.hook as `0x${string}`, abi: HOOK_ABI } as const;
@@ -51,7 +52,7 @@ export function usePoolState(): PoolState {
       { ...hook, functionName: "protocolFeeShareBps" },
       { ...hook, functionName: "protocolSpreadShareBps" },
     ],
-    query: { enabled: IS_LIVE, refetchInterval: 4000 },
+    query: { enabled: IS_LIVE, refetchInterval: 4000, structuralSharing: keepLastGood },
   });
 
   const reserves = data?.[0]?.result as readonly [bigint, bigint] | undefined;

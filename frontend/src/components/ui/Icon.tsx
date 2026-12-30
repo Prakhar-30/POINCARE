@@ -97,6 +97,7 @@ const paths: Record<string, ReactNode> = {
     </>
   ),
   check: <path d="M5 12l4 4L19 6" />,
+  chevronDown: <path d="M6 9.5l6 6 6-6" />,
   copy: (
     <>
       <rect x="9" y="9" width="11" height="11" rx="2.5" />
