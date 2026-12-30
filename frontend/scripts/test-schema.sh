@@ -25,6 +25,7 @@ for f in schema migration_00{2,3,4,5,6,7,9}_*; do sql -d testnet -f "$SQL"/${f%.
 sql -d testnet -c "insert into swaps (tx_hash, block_number, trader, zero_for_one, side, amount_in, amount_out, price, notional_usdc, with_trend, kappa, lvr_captured_usdc, hook)
   values ('$T', 500, '$W', true, 'buy_weth', 100, 0.05, 2000, 100, true, 0.01, 1, '$H'); insert into dca_index_cursor values ('$H', 900)"
 sql -d testnet -f "$SQL/migration_010_indexer.sql" >/dev/null
+sql -d testnet -f "$SQL/migration_011_network.sql" >/dev/null
 sql -d mainnet -f "$SQL/baseline.sql" >/dev/null
 
 shape="select table_name, column_name, data_type, is_nullable, coalesce(column_default, '') from information_schema.columns where table_schema = 'public'
@@ -46,7 +47,10 @@ expect "cursors carried over"          testnet service_role "select max(last_blo
 for t in swaps lp_events detector_samples ai_notes pool_daily dca_orders dca_fills v_pool_totals_by_hook; do
   expect "public reads $t"             mainnet anon "select count(*) from $t" 0
 done
-for t in wallets index_cursor usage_slots leases; do
+expect "each database knows its network" mainnet service_role "select name from network" base
+expect "testnet knows its network"     testnet service_role "select name from network" unichain-sepolia
+expect "one network row only"          mainnet service_role "insert into network (only_row, name) values (true, 'unichain-sepolia')" denied
+for t in wallets index_cursor usage_slots leases network; do
   expect "public cannot read $t"       mainnet anon "select count(*) from $t" denied
 done
 expect "public cannot insert a swap"   mainnet anon "insert into swaps (tx_hash) values ('$T')" denied
@@ -65,6 +69,9 @@ expect "slots run out"                 mainnet service_role "select string_agg(t
 expect "a lease is exclusive"          mainnet service_role "select try_lease('k', 50); select try_lease('k', 50)" "$(printf 't\nf')"
 expect "service stores a swap twice"   mainnet service_role "insert into swaps (tx_hash, log_index, trader, zero_for_one, side, amount_in, amount_out, price, notional_usdc, hook) select '$T', i, '$W', false, 'sell_weth', 1, 2000, 2000, 2000, '$H' from generate_series(1, 2) i; select refresh_pool_daily('$H', '2020-01-01'); select refresh_pool_daily('$H', '2020-01-01'); select swap_count, volume_usdc from v_pool_totals_by_hook" "$(printf '\n\n2|4000')"
 expect "every table has row security"  mainnet service_role "select count(*) from pg_tables where schemaname = 'public' and not rowsecurity" 0
+
+if sql -d testnet -f "$SQL/migration_011_network.sql" >/dev/null 2>&1; then echo "FAILED: 011 ran twice"; fail=1; else echo "ok: 011 refuses to run twice"; fi
+if sql -d testnet -f "$SQL/baseline.sql" >/dev/null 2>&1; then echo "FAILED: baseline ran on a used project"; fail=1; else echo "ok: baseline refuses a used project"; fi
 
 # 40 callers at once must still share one budget
 for i in $(seq 40); do sql -d mainnet -c "select take_slot('race', 5, 60)" & done | sort | uniq -c | tr -s ' \n' ' ' | grep -q ' 35 f 5 t' && echo "ok: parallel callers share one budget" || { echo "FAILED: parallel callers"; fail=1; }

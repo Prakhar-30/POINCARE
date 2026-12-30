@@ -54,8 +54,26 @@ describe("scheduled jobs", () => {
     expect(calls.some((c) => c.url.includes("beat.test"))).toBe(false);
   });
 
+  it("stop before writing when the database was built for another network, or for none", async () => {
+    for (const rows of [[{ name: "base" }], []]) {
+      calls = [];
+      respond = (url) => (url.includes("try_lease") ? true : url.includes("/network?") ? rows : url.includes("rpc.test") ? { jsonrpc: "2.0", id: 1, result: "0x515" } : []);
+      const res = await indexer(env)(post());
+      expect(res.status).toBe(502);
+      expect(JSON.stringify(await res.json())).toMatch(rows.length ? /for base, but POINCARE_NETWORK is unichain-sepolia/ : /no network set/);
+      expect(calls.filter((c) => c.url.includes("rpc.test") || /on_conflict/.test(c.url))).toHaveLength(0);
+    }
+  });
+
+  it("the report stays off when the database belongs to another network", async () => {
+    respond = (url) => (url.includes("/network?") ? [{ name: "base" }] : []);
+    const res = await explain(env)(new Request("https://f.test", { method: "POST", body: "{}" }));
+    expect(res.status).toBe(503);
+    expect(calls.filter((c) => !c.url.includes("/network?"))).toHaveLength(0);
+  });
+
   it("refuse an RPC of another chain and write nothing", async () => {
-    respond = (url) => (url.includes("try_lease") ? true : url.includes("rpc.test") ? { jsonrpc: "2.0", id: 1, result: "0x2105" } : []);
+    respond = (url) => (url.includes("try_lease") ? true : url.includes("/network?") ? [{ name: "unichain-sepolia" }] : url.includes("rpc.test") ? { jsonrpc: "2.0", id: 1, result: "0x2105" } : []);
     const res = await indexer(env)(post());
     expect(res.status).toBe(502);
     expect(calls.filter((c) => /swaps|index_cursor\?on_conflict/.test(c.url))).toHaveLength(0);

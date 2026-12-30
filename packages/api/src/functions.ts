@@ -1,5 +1,5 @@
 import { assertChain, createPoincareClient, readPoolKey, safeErrorText } from "@poincaretrade/sdk";
-import { type FunctionEnv, dbFromEnv } from "./db.js";
+import { type Db, type FunctionEnv, dbFromEnv } from "./db.js";
 import { type Env, connect, makeApi, makeIndexer, makeKeeper } from "./index.js";
 import { json } from "./json.js";
 import { indexPool, poolIdOf } from "./poolIndexer.js";
@@ -26,6 +26,23 @@ function sameSecret(a: string, b: string): boolean {
 }
 
 /**
+ * The network this database was built for (the one row of `public.network`, written by baseline.sql
+ * on mainnet and migration_011_network.sql on the testnet). A job writes nothing unless it matches
+ * POINCARE_NETWORK, so a mainnet function pointed at the testnet project, or the other way round,
+ * stops instead of mixing the two. Checked once per function instance.
+ */
+function networkGuard(db: Db, network: string | undefined) {
+  let ok = false;
+  return async () => {
+    if (ok) return;
+    const [row] = await db.select<{ name: string }>("network", "select=name");
+    if (!row) throw new Error("this database has no network set: run migration_011_network.sql (testnet) or baseline.sql (mainnet)");
+    if (row.name !== network) throw new Error(`this database is for ${row.name}, but POINCARE_NETWORK is ${network}`);
+    ok = true;
+  };
+}
+
+/**
  * A job only the scheduler may start (the x-cron-secret header), one run at a time. Every step is
  * tried even if another fails, and any failure answers 502 so it shows in the cron log and stops
  * the HEARTBEAT_URL ping an uptime monitor listens for.
@@ -33,6 +50,7 @@ function sameSecret(a: string, b: string): boolean {
 function cronJob(name: string, env: FunctionEnv, steps: Record<string, () => Promise<unknown>>): Handler {
   const secret = env.CRON_SECRET ?? "";
   const db = dbFromEnv(env);
+  const sameNetwork = networkGuard(db, env.POINCARE_NETWORK);
   return async (req) => {
     if (req.method !== "POST") return json({ error: "POST only" }, 405);
     if (secret.length < 24 || !sameSecret(req.headers.get("x-cron-secret") ?? "", secret)) return json({ error: "unauthorized" }, 401);
@@ -40,6 +58,7 @@ function cronJob(name: string, env: FunctionEnv, steps: Record<string, () => Pro
     let failed = false;
     try {
       if (!(await db.rpc<boolean>("try_lease", { lease: name, seconds: 50 }))) return json({ skipped: "already running" });
+      await sameNetwork();
       for (const [step, run] of Object.entries(steps)) {
         try {
           result[step] = await run();
@@ -65,7 +84,19 @@ export const poincareApi = (env: FunctionEnv, extra?: Partial<Env>): Handler => 
 export function explain(env: FunctionEnv, extra?: Partial<Env>): Handler {
   const { deployment, publicClient } = connect(chainEnv(env, extra));
   const models = (env.GEMINI_MODELS ?? DEFAULT_MODELS).split(",").map((m) => m.trim()).filter(Boolean);
-  return createReport({ db: dbFromEnv(env), poincare: createPoincareClient({ deployment, publicClient }), apiKey: env.GEMINI_API_KEY, models });
+  const db = dbFromEnv(env);
+  const sameNetwork = networkGuard(db, env.POINCARE_NETWORK);
+  const report = createReport({ db, poincare: createPoincareClient({ deployment, publicClient }), apiKey: env.GEMINI_API_KEY, models });
+  return async (req) => {
+    if (req.method === "OPTIONS") return report(req);
+    try {
+      await sameNetwork();
+    } catch (e) {
+      console.error("explain", safeErrorText(e));
+      return json({ error: "the report is not available right now" }, 503);
+    }
+    return report(req);
+  };
 }
 
 /** `dca-keeper`: fills due DCA slices with the keeper's key. */

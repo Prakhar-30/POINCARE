@@ -115,6 +115,23 @@ inside step 4. From then on any owner action on them (revenue split, recipient, 
 unpause) is a timelock proposal by the Safe, executable after the delay; a pause is a direct Safe
 call (guardian).
 
+## Backend for Base (its own Supabase project)
+
+Mainnet and testnet share no database, key or function: Base gets a new Supabase project.
+
+1. Create the project, then SQL editor: run `frontend/supabase/baseline.sql`, then `cron.sql`.
+   `baseline.sql` refuses to run on a project that already has tables, and records `base` in
+   `public.network`.
+2. Testnet project, once: run `frontend/supabase/migration_011_network.sql` before deploying
+   functions from this commit. The indexer, keeper and report now check `public.network` against
+   `POINCARE_NETWORK` and write nothing on a mismatch (or when the row is missing).
+3. Function secrets on the Base project: `POINCARE_NETWORK=base`, its own `POINCARE_RPC_URL`,
+   `CRON_SECRET`, `KEEPER_PRIVATE_KEY` (a new keeper wallet, never the testnet one), `GEMINI_API_KEY`.
+4. Site build for Base: `VITE_NETWORK=base`, `VITE_SUPABASE_URL` and the publishable key of the
+   Base project. Add that project's `https://` and `wss://` origins to `connect-src` in
+   `frontend/vercel.json`: `pnpm build` runs `scripts/check-csp.mjs` and stops until you do.
+5. `frontend/scripts/test-schema.sh` builds both databases locally and checks they agree.
+
 ## Unichain Sepolia
 
 `deployments/safe/unichain-sepolia-dca-accept-ownership.json` is the same batch for the testnet DCA

@@ -158,6 +158,14 @@ create index dca_fills_order_idx on public.dca_fills (dca, order_id);
 
 -- ---- server-side helpers (service role only) --------------------------------------------------
 
+-- Which network this project serves. One row; the scheduled jobs and the report refuse to write
+-- unless it matches their POINCARE_NETWORK, so a function pointed at the wrong project stops.
+create table public.network (
+  only_row boolean primary key default true constraint network_one_row check (only_row),
+  name     text not null constraint network_name_enum check (name in ('base', 'unichain-sepolia'))
+);
+insert into public.network (name) values ('base');
+
 -- Where the indexer resumes, per contract.
 create table public.index_cursor (
   contract   text primary key,
