@@ -279,6 +279,7 @@ contract BaseDeployTest is Test {
         script.readParams();
 
         vm.setEnv("SEED_USDC", vm.toString(SEED_USDC));
+        vm.setEnv("SEED_PRICE_USDC", "3000");
         vm.setEnv("SEED_WETH", vm.toString(SEED_WETH));
         vm.setEnv("KEEPER", vm.toString(keeper));
         vm.setEnv("TIMELOCK_DELAY", vm.toString(uint256(2 days)));
@@ -311,11 +312,17 @@ contract BaseDeployTest is Test {
     // ------------------------------------------------------------------ Unichain Sepolia unchanged
 
     /// @dev The testnet script keeps its config (also pinned value by value in DeployedConfig.t.sol),
-    ///      Base deploys that same config, and the testnet script refuses Base mainnet (it mints
-    ///      free demo tokens).
+    ///      Base deploys that same config with Base's timing (sample interval, slack, LP lock), and
+    ///      the testnet script refuses Base mainnet (it mints free demo tokens).
     function test_unichainScript_unchangedAndRefusesBase() public {
         DeployPoincareUnichain uni = new DeployPoincareUnichain();
-        assertEq(keccak256(abi.encode(uni.exposedConfig())), keccak256(abi.encode(script.exposedConfig())));
+        PoincareConfig memory u = uni.exposedConfig();
+        assertEq(u.sampleInterval, 0, "Unichain samples every block");
+        PoincareConfig memory b = script.exposedConfig();
+        b.sampleInterval = u.sampleInterval;
+        b.k = u.k;
+        b.lpLockBlocks = u.lpLockBlocks;
+        assertEq(keccak256(abi.encode(u)), keccak256(abi.encode(b)), "only the timing differs");
         vm.expectRevert(bytes("Base mainnet: use script/DeployPoincareBase.s.sol"));
         uni.run();
         // On 1301 it still resolves the canonical Unichain Sepolia PoolManager its run() uses.
@@ -355,7 +362,12 @@ contract BaseDeployTest is Test {
     // ------------------------------------------------------------------ helpers
 
     function _assertConfigIsProduction(PoincareHook h) internal {
-        PoincareConfig memory c = new DeployPoincareUnichain().exposedConfig();
+        PoincareConfig memory c = script.exposedConfig();
+        // Base's timing (0.2 s blocks); everything else is the Unichain configuration.
+        assertEq(c.sampleInterval, 2, "Base samples every 2 s");
+        assertEq(c.k, 14e14, "slack scaled for the 2 s sample");
+        assertEq(c.lpLockBlocks, 25, "5 s of Base blocks");
+        assertEq(h.sampleInterval(), c.sampleInterval);
         assertEq(h.k(), c.k);
         assertEq(h.thresholdH(), c.h);
         assertEq(h.sMax(), c.sMax);

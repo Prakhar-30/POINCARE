@@ -1,11 +1,12 @@
 import { encodeFunctionData, getAddress, isAddress, maxUint256, zeroAddress, type Address, type PublicClient } from "viem";
 import { erc20Abi } from "./abi/erc20.js";
 import { hookAbi } from "./abi/hook.js";
+import { lensAbi } from "./abi/lens.js";
 import { routerAbi } from "./abi/router.js";
 import type { TxRequest } from "./dcaClient.js";
 import type { PoincareDeployment } from "./deployments.js";
 import { type Quote, quoteExactInput } from "./quote.js";
-import { LEG_SYMBOL, type PoolTokens, type Side, inputLeg, outputLeg, sideToZeroForOne } from "./pool.js";
+import { LEG_SYMBOL, type PoolTokens, type Side, inputLeg, outputLeg, sideToZeroForOne, marketPrice } from "./pool.js";
 import { BPS } from "./units.js";
 
 /** Explicit gas limits: testnet eth_estimateGas mis-simulates calls that run through the hook. */
@@ -150,12 +151,20 @@ export async function planSwap(
   }
 
   const { tokenIn, tokenOut } = swapTokens(dep, side);
-  const [quote, key, allowance] = await Promise.all([
+  const [quote, key, allowance, midWad] = await Promise.all([
     quoteExactInput(client, dep, side, amountIn),
     readPoolKey(client, dep),
     client.readContract({ address: tokenIn, abi: erc20Abi, functionName: "allowance", args: [sender, dep.router] }),
+    client.readContract({ address: dep.lens, abi: lensAbi, functionName: "midPriceWad" }),
   ]);
   if (quote.amountOut === 0n) throw new SwapParamError("this amount quotes to zero output; try a larger amount");
+  // the quote and the mid come from the same pool: if they disagree by more than the spread, the fee
+  // and 10% of price impact, the trade is too large for the pool or the RPC is answering wrongly
+  const mid = marketPrice(dep, midWad as bigint);
+  const worse = side === "buy" ? quote.price / mid - 1 : 1 - quote.price / mid;
+  if (!(mid > 0) || !(worse <= quote.spread + quote.fee + 0.1)) {
+    throw new SwapParamError(`the quote (${quote.price.toFixed(2)} USDC per WETH) is more than 10% from the pool's price (${mid.toFixed(2)}): try a smaller amount, or check the RPC`);
+  }
   const minOut = minOutFor(quote.amountOut, slippageBps);
   if (minOut === 0n) throw new SwapParamError("the slippage floor rounds to zero; try a larger amount or lower slippage");
 

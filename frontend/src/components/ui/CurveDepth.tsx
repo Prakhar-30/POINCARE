@@ -143,7 +143,7 @@ export function CurveDepth({
         </div>
         {(spreadBuy > 0 || spreadSell > 0) && (
           <div style={{ fontSize: 12, fontWeight: 600, color: "var(--honey-ink)", marginTop: 2 }}>
-            {spreadBuy > 0 ? `Asks +${fmtPct(spreadBuy)} trend spread` : `Bids −${fmtPct(spreadSell)} trend spread`} · other side free
+            {spreadBuy > 0 ? `Asks +${fmtPct(spreadBuy)} trend fee` : `Bids −${fmtPct(spreadSell)} trend fee`} · other side free
           </div>
         )}
       </div>

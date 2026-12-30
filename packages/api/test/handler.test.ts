@@ -57,6 +57,7 @@ const swapReads = {
   readContract: async ({ functionName }: { functionName: string }) => {
     switch (functionName) {
       case "quoteExactInput": return 4_000n * W;
+      case "midPriceWad": return 5n * 10n ** 14n; // 2,000 USDC per WETH
       case "previewSpread": return [0n, 3n * 10n ** 15n];
       case "poolKey": return { currency0: dep.usdc, currency1: dep.weth, fee: 8388608, tickSpacing: 60, hooks: dep.hook };
       case "allowance": return 0n;

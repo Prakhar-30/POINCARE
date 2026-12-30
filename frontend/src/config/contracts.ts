@@ -92,6 +92,8 @@ export const NETWORK: Network = (() => {
   if (!(v in DEPLOYMENTS)) throw new Error(`VITE_NETWORK "${v}" is not one of: ${Object.keys(DEPLOYMENTS).join(", ")}`);
   return v as Network;
 })();
+/** Spenders the app must never approve: hookmate's V4Router on Base (finding F-2 in SECURITY.md). */
+export const BANNED_SPENDERS = ["0x15c40591096e938fe2a62515a7f4b8f4349d1dee"];
 export const IS_MAINNET = NETWORK === "base";
 
 const DEPLOYMENT: Deployment = DEPLOYMENTS[NETWORK];

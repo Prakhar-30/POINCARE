@@ -178,7 +178,7 @@ abstract contract PoincareHookDeployer is Script {
         return _config();
     }
 
-    function _config() internal pure returns (PoincareConfig memory cfg) {
+    function _config() internal pure virtual returns (PoincareConfig memory cfg) {
         cfg.k = K;
         cfg.h = H;
         cfg.sMax = S_MAX;

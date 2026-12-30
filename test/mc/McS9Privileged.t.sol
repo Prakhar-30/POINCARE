@@ -460,7 +460,7 @@ contract McS9PrivilegedTest is McGroupC {
     /// @dev Jump past the delay (no trading in between), then the Safe executes everything ready.
     function _delayJump(Ep memory e) internal {
         if (pend.length == 0) return;
-        _next(DELAY / BT + 1);
+        _next(_blocksFor(DELAY) + 1);
         _stepPrice();
         for (uint256 i; i < pend.length; ++i) {
             Pending memory p = pend[i];

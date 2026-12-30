@@ -65,6 +65,8 @@ export function createApiHandler(opts: { poincare: PoincareClient; now?: () => n
   const base = opts.basePath ?? "/poincare-api";
   const cached = createCache();
   const allowed = createRateLimit(opts.requestsPerMinute ?? 120, 60_000);
+  // one ceiling for the whole instance: made-up caller addresses cannot multiply RPC spend past it
+  const overall = createRateLimit((opts.requestsPerMinute ?? 120) * 25, 60_000);
   const regime = () => cached("regime", 1_000, () => poincare.regime());
 
   const routes: Array<[method: string, pattern: RegExp, run: (m: RegExpMatchArray, url: URL, body: any) => Promise<unknown>]> = [
@@ -80,7 +82,8 @@ export function createApiHandler(opts: { poincare: PoincareClient; now?: () => n
       return { summary: summarize(r), regime: r };
     }],
     ["GET", /^\/regime\/history$/, async (_m, url) => {
-      const blocks = intParam(url, "blocks", 3000, 100, 20_000);
+      // whole thousands (the log chunk), so the cache has 20 keys, not 19,901
+      const blocks = Math.ceil(intParam(url, "blocks", 3000, 100, 20_000) / 1_000) * 1_000;
       return cached(`history:${blocks}`, 15_000, async () => {
         const head = await poincare.publicClient.getBlockNumber();
         const from = head > BigInt(blocks) ? head - BigInt(blocks) : 0n;
@@ -120,9 +123,12 @@ export function createApiHandler(opts: { poincare: PoincareClient; now?: () => n
     ["GET", /^\/dca\/orders$/, async (_m, url) => {
       const owner = addressParam(url.searchParams.get("owner"), "owner");
       const limit = intParam(url, "limit", 20, 1, MAX_ORDERS);
-      const [count, orders] = await Promise.all([poincare.dca.orderCountOf(owner), poincare.dca.ordersOf(owner, limit)]);
-      const views = await Promise.all(orders.map(async (o) => ({ ...view(poincare.deployment, o), nextFill: (await poincare.dca.preview(o.id)).status })));
-      return { owner, count, orders: views };
+      // up to 2 + 2 x limit reads: shared for a few seconds per owner and page size
+      return cached(`orders:${owner.toLowerCase()}:${limit}`, 5_000, async () => {
+        const [count, orders] = await Promise.all([poincare.dca.orderCountOf(owner), poincare.dca.ordersOf(owner, limit)]);
+        const views = await Promise.all(orders.map(async (o) => ({ ...view(poincare.deployment, o), nextFill: (await poincare.dca.preview(o.id)).status })));
+        return { owner, count, orders: views };
+      });
     }],
     ["GET", /^\/dca\/orders\/(\d{1,20})$/, async (m) => {
       const id = BigInt(m[1]);
@@ -206,7 +212,7 @@ export function createApiHandler(opts: { poincare: PoincareClient; now?: () => n
 
   return async function handle(req: Request): Promise<Response> {
     if (req.method === "OPTIONS") return new Response("ok", { headers: { ...corsOnly() } });
-    if (!allowed(clientIp(req))) return json({ error: "too many requests, slow down" }, 429, { "Retry-After": "60" });
+    if (!allowed(clientIp(req)) || !overall("all")) return json({ error: "too many requests, slow down" }, 429, { "Retry-After": "60" });
     const url = new URL(req.url);
     // Supabase serves the function at /functions/v1/<name>/...; route on what follows the name.
     const at = url.pathname.indexOf(base);
@@ -242,6 +248,8 @@ function errorResponse(e: unknown): Response {
   if (e instanceof HttpError) return json({ error: e.message }, e.status);
   if (e instanceof DcaParamError) return json({ error: e.message, reason: e.reason }, 400);
   if (e instanceof SwapParamError || e instanceof LpParamError) return json({ error: e.message }, 400);
+  // viem refusing to encode a caller's number (uint32 interval, uint128 amount...) is the caller's error
+  if (e instanceof Error && (e.name === "IntegerOutOfRangeError" || e.name === "InvalidAddressError")) return json({ error: safeErrorText(e) }, 400);
   if (e instanceof DcaNotDeployedError) return json({ error: "The DCA contract is not configured on this API (POINCARE_DCA_ADDRESS)." }, 503);
   // never the error itself: it can carry the RPC URL and its key
   console.error("upstream:", safeErrorText(e));
@@ -310,7 +318,7 @@ function intParam(url: URL, name: string, dflt: number, min: number, max: number
 
 const optInt = (v: unknown, name: string): number | undefined => {
   if (v === undefined || v === null) return undefined;
-  if (typeof v === "number" && Number.isInteger(v)) return v;
+  if (typeof v === "number" && Number.isSafeInteger(v) && v >= 0 && v <= 2 ** 40) return v;
   throw new HttpError(400, `${name} must be an integer`);
 };
 const optBps = (v: unknown, name: string): number | undefined => {

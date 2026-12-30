@@ -50,6 +50,7 @@ create table public.swaps (
 );
 create index swaps_hook_ts_idx        on public.swaps (hook, ts desc);
 create index swaps_hook_trader_ts_idx on public.swaps (hook, trader, ts desc);
+create index swaps_trader_idx         on public.swaps (trader);
 
 create table public.lp_events (
   id           bigint generated always as identity primary key,
@@ -158,6 +159,14 @@ create index dca_fills_order_idx on public.dca_fills (dca, order_id);
 
 -- ---- server-side helpers (service role only) --------------------------------------------------
 
+-- Which network this project serves. One row; the scheduled jobs and the report refuse to write
+-- unless it matches their POINCARE_NETWORK, so a function pointed at the wrong project stops.
+create table public.network (
+  only_row boolean primary key default true constraint network_one_row check (only_row),
+  name     text not null constraint network_name_enum check (name in ('base', 'unichain-sepolia'))
+);
+insert into public.network (name) values ('base');
+
 -- Where the indexer resumes, per contract.
 create table public.index_cursor (
   contract   text primary key,
@@ -191,10 +200,24 @@ $$;
 create function public.try_lease(lease text, seconds integer)
 returns boolean language sql security definer set search_path = '' as $$
   with taken as (
-    insert into public.leases as l (lease, held_until) values (try_lease.lease, now() + make_interval(secs => seconds))
+    insert into public.leases as l (lease, held_until)
+    values (try_lease.lease, now() + make_interval(secs => least(greatest(seconds, 1), 600)))
     on conflict (lease) do update set held_until = excluded.held_until where l.held_until < now()
     returning 1)
   select exists (select 1 from taken);
+$$;
+
+-- Frees a run's lease when it ends, so a retry right after a failure is not skipped.
+create function public.release_lease(lease text)
+returns void language sql security definer set search_path = '' as $$
+  delete from public.leases l where l.lease = release_lease.lease;
+$$;
+
+-- The indexer's cursor only moves forward, whatever order overlapping runs finish in.
+create function public.advance_cursor(contract text, block bigint)
+returns void language sql security definer set search_path = '' as $$
+  insert into public.index_cursor as c (contract, last_block) values (advance_cursor.contract, block)
+  on conflict (contract) do update set last_block = greatest(c.last_block, excluded.last_block), updated_at = now();
 $$;
 
 -- ---- daily totals -----------------------------------------------------------------------------
@@ -212,6 +235,8 @@ create table public.pool_daily (
 
 create function public.refresh_pool_daily(for_hook text, from_day date)
 returns void language sql security definer set search_path = '' as $$
+  -- recompute from scratch: a day that lost swaps to a reorg is corrected or removed
+  delete from public.pool_daily where hook = for_hook and day >= from_day;
   insert into public.pool_daily (hook, day, volume, kept, swaps, paid_volume)
   select hook, (ts at time zone 'utc')::date, sum(notional_usdc), sum(lvr_captured_usdc), count(*), coalesce(sum(notional_usdc) filter (where with_trend), 0)
   from public.swaps where hook = for_hook and ts >= from_day::timestamp at time zone 'utc'
@@ -238,6 +263,15 @@ begin
   update public.wallets set last_seen = now(), visit_count = visit_count + 1
   where address = a and last_seen < now() - interval '30 minutes';
   if found or exists (select 1 from public.wallets where address = a) then return; end if;
+  -- a wallet seen on chain is real: never dropped by the flood budget
+  if exists (select 1 from public.swaps where trader = a) or exists (select 1 from public.lp_events where wallet = a)
+     or exists (select 1 from public.dca_orders where owner = a) then
+    insert into public.wallets (address) values (a) on conflict do nothing;
+    return;
+  end if;
+  -- budget already spent this window: stop without writing, so a flood cannot hammer one row
+  if exists (select 1 from public.usage_slots where slot = 'new-wallets' and used >= 60
+             and window_start >= now() - interval '60 seconds') then return; end if;
   -- new addresses cost nothing to make up, so a flood of them stops here
   if public.take_slot('new-wallets', 60, 60) then
     insert into public.wallets (address) values (a) on conflict do nothing;
@@ -255,7 +289,9 @@ $$;
 create function public.wallet_profile(addr text)
 returns table (address text, first_seen timestamptz, last_seen timestamptz, visit_count integer)
 language sql stable security definer set search_path = '' as $$
-  select w.address, w.first_seen, w.last_seen, w.visit_count from public.wallets w where w.address = lower(addr);
+  -- whole days only: anyone can look up a public trader's address, so no visit times to the minute
+  select w.address, date_trunc('day', w.first_seen), date_trunc('day', w.last_seen), w.visit_count
+  from public.wallets w where w.address = lower(addr);
 $$;
 
 -- ---- who may do what --------------------------------------------------------------------------
@@ -273,6 +309,7 @@ begin
 end $$;
 
 revoke all on all tables in schema public from anon, authenticated;
+revoke all on all sequences in schema public from anon, authenticated;
 revoke all on all functions in schema public from public, anon, authenticated;
 grant select on public.swaps, public.lp_events, public.detector_samples, public.ai_notes, public.pool_daily,
   public.dca_orders, public.dca_fills, public.v_pool_totals_by_hook to anon, authenticated;
@@ -281,8 +318,12 @@ grant select, insert, update, delete on all tables in schema public to service_r
 grant usage on all sequences in schema public to service_role;
 grant execute on all functions in schema public to service_role;
 alter default privileges in schema public revoke all on tables from anon, authenticated;
+alter default privileges in schema public revoke all on sequences from anon, authenticated;
 alter default privileges revoke execute on functions from public;
 alter default privileges in schema public revoke execute on functions from anon, authenticated;
+-- the site's own reads take a few milliseconds: a query shape no index serves is cut off early
+alter role anon set statement_timeout = '2s';
+alter role authenticated set statement_timeout = '2s';
 
 -- new swaps appear on the site's tape as they are stored
 alter publication supabase_realtime add table public.swaps;

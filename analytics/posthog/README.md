@@ -1,43 +1,58 @@
-# Product analytics
+# Product analytics (PostHog)
 
-The site sends the events below to PostHog. They carry no wallet address, transaction hash, balance or
-amount, use no cookies, and respect Do Not Track (`frontend/src/lib/telemetry.ts`). Every event has
-`network` (`base` or `unichain-sepolia`).
+The site sends a small set of product events to PostHog, set up in
+[`frontend/src/lib/telemetry.ts`](../../frontend/src/lib/telemetry.ts).
 
-## Setup
+## Privacy
 
-1. Create a PostHog project for mainnet, separate from the testnet one if you can.
-2. In Vercel, set `VITE_POSTHOG_KEY` to its project API key (`phc_...`) for Production, and redeploy.
-3. In PostHog, create a personal API key with the scopes `insight:write` and `dashboard:write`, then run:
-
-   ```bash
-   POSTHOG_PERSONAL_API_KEY=phx_... POSTHOG_PROJECT_ID=12345 node analytics/posthog/create-dashboard.mjs base
-   ```
-
-   Run it again after changing the script: it updates the dashboard in place. Delete the key afterwards.
-4. In PostHog, open "Failures per day, by type" and add an alert that emails you when it jumps.
+- Off unless `VITE_POSTHOG_KEY` is set at build time. The PostHog client then loads in its own chunk.
+- Cookieless (`persistence: "memory"`): no consent banner is needed, and a returning visitor starts a new anonymous session.
+- Do Not Track is respected. No session recording, no autocapture, no surveys, no remote scripts.
+- Never sent: wallet addresses, transaction hashes, balances or amounts. `scrub` removes any `0x…` address or hash from every property, and the `amt` URL parameter is dropped.
+- Every event carries `network` (`base` or `unichain-sepolia`), so mainnet and testnet can never mix, even if both builds share a PostHog project. Using one PostHog project per network is still cleaner.
 
 ## Events
 
-| Event | When | Properties |
+| Event | Properties | Sent when |
 |---|---|---|
-| `$pageview` | A page or app screen opens | `path`, `query` |
-| `wallet_connected` | A wallet connects | `chain_id`, `right_network` |
-| `network_switch_clicked` | "Switch" pressed on the wrong-network notice | |
-| `swap_quoted` | A connected visitor first sees a price | `side` |
-| `swap_submitted`, `_confirmed`, `_failed` | Confirm pressed, then the result on chain | `side`, `reason` |
-| `deposit_…`, `withdrawal_…` | The same three for the main pool | `reason` |
-| `dca_plan_…` | The same three for "Swap over time" | `side`, `slices`, `reason` |
-| `launch_deposit_…`, `launch_withdrawal_…` | The same three for launch pools | `reason` |
-| `transaction_confirmed`, `transaction_failed` | The result of any of the above | `flow`, `reason` |
-| `market_view_opened` | "Show chart and trades" pressed | |
-| `docs_copied_for_llms` | A docs page copied for an AI tool | `page` |
+| `$pageview` | `path`, `query` | Each route change |
+| `wallet_connected` | `chain_id`, `right_network` | Once per page load, on first connect |
+| `network_switch_clicked` | | The wrong-network banner's switch button |
+| `swap_quoted` | `side` | Once per page load, when a connected wallet sees a quote |
+| `swap_submitted` / `_confirmed` / `_failed` | `side`, `reason` on failure | Swap ticket |
+| `deposit_*`, `withdrawal_*` | `reason` on failure | Earn screen |
+| `dca_plan_*` | `side`, `slices`, `reason` on failure | DCA plan created |
+| `dca_cancel_*`, `dca_refund_*` | `reason` on failure | DCA plan cancelled, or refunded after it expired |
+| `launch_deposit_*`, `launch_withdrawal_*` | `reason` on failure | Launch pools |
+| `transaction_confirmed`, `transaction_failed` | `flow`, `reason` on failure | The result of any flow above, for figures across all of them |
+| `market_view_opened` | | Trade screen's market panel |
+| `docs_copied_for_llms` | `page` | Docs "copy for LLMs" button |
 
-`reason` is one of `rejected`, `price_moved`, `no_gas`, `reverted`, `network`, `unconfirmed`, `other`.
+`_confirmed` is sent only after the transaction is mined. `reason` is one of `rejected`, `no_gas`,
+`price_moved`, `network`, `reverted`, `unconfirmed`, `other`.
 
-## Reading it
+## The Base mainnet dashboard
 
-- **First transaction funnel** is the number to improve. The biggest drop shows what to fix next.
-- A visit is one anonymous session, so PostHog cannot tell a returning person from a new one. Use the
-  `wallets`, `swaps` and `lp_events` tables in Supabase, or the chain, for returning wallets and volume.
-- `rejected` is a person changing their mind. `price_moved`, `reverted` and `unconfirmed` are ours to fix.
+[`dashboards.mjs`](./dashboards.mjs) defines it: 15 tiles, each filtered to `network = base`.
+It opens with the funnel from first visit to first confirmed transaction, then the failure rate. The rest
+cover visitors and where they come from, wallets connected, the swap and deposit funnels, confirmed actions per day,
+swaps by side, why transactions failed, DCA plans, launch pools, wrong-network clicks and docs copies.
+
+Create it once the Base site is live (dry run first, it prints every query):
+
+```bash
+node analytics/posthog/create-dashboard.mjs
+POSTHOG_PERSONAL_API_KEY=phx_... POSTHOG_PROJECT_ID=12345 node analytics/posthog/create-dashboard.mjs --apply
+```
+
+The personal key needs `dashboard:write` and `insight:write`. It's a secret, unlike the `phc_`
+project key in the site build, so keep it in your shell. Running the script again reuses the
+dashboard and skips tiles already on it. `node analytics/posthog/check-events.mjs` checks that
+every event a tile uses is still sent by the app.
+
+## Setup for Base
+
+1. Create a PostHog project for Base (or reuse one: the `network` filter keeps them apart).
+2. Set `VITE_POSTHOG_KEY` (the `phc_` key) and, for the EU cloud, `VITE_POSTHOG_HOST` in the Base build.
+   `pnpm build` stops if that host isn't in `connect-src` in `frontend/vercel.json`.
+3. Run the dashboard script above.

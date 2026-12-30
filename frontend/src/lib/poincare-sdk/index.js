@@ -2131,7 +2131,7 @@ function requireDca(dep) {
 function safeErrorText(e) {
   if (!(e instanceof Error)) return "unknown error";
   const text = "shortMessage" in e && typeof e.shortMessage === "string" ? e.shortMessage : e.message;
-  return text.split("\n")[0].replace(/\b(?:https?|wss?):\/\/\S+/gi, "[url]").slice(0, 200);
+  return text.split("\n")[0].replace(/\b(?:https?|wss?):\/\/\S+/gi, "[url]").replace(/\b[a-z0-9-]+(?:\.[a-z0-9-]+)+\/\S*/gi, "[url]").replace(/\b(Bearer|Basic|apikey|api[_-]?key|token|secret)\b[\s:=]+\S+/gi, "$1 [redacted]").slice(0, 200);
 }
 
 // src/units.ts
@@ -2436,12 +2436,18 @@ async function planSwap(client, dep, from, side, amountIn, opts = {}) {
     recipient = getAddress2(opts.recipient);
   }
   const { tokenIn, tokenOut } = swapTokens(dep, side);
-  const [quote, key, allowance] = await Promise.all([
+  const [quote, key, allowance, midWad] = await Promise.all([
     quoteExactInput(client, dep, side, amountIn),
     readPoolKey(client, dep),
-    client.readContract({ address: tokenIn, abi: erc20Abi, functionName: "allowance", args: [sender, dep.router] })
+    client.readContract({ address: tokenIn, abi: erc20Abi, functionName: "allowance", args: [sender, dep.router] }),
+    client.readContract({ address: dep.lens, abi: lensAbi, functionName: "midPriceWad" })
   ]);
   if (quote.amountOut === 0n) throw new SwapParamError("this amount quotes to zero output; try a larger amount");
+  const mid = marketPrice(dep, midWad);
+  const worse = side === "buy" ? quote.price / mid - 1 : 1 - quote.price / mid;
+  if (!(mid > 0) || !(worse <= quote.spread + quote.fee + 0.1)) {
+    throw new SwapParamError(`the quote (${quote.price.toFixed(2)} USDC per WETH) is more than 10% from the pool's price (${mid.toFixed(2)}): try a smaller amount, or check the RPC`);
+  }
   const minOut = minOutFor(quote.amountOut, slippageBps);
   if (minOut === 0n) throw new SwapParamError("the slippage floor rounds to zero; try a larger amount or lower slippage");
   const now = BigInt(opts.now ?? Math.floor(Date.now() / 1e3));
@@ -2978,7 +2984,7 @@ async function planSliceQuoted(o, ctx, quoteOut) {
   try {
     out = await quoteOut(first.amountIn);
   } catch (e) {
-    return { ...first, quoteError: e instanceof Error ? e.message.split("\n")[0].slice(0, 200) : String(e) };
+    return { ...first, quoteError: safeErrorText(e) };
   }
   return planSlice(o, { ...ctx, quoteOut: out });
 }
@@ -3241,9 +3247,15 @@ async function sendTx(wallet, client, tx, opts = {}) {
     to: tx.to,
     data: tx.data,
     value: tx.value,
-    gas: tx.gas
+    gas: tx.gas,
+    ...opts.fees
+    // explicit caps: the wallet never re-estimates fees at send time
   });
-  const receipt = await client.waitForTransactionReceipt({ hash, timeout: opts.timeoutMs });
+  let replaced;
+  const receipt = await client.waitForTransactionReceipt({ hash, timeout: opts.timeoutMs, onReplaced: (r) => {
+    if (r.reason !== "repriced") replaced = r.reason;
+  } });
+  if (replaced) throw new Error(`transaction ${hash} was ${replaced}`);
   if (receipt.status !== "success") throw new TxRevertedError(hash);
   return receipt;
 }

@@ -16,6 +16,7 @@ describe("readConfig", () => {
     expect(() => readConfig({ POINCARE_RPC_URL: "http://rpc.example.com" })).toThrow(/https/);
     expect(readConfig({ POINCARE_RPC_URL: "http://127.0.0.1:8545" }).rpcUrl).toBe("http://127.0.0.1:8545");
     expect(() => readConfig({ POINCARE_MAX_ORDER_USDC: "lots" })).toThrow(/positive number/);
+    expect(() => readConfig({ POINCARE_MAX_ORDER_WETH: "-1" })).toThrow(/positive number/);
     expect(() => readConfig({ POINCARE_PRIVATE_KEY: "0xsecret", POINCARE_NETWORK: "unichain-sepolia" })).toThrow(/^POINCARE_PRIVATE_KEY is not a 32-byte hex key$/);
   });
 });

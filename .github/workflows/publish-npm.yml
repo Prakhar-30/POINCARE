@@ -50,6 +50,9 @@ jobs:
   publish:
     name: Publish to npm
     needs: build
+    # not a security boundary (a branch can edit this file): the `npm` environment must also be
+    # limited to main with a required reviewer in Settings > Environments
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     environment: npm
     permissions:

@@ -1,0 +1,6 @@
+version: 2
+updates:
+  # keeps the pinned action SHAs from quietly ageing
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }

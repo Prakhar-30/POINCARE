@@ -12,7 +12,7 @@ const KEY = { currency0: dep.usdc, currency1: dep.weth, fee: 8388608, tickSpacin
 const NOW = 1_800_000_000;
 const E18 = 10n ** 18n;
 
-function fakeClient(o: { allowance?: bigint; out?: bigint; spreadWad?: bigint } = {}): PublicClient {
+function fakeClient(o: { allowance?: bigint; out?: bigint; spreadWad?: bigint; midWad?: bigint } = {}): PublicClient {
   return {
     readContract: async ({ functionName }: { functionName: string }) => {
       switch (functionName) {
@@ -20,6 +20,7 @@ function fakeClient(o: { allowance?: bigint; out?: bigint; spreadWad?: bigint } 
         case "previewSpread": return [o.spreadWad ?? 0n, 3n * 10n ** 15n];
         case "poolKey": return KEY;
         case "allowance": return o.allowance ?? 0n;
+        case "midPriceWad": return o.midWad ?? 5n * 10n ** 14n; // 2,000 USDC per WETH
         default: throw new Error(`unexpected read ${functionName}`);
       }
     },
@@ -27,6 +28,11 @@ function fakeClient(o: { allowance?: bigint; out?: bigint; spreadWad?: bigint } 
 }
 
 describe("planSwap", () => {
+  it("refuses a quote far from the pool's own price (a wrong RPC, or a trade too large)", async () => {
+    // selling 2 WETH for 2 wei of USDC
+    await expect(planSwap(fakeClient({ out: 2n }), dep, FROM, "sell", 2n * E18, { now: NOW })).rejects.toThrow(SwapParamError);
+  });
+
   it("approves exactly the amount when the allowance is short, then swaps with a slippage floor", async () => {
     const p = await planSwap(fakeClient({ allowance: 0n }), dep, FROM, "sell", 2n * E18, { now: NOW });
     expect(p.transactions).toHaveLength(2);

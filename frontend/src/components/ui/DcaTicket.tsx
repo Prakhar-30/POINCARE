@@ -237,7 +237,7 @@ export function DcaTicket({
                       <input id="dca-limit" name="dca-limit" value={limit} inputMode="decimal" autoComplete="off" spellCheck={false}
                         placeholder={autoLimit ? `${fmtNum(Number(autoLimit), 0)}…` : "USDC…"}
                         onChange={(e) => setLimit(cleanDecimal(e.target.value))} className="w-full num-input"
-                        style={{ background: "transparent", border: "none", fontSize: 14, fontWeight: 650, color: "var(--text)" }} />
+                        style={{ background: "transparent", border: "none", fontSize: 16, fontWeight: 650, color: "var(--text)" }} />
                     </div>
                     <div>
                       <div id="dca-slip-label" style={{ fontSize: 11, fontWeight: 600, color: "var(--muted)", marginBottom: 5 }}>Slippage per {one}</div>

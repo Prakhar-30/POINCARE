@@ -1,4 +1,6 @@
+import { randomUUID } from "node:crypto";
 import { readFile, rename, writeFile } from "node:fs/promises";
+import { safeErrorText } from "../errors.js";
 import { type AlertsConfig, type Destination, HELP, UsageError, describeDestination, parseConfig, rpcFailure } from "./config.js";
 import { deliver } from "./deliver.js";
 import { type Alert, type AlertPayload, type RegimeSnapshot, alertPayload, alertsBetween, currentAlerts, parseSnapshot, serializeSnapshot, toSnapshot } from "../alerts.js";
@@ -89,8 +91,9 @@ async function runOnce(cfg: AlertsConfig): Promise<number> {
   // A dry run saves nothing, so it never uses up a change before the real run sees it.
   const hold = failed.some((f) => f.retryable);
   if (cfg.statePath && !cfg.dryRun && !hold) {
-    const tmp = `${cfg.statePath}.tmp`;
-    await writeFile(tmp, serializeSnapshot(next, cfg.deployment.chainId));
+    // a fresh name opened exclusively: a planted symlink at a fixed .tmp path cannot redirect the write
+    const tmp = `${cfg.statePath}.${process.pid}.${randomUUID()}.tmp`;
+    await writeFile(tmp, serializeSnapshot(next, cfg.deployment.chainId), { flag: "wx", mode: 0o600 });
     await rename(tmp, cfg.statePath);
   }
   return failed.length ? 1 : 0;
@@ -178,7 +181,7 @@ export async function main(argv: string[], env: Record<string, string | undefine
     return cfg.once ? await runOnce(cfg) : await watch(cfg);
   } catch (e) {
     if (e instanceof PoolReadError) warn(`poincare-alerts: ${e.message}`);
-    else warn(`poincare-alerts failed: ${e instanceof Error ? `${e.name}: ${e.message.split("\n")[0]}` : String(e)}`);
+    else warn(`poincare-alerts failed: ${e instanceof Error ? `${e.name}: ${safeErrorText(e)}` : "unknown error"}`);
     return 1;
   }
 }

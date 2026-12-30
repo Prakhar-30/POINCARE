@@ -57,7 +57,7 @@ async function main() {
       const html = render(t.url);
       const out = path.join(DIST, t.file);
       fs.mkdirSync(path.dirname(out), { recursive: true });
-      fs.writeFileSync(out, withHead(template, t).replace('<div id="root"></div>', `<div id="root">${html}</div>`));
+      fs.writeFileSync(out, withHead(template, t).replace('<div id="root"></div>', () => `<div id="root">${html}</div>`));
       if (t.page) full.push(`# ${t.page.title}\n\n${t.page.lede}\n\n${toText(articleOf(html))}\n\nSource: ${SITE}${t.url}`);
     }
 
@@ -87,14 +87,14 @@ function withHead(template, { url, title, description }) {
   const t = esc(title);
   const canonical = `${SITE}${url}`;
   return template
-    .replace(/<title>[\s\S]*?<\/title>/, `<title>${t}</title>`)
-    .replace(/(<meta\s+name="description"\s+content=")[^"]*(")/, `$1${d}$2`)
-    .replace(/(<link rel="canonical" href=")[^"]*(")/, `$1${canonical}$2`)
-    .replace(/(<meta property="og:url" content=")[^"]*(")/, `$1${canonical}$2`)
-    .replace(/(<meta property="og:title" content=")[^"]*(")/, `$1${t}$2`)
-    .replace(/(<meta property="og:description" content=")[^"]*(")/, `$1${d}$2`)
-    .replace(/(<meta name="twitter:title" content=")[^"]*(")/, `$1${t}$2`)
-    .replace(/(<meta name="twitter:description" content=")[^"]*(")/, `$1${d}$2`);
+    .replace(/<title>[\s\S]*?<\/title>/, () => `<title>${t}</title>`)
+    .replace(/(<meta\s+name="description"\s+content=")[^"]*(")/, (_, a, b) => a + d + b)
+    .replace(/(<link rel="canonical" href=")[^"]*(")/, (_, a, b) => a + canonical + b)
+    .replace(/(<meta property="og:url" content=")[^"]*(")/, (_, a, b) => a + canonical + b)
+    .replace(/(<meta property="og:title" content=")[^"]*(")/, (_, a, b) => a + t + b)
+    .replace(/(<meta property="og:description" content=")[^"]*(")/, (_, a, b) => a + d + b)
+    .replace(/(<meta name="twitter:title" content=")[^"]*(")/, (_, a, b) => a + t + b)
+    .replace(/(<meta name="twitter:description" content=")[^"]*(")/, (_, a, b) => a + d + b);
 }
 
 /** The article body: what sits between the page header and the previous / next cards. */

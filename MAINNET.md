@@ -35,7 +35,7 @@ and PoincareDCA trade through the PoincareRouter the deploy script creates.
 2. **PoincareLens** on the hook.
 3. Pool initialized by the deployer (the only allowed initializer), then seeded with
    `SEED_USDC` / `SEED_WETH`: exact approvals, exact minimums. The deployer receives the seed LP
-   shares; they are locked for 10 blocks (about 20 s on Base) and can be moved after that.
+   shares; they are locked for 25 blocks (5 s on Base) and can be moved after that.
 4. **PoincareRouter** on the PoolManager.
 5. **PoincareDCA** on that Lens and router, minimum slice 1 USDC (6 decimals) and 0.0005 WETH;
    `KEEPER` allowlisted if given.
@@ -75,6 +75,7 @@ is not so.
 | `CONFIRM_MAINNET=1` | required | The script refuses to run on 8453 without it |
 | `DEPLOYER` | required | The broadcasting address (its key is given to forge, never to the script) |
 | `SAFE` | required | The Safe on Base: must have code and answer `getThreshold()`, must not be the deployer |
+| `SEED_PRICE_USDC` | required when seeding | Today's market price in whole USDC per WETH (e.g. `3412`); the seed ratio must be within 2% of it |
 | `SEED_USDC`, `SEED_WETH` | required | Seed amounts in base units (USDC 6 decimals: `300000000000` = 300,000 USDC). Their ratio must be 500–100,000 USDC per WETH, which catches a decimals slip |
 | `ALLOW_UNSEEDED=1` | optional | Deploy with no seed (the first depositor then sets the price) |
 | `PROTOCOL_RECIPIENT` | optional | Revenue recipient; default `SAFE` |
@@ -103,17 +104,52 @@ FOUNDRY_PROFILE=deploy forge script script/DeployPoincareBase.s.sol:DeployPoinca
 
 | # | Who | What |
 |---|---|---|
-| 4 | Deployer signs | Same command plus `--broadcast --slow` and the deployer's signer (`--ledger`, `--account`, or `--private-key` typed in, never committed). Writes `deployments/base.json`, `base-router.json`, `base-dca.json`, `base-governance.json` |
+| 4 | Deployer signs | Same command plus `--broadcast --slow` and the deployer's signer (`--ledger`, or `--account <name>` from a keystore made with `cast wallet import <name> --interactive`; never `--private-key`, which lands in shell history and `ps`). Writes `deployments/base.json`, `base-router.json`, `base-dca.json`, `base-governance.json` |
 | 5 | Anyone | Write the Safe batch: `NETWORK=base SAFE=0x... forge script script/SafeAcceptOwnershipBatch.s.sol` → `deployments/safe/base-dca-accept-ownership.json` |
 | 6 | Safe owners sign | Safe{Wallet} → Apps → Transaction Builder → drag in the file → check the target is the `poincareDCA` of `base-dca.json` and the call is `acceptOwnership()` → create batch → owners sign up to the threshold → execute |
 | 7 | Anyone | Check on Basescan: `PoincareDCA.owner()` is the Safe and `pendingOwner()` is zero |
 | 8 | Maintainer | Fill `frontend/src/config/contracts.ts` (`hook`, `lens`, `router`, `dca`, `launchFactory`, `deployBlock`) and the SDK's Base entry from the JSON files; set the API/keeper secrets (DCA.md, *Deploy*) |
-| 9 | Deployer (optional) | After 10 blocks, move the seed LP shares wherever they should live |
+| 9 | Deployer (optional) | After 25 blocks (5 s), move the seed LP shares wherever they should live |
+
+The JSON files are written during forge's simulation, before anything is sent, and an anvil fork of
+Base also reports chain 8453. `set-base-addresses.mjs` refuses them unless forge's broadcast record shows
+every transaction mined; still check each address on Basescan (or `cast code <addr> --rpc-url $BASE_RPC`)
+before step 8. Never `--broadcast` a rehearsal to a fork from this checkout.
+
+### If the run stops halfway
+
+Forge stops at the first failed or unsent transaction; what already landed stays. Never start a fresh
+run (new nonces, new addresses).
+
+1. Network or signer failure: re-run the same command with `--resume`. Until it finishes, the deployer
+   key may still own the hook or hold roles on its timelock.
+2. Can't resume: from the deployer, finish the handover by hand (`renounceRole` x3 on the timelock if it
+   already owns the hook), then run `check()`, which fails on any role the deployer kept.
+3. The seed reverted because someone deposited first: the pool is governed but priced by that deposit.
+   Swap it back to the market price through PoincareRouter (cheap against dust), then add the seed at the
+   pool's ratio with fresh minimums. Fix or delete `deployments/base*.json` before `set-base-addresses.mjs`.
 
 The hook and the factory need **no** Safe signature at handover: their timelocks accept ownership
 inside step 4. From then on any owner action on them (revenue split, recipient, quotes, guardian,
 unpause) is a timelock proposal by the Safe, executable after the delay; a pause is a direct Safe
 call (guardian).
+
+## Backend for Base (its own Supabase project)
+
+Mainnet and testnet share no database, key or function: Base gets a new Supabase project.
+
+1. Create the project, then SQL editor: run `frontend/supabase/baseline.sql`, then `cron.sql`.
+   `baseline.sql` refuses to run on a project that already has tables, and records `base` in
+   `public.network`.
+2. Testnet project, once: run `frontend/supabase/migration_011_network.sql` before deploying
+   functions from this commit. The indexer, keeper and report now check `public.network` against
+   `POINCARE_NETWORK` and write nothing on a mismatch (or when the row is missing).
+3. Function secrets on the Base project: `POINCARE_NETWORK=base`, its own `POINCARE_RPC_URL`,
+   `CRON_SECRET`, `KEEPER_PRIVATE_KEY` (a new keeper wallet, never the testnet one), `GEMINI_API_KEY`.
+4. Site build for Base: `VITE_NETWORK=base`, `VITE_SUPABASE_URL` and the publishable key of the
+   Base project. Add that project's `https://` and `wss://` origins to `connect-src` in
+   `frontend/vercel.json`: `pnpm build` runs `scripts/check-csp.mjs` and stops until you do.
+5. `frontend/scripts/test-schema.sh` builds both databases locally and checks they agree.
 
 ## Unichain Sepolia
 

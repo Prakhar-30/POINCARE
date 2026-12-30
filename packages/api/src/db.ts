@@ -3,6 +3,8 @@
 export type Db = {
   select<T>(table: string, query: string): Promise<T[]>;
   upsert(table: string, rows: object[], onConflict: string): Promise<void>;
+  /** Delete the rows a PostgREST filter matches (`hook=eq.x&block_number=gte.1`); never unfiltered. */
+  remove(table: string, filter: string): Promise<void>;
   rpc<T>(fn: string, args: object): Promise<T>;
 };
 
@@ -29,6 +31,10 @@ export function createDb(url: string, key: string, fetchFn: typeof fetch = fetch
           body: JSON.stringify(rows.slice(i, i + BATCH)),
         });
       }
+    },
+    async remove(table, filter) {
+      if (!filter.includes("=")) throw new Error("refusing an unfiltered delete");
+      await call(`${table}?${filter}`, { method: "DELETE", headers: { Prefer: "return=minimal" } });
     },
     rpc: (fn, args) => call(`rpc/${fn}`, { method: "POST", body: JSON.stringify(args) }),
   };

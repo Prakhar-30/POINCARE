@@ -1,16 +1,14 @@
-import { parseAbi } from "viem";
 import { useReadContract } from "wagmi";
 import { IS_MAINNET } from "@/config/contracts";
+import { ETH_USD_FEED as FEED, FEED_ABI, FEED_MAX_AGE as MAX_AGE } from "@/lib/marketCheck";
 
-/** Chainlink ETH / USD on Base (8 decimals). Only a sanity check on what is shown: the pool never reads it. */
-const FEED = "0x71041dddad3595F9CEd3DcCFBe3D1F4b0a16Bb70";
-const MAX_AGE = 3 * 3600; // seconds; the feed updates at least every 20 minutes
+/** Chainlink ETH / USD on Base: a sanity check on what is shown (the pool never reads it). */
 
 /** ETH's market price in USD, or null when unknown (testnet, or an old or missing answer). */
 export function useMarketPrice(): number | null {
   const { data } = useReadContract({
     address: FEED,
-    abi: parseAbi(["function latestRoundData() view returns (uint80, int256 answer, uint256, uint256 updatedAt, uint80)"]),
+    abi: FEED_ABI,
     functionName: "latestRoundData",
     query: { enabled: IS_MAINNET, refetchInterval: 30_000 },
   });

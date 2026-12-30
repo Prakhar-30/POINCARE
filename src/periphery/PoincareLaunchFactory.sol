@@ -155,7 +155,7 @@ contract PoincareLaunchFactory is Ownable2Step {
             code = bytes.concat(code, piece);
         }
         return
-            bytes.concat(code, abi.encode(poolManager, PoincareLaunchConfig.get(), key, address(this), address(this)));
+            bytes.concat(code, abi.encode(poolManager, PoincareLaunchConfig.forChain(block.chainid), key, address(this), address(this)));
     }
 
     // ------------------------------------------------------------------ admin

@@ -312,10 +312,13 @@ export function useDcaActions() {
   const closeOut = (kind: "cancel" | "refund", id: bigint) =>
     guarded(async () => {
       const dep = DCA_DEPLOYMENT!;
+      const flow = trackFlow(kind === "cancel" ? "dca_cancel" : "dca_refund");
       try {
         const receipt = await send(kind === "cancel" ? buildCancelTx(dep, id) : buildCloseExpiredTx(dep, id));
+        flow.confirmed();
         toast.success(kind === "cancel" ? "Plan cancelled" : "Plan refunded", "What was left is back in your wallet", `${EXPLORER}/tx/${receipt.transactionHash}`);
       } catch (e) {
+        flow.failed(e);
         toast.error(kind === "cancel" ? "Cancel failed" : "Refund failed", humanizeError(e));
       }
     });

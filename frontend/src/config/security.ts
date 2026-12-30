@@ -76,8 +76,8 @@ export const LATER_CHANGES_STATUS =
   "Each addition ships with its own unit, fuzz, invariant and attack-simulation tests, and went through further rounds of security review. Every finding from those rounds is fixed and reproduced in a regression test.";
 export const LATER_CHANGES: { title: string; body: string }[] = [
   {
-    title: "The trend spread winds down gradually",
-    body: "It now eases off over several blocks instead of switching off in one, so a single small counter-trade can no longer clear it for the next trade.",
+    title: "The trend fee winds down gradually",
+    body: "It now eases off over several seconds instead of switching off at once, so a single small counter-trade can no longer clear it for the next trade.",
   },
   {
     title: "A minimum fee in quiet markets",
@@ -85,7 +85,7 @@ export const LATER_CHANGES: { title: string; body: string }[] = [
   },
   {
     title: "A short lock on new deposits",
-    body: "New deposits stay in for about ten seconds (ten blocks) before they can be withdrawn or moved, so liquidity can no longer slip in front of a large swap and leave in the same block.",
+    body: "New deposits stay in for a few seconds before they can be withdrawn or moved, so liquidity can no longer slip in front of a large swap and leave in the same block.",
   },
   {
     title: "DCA fills wait out a moved price",

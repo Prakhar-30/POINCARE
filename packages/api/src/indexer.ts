@@ -115,9 +115,13 @@ export async function indexDca(opts: {
     const to = from + chunk - 1n < target ? from + chunk - 1n : target;
     // a rate-limited page ends the run; the pages before it are kept, so catching up always advances
     const page = await publicClient.getContractEvents({ address: dca, abi: dcaAbi, fromBlock: from, toBlock: to })
+      // the page's last block must exist, so a node ahead of the chain cannot move the cursor
+      .then(async (p) => { await publicClient.getBlock({ blockNumber: to }); return p; })
       .catch((e) => { if (from === fromBlock) throw e; });
     if (!page) break;
-    logs.push(...page);
+    const seen = new Set<string>();
+    logs.push(...page.filter((l) => l.address.toLowerCase() === dca.toLowerCase() && l.blockNumber >= from && l.blockNumber <= to && !l.removed
+      && !seen.has(`${l.transactionHash}:${l.logIndex}`) && !!seen.add(`${l.transactionHash}:${l.logIndex}`)));
     toBlock = to;
   }
 

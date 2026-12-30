@@ -56,7 +56,7 @@ export function useLaunchLiquidity(onDone?: () => void) {
    * `firstDeposit` means the caller showed these amounts as the starting price: if someone else
    * deposits first, this stops instead of adding at their price.
    */
-  async function deposit(p: { token: LaunchToken; quote: LaunchToken; amountToken: bigint; amountQuote: bigint; hook?: Address; firstDeposit: boolean }) {
+  async function deposit(p: { token: LaunchToken; quote: LaunchToken; amountToken: bigint; amountQuote: bigint; hook?: Address; firstDeposit: boolean; reviewed?: { token: bigint; quote: bigint } }) {
     const wallet = await getSigner();
     if (!wallet || !address || !pc) return;
     const [c0] = sortPair(p.token.address, p.quote.address);
@@ -70,6 +70,15 @@ export function useLaunchLiquidity(onDone?: () => void) {
     // The pool as it was when the visitor confirmed. Approvals take time; if the ratio moves meanwhile
     // the minimums below make the deposit revert instead of following it.
     const atConfirm = p.hook ? await pc.readContract({ address: p.hook, abi: HOOK_ABI, functionName: "reserves" }) : ([0n, 0n] as const);
+    // and it must still be where the visitor reviewed it: a pool pushed before the click would
+    // otherwise move the minimums with it (thin launch pools are cheap to push)
+    if (p.hook) {
+      if (!p.reviewed) throw new Error("No reviewed price for this pool. Review the deposit again.");
+      const [v0, v1] = c0 === p.token.address ? [p.reviewed.token, p.reviewed.quote] : [p.reviewed.quote, p.reviewed.token];
+      const [r0, r1] = atConfirm;
+      const gap = r0 * v1 > r1 * v0 ? r0 * v1 - r1 * v0 : r1 * v0 - r0 * v1;
+      if (gap * 10_000n > BigInt(DEFAULT_SWAP_SLIPPAGE_BPS) * r1 * v0) throw new Error("The pool's price moved since you reviewed this deposit. Check the new amounts and try again.");
+    }
 
     await run([
       ...(p.hook ? [] : [{ key: "open", label: "Open the pool" }]),
@@ -99,7 +108,7 @@ export function useLaunchLiquidity(onDone?: () => void) {
       const args = [{
         amount0Desired: a0, amount1Desired: a1,
         amount0Min: minOutFor(taken.amount0, DEFAULT_SWAP_SLIPPAGE_BPS), amount1Min: minOutFor(taken.amount1, DEFAULT_SWAP_SLIPPAGE_BPS),
-        deadline: txDeadline(), tickLower: 0, tickUpper: 0, userInputSalt: zeroHash,
+        deadline: await txDeadline(pc), tickLower: 0, tickUpper: 0, userInputSalt: zeroHash,
       }] as const;
       const value = c0 === NATIVE ? a0 : 0n; // the hook refunds what the ratio leaves unused
       return (await sendCall(pc, wallet, address, { address: hook, abi: HOOK_LP_ABI, functionName: "addLiquidity", args, value }, GAS.addLiquidity)).transactionHash;
@@ -120,7 +129,7 @@ export function useLaunchLiquidity(onDone?: () => void) {
       const args = [{
         liquidity: shares,
         amount0Min: minOutFor(out.amount0, DEFAULT_SWAP_SLIPPAGE_BPS), amount1Min: minOutFor(out.amount1, DEFAULT_SWAP_SLIPPAGE_BPS),
-        deadline: txDeadline(), tickLower: 0, tickUpper: 0, userInputSalt: zeroHash,
+        deadline: await txDeadline(pc), tickLower: 0, tickUpper: 0, userInputSalt: zeroHash,
       }] as const;
       return (await sendCall(pc, wallet, address, { address: hook, abi: HOOK_LP_ABI, functionName: "removeLiquidity", args }, GAS.removeLiquidity)).transactionHash;
     }, "Liquidity withdrawn", "launch_withdrawal");

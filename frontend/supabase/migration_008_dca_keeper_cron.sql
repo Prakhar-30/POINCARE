@@ -1,3 +1,4 @@
+-- SUPERSEDED by cron.sql (CRON_SECRET, header x-cron-secret, Vault cron_secret). Do not run.
 -- ============================================================================
 -- Migration 008 — run the DCA keeper every minute
 -- Run in the Supabase SQL editor AFTER:

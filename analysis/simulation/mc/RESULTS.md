@@ -4,6 +4,12 @@ Run on 2026-12-21 against commit 0345d21 (post-review audit fixes). No contract 
 Toolchain: forge 1.5.1-stable, solc 0.8.30. Design: [DESIGN.md](DESIGN.md) (weights, harness, invariants I1–I12, shapes S1–S15).
 Attack research used to add shapes: [ATTACK_RESEARCH_2026-12-21.md](ATTACK_RESEARCH_2026-12-21.md).
 
+## Base timing rerun (2026-12-30)
+
+All 24 families on the Base configuration (0.2 s blocks, 2 s detector interval, 25-block LP
+lock): 16,800 fuzz episodes plus 614,400 invariant handler calls, no hard invariant failed. See
+[BASE-TIMING.md](BASE-TIMING.md) section 3.
+
 ## Round 3: the full campaign on the final code (2026-12-23)
 
 Code: 60cb0c8 (run gate that lasts as long as the evidence). Forge 1.11.0, solc 0.8.30, fuzz seeds 1 to 4, twice the

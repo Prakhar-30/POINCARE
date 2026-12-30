@@ -22,7 +22,8 @@ function fakeClient(head: bigint, logsByRange: (from: bigint, to: bigint) => unk
     getBlockNumber: async () => head,
     getContractEvents: async ({ fromBlock, toBlock }: { fromBlock: bigint; toBlock: bigint }) => {
       ranges.push([fromBlock, toBlock]);
-      return logsByRange(fromBlock, toBlock);
+      // what a node returns: every log carries the contract that emitted it
+      return logsByRange(fromBlock, toBlock).map((l) => ({ address: DCA, ...(l as object) }));
     },
     readContract: async () => order,
     getBlock: async ({ blockNumber }: { blockNumber: bigint }) => ({ timestamp: 1_700_000_000n + blockNumber }),
@@ -58,6 +59,25 @@ describe("indexDca", () => {
     expect(r.fills[0]).toMatchObject({ order_id: 7, owner: OWNER.toLowerCase(), side: "buy", amount_in: "100", amount_out: "0.05", price: 2000, block_number: 9 });
     expect(r.fills[0].ts).toBe(new Date(1_700_000_009 * 1000).toISOString());
     expect(r.orders[0]).toMatchObject({ order_id: 7, status: "refunded", spent: "200", refunded: "200", created_block: 5, fills: 2 });
+  });
+
+  it("drops duplicated, removed and foreign logs from a misbehaving RPC", async () => {
+    const one = slice(9n, 7n, 100n * W, W / 20n);
+    const { client } = fakeClient(100n, (from) => (from === 0n
+      ? [one, one, { ...slice(10n, 7n, W, W), removed: true }, { ...slice(11n, 7n, 1n, 10n ** 30n), address: "0x000000000000000000000000000000000000e111" }]
+      : []));
+    const r = await indexDca({ publicClient: client, deployment: dep, fromBlock: 0n });
+    expect(r.fills.map((f) => f.block_number)).toEqual([9]);
+  });
+
+  it("does not count a page whose last block the node cannot show", async () => {
+    const { client } = fakeClient(5_000n, () => []);
+    (client as unknown as { getBlock: unknown }).getBlock = async ({ blockNumber }: { blockNumber: bigint }) => {
+      if (blockNumber > 1_999n) throw new Error("block not found");
+      return { timestamp: 1_700_000_000n + blockNumber };
+    };
+    const r = await indexDca({ publicClient: client, deployment: dep, fromBlock: 0n });
+    expect(r.toBlock).toBe(1_999n);
   });
 
   it("stores the same token units from a Base-shaped pool (WETH first, 6-decimal USDC)", async () => {

@@ -2388,6 +2388,10 @@ declare function sendTx(wallet: WalletClient, client: PublicClient, tx: TxReques
     account?: Account | Address;
     chain?: Chain;
     timeoutMs?: number;
+    fees?: {
+        maxFeePerGas: bigint;
+        maxPriorityFeePerGas: bigint;
+    };
 }): Promise<TransactionReceipt>;
 /** The order id from a createOrder receipt. */
 declare function orderIdFromReceipt(dep: PoincareDeployment, receipt: TransactionReceipt): bigint;

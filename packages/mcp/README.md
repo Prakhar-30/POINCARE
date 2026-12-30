@@ -33,6 +33,7 @@ claude mcp add poincare -- npx -y @poincaretrade/mcp@0.2.0
 | `POINCARE_PRIVATE_KEY` | Optional. With it, tools called with `send: true` broadcast from this key, and owner-only tools refuse orders it does not own. Use a dedicated key holding only what you are happy to delegate |
 | `POINCARE_ALLOW_MAINNET_SEND=1` | Needed as well before a key can send on Base |
 | `POINCARE_MAX_ORDER_USDC` | Needed as well on Base: the largest order the server may open, in USDC |
+| `POINCARE_MAX_ORDER_WETH` | Needed as well on Base: the largest sell in WETH, checked without trusting the RPC's price |
 
 ## Tools
 

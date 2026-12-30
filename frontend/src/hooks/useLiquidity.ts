@@ -13,7 +13,7 @@ import { humanizeError } from "@/lib/errors";
 import { useStepper } from "@/hooks/useStepper";
 import { useToast } from "@/components/ui/Toast";
 import { fmtNum } from "@/lib/format";
-import { DEFAULT_SWAP_SLIPPAGE_BPS, depositTaken, minOutFor, toPair, withdrawalOut } from "@/lib/poincare-sdk";
+import { DEFAULT_SWAP_SLIPPAGE_BPS, depositTaken, fromPair, minOutFor, toPair, usdcPerWeth, withdrawalOut } from "@/lib/poincare-sdk";
 
 export type LiquidityStatus = "idle" | "busy" | "success" | "error";
 
@@ -52,7 +52,7 @@ export function useLiquidity(onDone?: () => void, hookAddress: string = CONTRACT
 
   const add = once(runAdd);
   const remove = once(runRemove);
-  async function runAdd(params: { usdc: string; weth: string; valueUsdc: number }) {
+  async function runAdd(params: { usdc: string; weth: string; valueUsdc: number; reviewedPrice: number }) {
     if (!address || !publicClient) return;
     const wallet = await getSigner();
     if (!wallet) return;
@@ -67,6 +67,12 @@ export function useLiquidity(onDone?: () => void, hookAddress: string = CONTRACT
       // 0.5%), never zero and never from a later read: approvals take time, and a pool pushed off its
       // price meanwhile must make the deposit revert, not move the minimums with it.
       const { r0, r1 } = await readPool();
+      // minimums are 0.5% under what the pool takes now, so the pool must also still be where the
+      // visitor reviewed it: a pool pushed before the click would otherwise move the minimums with it
+      const now = usdcPerWeth(CONTRACTS, fromPair(CONTRACTS, [r0, r1]));
+      if (!(params.reviewedPrice > 0) || Math.abs(now / params.reviewedPrice - 1) > DEFAULT_SWAP_SLIPPAGE_BPS / 10_000) {
+        throw new Error("The pool's price moved since you reviewed this deposit. Check the new amounts and try again.");
+      }
       const taken = depositTaken(r0, r1, a0, a1);
       if (taken.amount0 === 0n || taken.amount1 === 0n) throw new Error("Amount too small for the pool's ratio.");
       const legs = [{ sym: "USDC", token: CONTRACTS.usdc, need: usdc }, { sym: "WETH", token: CONTRACTS.weth, need: weth }] as const;
@@ -89,7 +95,7 @@ export function useLiquidity(onDone?: () => void, hookAddress: string = CONTRACT
         args: [{
           amount0Desired: a0, amount1Desired: a1,
           amount0Min: minOutFor(taken.amount0, DEFAULT_SWAP_SLIPPAGE_BPS), amount1Min: minOutFor(taken.amount1, DEFAULT_SWAP_SLIPPAGE_BPS),
-          deadline: txDeadline(), tickLower: 0, tickUpper: 0, userInputSalt: zeroHash,
+          deadline: await txDeadline(publicClient), tickLower: 0, tickUpper: 0, userInputSalt: zeroHash,
         }],
       }, GAS.addLiquidity);
       flow.confirmed();
@@ -117,7 +123,7 @@ export function useLiquidity(onDone?: () => void, hookAddress: string = CONTRACT
         args: [{
           liquidity: params.shares,
           amount0Min: minOutFor(out.amount0, DEFAULT_SWAP_SLIPPAGE_BPS), amount1Min: minOutFor(out.amount1, DEFAULT_SWAP_SLIPPAGE_BPS),
-          deadline: txDeadline(), tickLower: 0, tickUpper: 0, userInputSalt: zeroHash,
+          deadline: await txDeadline(publicClient), tickLower: 0, tickUpper: 0, userInputSalt: zeroHash,
         }],
       }, GAS.removeLiquidity);
       flow.confirmed();

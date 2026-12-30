@@ -72,7 +72,8 @@ export const GAS = {
 } as const;
 
 /** Unix time after which a transaction must no longer execute: ten minutes from now. */
-export const txDeadline = () => BigInt(Math.floor(Date.now() / 1000) + 600);
+/** Ten minutes after the chain's latest block, not the device clock (which can be days off). */
+export const txDeadline = async (pc: PublicClient) => (await pc.getBlock({ blockTag: "latest" })).timestamp + 600n;
 
 /**
  * The account's next nonce from the node, passed explicitly to every write: MetaMask's own nonce

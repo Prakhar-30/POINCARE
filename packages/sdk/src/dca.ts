@@ -1,3 +1,4 @@
+import { safeErrorText } from "./errors.js";
 import { getAddress, type Address } from "viem";
 import { type PoolTokens, type Side, inputLeg, parseLeg, sideToZeroForOne, unitsOf, zeroForOneToSide } from "./pool.js";
 import { BPS, WAD, decimalToWad, fromWad, wadToDecimal } from "./units.js";
@@ -482,7 +483,7 @@ export async function planSliceQuoted(
     out = await quoteOut(first.amountIn);
   } catch (e) {
     // A failed quote (e.g. a slice larger than the pool can fill) must not sink the whole plan.
-    return { ...first, quoteError: e instanceof Error ? e.message.split("\n")[0].slice(0, 200) : String(e) };
+    return { ...first, quoteError: safeErrorText(e) };
   }
   return planSlice(o, { ...ctx, quoteOut: out });
 }

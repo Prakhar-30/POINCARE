@@ -56,7 +56,10 @@ contract McN8PauseRaceTest is McNBase {
         _add(user, r0 * fU / 1e4 + 1, r1 * fU / 1e4 + 1);
         uint256 oid = type(uint256).max;
         if (address(dca) != address(0)) oid = _openOrder();
-        for (uint256 i; i < 15; ++i) {
+        // warm up past the LP lock (25 blocks on Base), so an exit while paused is never refused
+        // for the lock rather than the pause
+        uint256 warm = hook.lpLockBlocks() + 1 > 15 ? hook.lpLockBlocks() + 1 : 15;
+        for (uint256 i; i < warm; ++i) {
             _next(1);
             _world(true);
         }

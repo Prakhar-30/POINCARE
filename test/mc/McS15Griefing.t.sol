@@ -514,7 +514,7 @@ contract McS15GriefingTest is McBase {
             b.blk.setBlacklisted(dca.getOrder(b.ids[i]).recipient, true);
         }
         for (uint256 s; s < b.slices; ++s) {
-            if (s > 0) _next((60 + BT - 1) / BT);
+            if (s > 0) _next(_blocksFor(60));
             _keeperRound(b, r);
         }
         // every clean order filled completely; blacklisted owners get a full refund on cancel

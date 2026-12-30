@@ -239,7 +239,7 @@ export async function sendTx(
   wallet: WalletClient,
   client: PublicClient,
   tx: TxRequest,
-  opts: { account?: Account | Address; chain?: Chain; timeoutMs?: number } = {},
+  opts: { account?: Account | Address; chain?: Chain; timeoutMs?: number; fees?: { maxFeePerGas: bigint; maxPriorityFeePerGas: bigint } } = {},
 ): Promise<TransactionReceipt> {
   const account = opts.account ?? wallet.account;
   if (!account) throw new Error("the wallet client has no account");
@@ -252,8 +252,12 @@ export async function sendTx(
     data: tx.data,
     value: tx.value,
     gas: tx.gas,
+    ...opts.fees, // explicit caps: the wallet never re-estimates fees at send time
   });
-  const receipt = await client.waitForTransactionReceipt({ hash, timeout: opts.timeoutMs });
+  let replaced: string | undefined;
+  // a sped-up copy is the same transaction; a cancelled or different one is not ours
+  const receipt = await client.waitForTransactionReceipt({ hash, timeout: opts.timeoutMs, onReplaced: (r) => { if (r.reason !== "repriced") replaced = r.reason; } });
+  if (replaced) throw new Error(`transaction ${hash} was ${replaced}`);
   if (receipt.status !== "success") throw new TxRevertedError(hash);
   return receipt;
 }

@@ -38,10 +38,14 @@ export type Signer = {
   send: (tx: TxRequest) => Promise<TransactionReceipt>;
   /** Largest order this key may open or re-plan, in USDC value. */
   maxOrderUsdc?: number;
+  /** Largest sell in WETH, checked without any price read. */
+  maxOrderWeth?: number;
 };
 
 /** The most an order sent from the configured key may give up per fill (spread or slippage). */
 const MAX_SENT_BPS = 1_000;
+/** The furthest an explicit limit on a sent order may sit from the current price (fraction). */
+const MAX_LIMIT_DISTANCE = 0.25;
 const CONFIRM_TTL_SEC = 600;
 
 export type ServerOptions = {
@@ -174,8 +178,15 @@ export function createServer(opts: ServerOptions): McpServer {
     if (o.recipient && getAddress(o.recipient) !== getAddress(signer.address)) throw new Error("send=true only pays the configured key's own address: leave `recipient` out, or sign the unsigned transactions yourself");
     if (o.limitPrice === "none") throw new Error("send=true needs a price limit: omit limitPrice for the default, or set one");
     if ((o.maxSpreadBps ?? 0) > MAX_SENT_BPS || (o.maxSlippageBps ?? 0) > MAX_SENT_BPS) throw new Error(`send=true allows at most ${MAX_SENT_BPS} bps of spread and slippage`);
-    if (signer.maxOrderUsdc === undefined) return;
     const units = Number(typeof o.budget === "bigint" ? formatLeg(dep, inputLeg(o.side), o.budget) : o.budget);
+    if (o.side === "sell" && signer.maxOrderWeth !== undefined && !(units <= signer.maxOrderWeth)) throw new Error(`this order sells ${units} WETH, over the ${signer.maxOrderWeth} WETH cap set in POINCARE_MAX_ORDER_WETH`);
+    if (o.limitPrice !== undefined) {
+      // a limit far from the market is no limit: 1e-18 USDC per WETH would let a sell fill at any price
+      const mid = (await poincare.regime()).price, lim = Number(o.limitPrice);
+      const off = o.side === "buy" ? lim / mid - 1 : 1 - lim / mid;
+      if (!(off <= MAX_LIMIT_DISTANCE)) throw new Error(`send=true needs a limit within ${MAX_LIMIT_DISTANCE * 100}% of the current price (${mid.toFixed(2)} USDC per WETH)`);
+    }
+    if (signer.maxOrderUsdc === undefined) return;
     const usdc = o.side === "buy" ? units : units * (await poincare.regime()).price;
     if (!(usdc <= signer.maxOrderUsdc)) throw new Error(`this order is worth about ${usdc.toFixed(2)} USDC, over the ${signer.maxOrderUsdc} USDC cap set in POINCARE_MAX_ORDER_USDC`);
   };

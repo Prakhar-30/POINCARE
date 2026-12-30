@@ -17,7 +17,7 @@ import {IERC20Metadata} from "@openzeppelin/contracts/token/ERC20/extensions/IER
 import {BaseCustomAccounting} from "@openzeppelin/uniswap-hooks/src/base/BaseCustomAccounting.sol";
 import {IUniswapV4Router04} from "hookmate/interfaces/router/IUniswapV4Router04.sol";
 
-import {PoincareHook} from "../src/PoincareHook.sol";
+import {PoincareHook, PoincareConfig} from "../src/PoincareHook.sol";
 import {PoincareLens} from "../src/PoincareLens.sol";
 import {PoincareRouter} from "../src/periphery/PoincareRouter.sol";
 import {PoincareDCA} from "../src/periphery/PoincareDCA.sol";
@@ -83,6 +83,33 @@ contract DeployPoincareBase is PoincareHookDeployer, PoincareLaunchFactoryDeploy
     ///      6-decimal token are off by 1e12), not a stale price.
     uint256 internal constant MIN_SEED_PRICE = 500;
     uint256 internal constant MAX_SEED_PRICE = 100_000;
+
+    // Base timing (2026-12). Base makes a block every 0.2 s; the detector's per-sample
+    // parameters were calibrated on 1 s blocks, so sampling every block on Base reads one trend
+    // as five samples of a fifth of the move and the pool almost never leans. Swept in
+    // test/mc/McBaseTiming.t.sol over 150 paths of 600 s each (analysis/simulation/mc/T1.csv,
+    // analysis/simulation/mc/BASE-TIMING.md) and against JIT in S6 at 0.2 s blocks
+    // (analysis/simulation/mc/base200ms/):
+    //   SAMPLE_INTERVAL 2 s  statistics advance at most once per 2 s (block-open mid still
+    //                        recorded each block). Every block or every 1 s, the pool leaned
+    //                        into 0.1% / 4.9% of trend flow; 2 s with the slack below, 34%.
+    //   K 1.4e-3             the slack scaled by ~sqrt(2) with the interval. Unscaled, 2 s
+    //                        leaned into 57% of trend flow but also into 25% of flat-market
+    //                        flow; scaled, 7%. Longer intervals with the same false-alarm
+    //                        rate captured less (3 s: 31%, 5 s: 27%).
+    //   LP_LOCK 25 blocks    5 s on Base, the 5 s band at which the swept JIT attacker was
+    //                        profitable in the fewest episodes (37%; 47% at 10 blocks = 2 s).
+    uint256 internal constant BASE_SAMPLE_INTERVAL = 2;
+    int256 internal constant BASE_K = 14e14;
+    uint256 internal constant BASE_LP_LOCK_BLOCKS = 25;
+
+    /// @dev The Unichain configuration with Base's timing. Everything else stays as deployed.
+    function _config() internal pure override returns (PoincareConfig memory cfg) {
+        cfg = super._config();
+        cfg.sampleInterval = BASE_SAMPLE_INTERVAL;
+        cfg.k = BASE_K;
+        cfg.lpLockBlocks = BASE_LP_LOCK_BLOCKS;
+    }
 
     struct Params {
         address deployer;
@@ -155,6 +182,12 @@ contract DeployPoincareBase is PoincareHookDeployer, PoincareLaunchFactoryDeploy
         p.seedWeth = vm.envOr("SEED_WETH", uint256(0));
         if (p.seedUsdc == 0 && p.seedWeth == 0) {
             require(vm.envOr("ALLOW_UNSEEDED", uint256(0)) == 1, "SEED_USDC and SEED_WETH are required");
+        } else if (p.seedWeth > 0) {
+            // the 500..100000 band only catches a decimals slip: pin today's market price as well,
+            // since a seed 2x off hands half its value to the first arbitrageur
+            uint256 expected = vm.envUint("SEED_PRICE_USDC"); // whole USDC per WETH, e.g. 3412
+            uint256 price = p.seedUsdc * 1e12 / p.seedWeth;
+            require(price * 100 >= expected * 98 && price * 100 <= expected * 102, "seed ratio more than 2% from SEED_PRICE_USDC");
         }
 
         p.minSliceUsdc = vm.envOr("MIN_SLICE_USDC", 10 ** IERC20Metadata(BaseAddresses.USDC).decimals());

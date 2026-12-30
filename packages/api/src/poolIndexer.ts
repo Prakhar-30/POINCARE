@@ -58,9 +58,16 @@ export async function indexPool(opts: {
 
   const readPage = async (from: bigint, to: bigint) => {
     const all = await client.getLogs({ address: dep.hook, events: [...events, detectorSample], fromBlock: from, toBlock: to, strict: true });
-    // re-check what the RPC was asked for: only this hook, only this pool, only this range
-    const logs = all.filter((l) => l.address.toLowerCase() === dep.hook.toLowerCase() && l.blockNumber >= from && l.blockNumber <= to
-      && (!("poolId" in l.args) || l.args.poolId === poolId));
+    // a page counts as read only if its last block exists: a node ahead of the chain cannot move the cursor
+    await client.getBlock({ blockNumber: to });
+    // re-check what the RPC was asked for: only this hook, only this pool, only this range, each log
+    // once and in chain order (a duplicated log would make the batch insert fail on every run)
+    const seen = new Set<string>();
+    const logs = all
+      .filter((l) => l.address.toLowerCase() === dep.hook.toLowerCase() && l.blockNumber >= from && l.blockNumber <= to
+        && (!("poolId" in l.args) || l.args.poolId === poolId) && !l.removed
+        && !seen.has(`${l.transactionHash}:${l.logIndex}`) && !!seen.add(`${l.transactionHash}:${l.logIndex}`))
+      .sort((a, b) => Number(a.blockNumber - b.blockNumber) || a.logIndex - b.logIndex);
     const moves = logs.filter((l) => l.eventName === "HookSwap" || l.eventName === "HookModifyLiquidity");
     const swapTxs = new Set(moves.filter((l) => l.eventName === "HookSwap").map((l) => l.transactionHash));
     const samples = logs.filter((l) => l.eventName === "DetectorSample");
@@ -72,6 +79,17 @@ export async function indexPool(opts: {
   };
 
   const hook = dep.hook.toLowerCase();
+  // the regime in force since the last sample: a hook built with a sample interval (Base) samples
+  // once per interval, and every swap in between pays the spread that sample set
+  let carry: { kappa: number; trend: string } | undefined;
+  const regimeBefore = async (block: bigint) => {
+    const at = { address: dep.hook, abi: hookAbi, blockNumber: block } as const;
+    const [k, t] = await Promise.all([
+      client.readContract({ ...at, functionName: "kappa" }) as Promise<bigint>,
+      client.readContract({ ...at, functionName: "trend" }) as Promise<number>,
+    ]);
+    return { kappa: fromWad(k), trend: marketTrend(dep, Number(t)) };
+  };
   const units = (leg: "usdc" | "weth", v: bigint) => Math.abs(Number(formatUnits(v, dep.decimals[leg])));
 
   for (let page = 0, from = fromBlock; from <= head && page < (opts.maxChunks ?? 10) && run.swaps.length + run.lpEvents.length + run.samples.length < MAX_ROWS; page++, from += chunk) {
@@ -81,7 +99,8 @@ export async function indexPool(opts: {
     if (!read) break;
     const { logs, moves, samples, times, senders } = read;
 
-    // one sample opens each block that trades; every swap in the block is charged by it
+    // one sample opens each block whose statistics move; every swap from it until the next sample
+    // is charged by it
     const atBlock = new Map<bigint, { kappa: number; trend: string }>();
     for (const l of samples) {
       const a = l.args as unknown as Record<"priceWad" | "r" | "sPos" | "sNeg" | "dWad" | "sigmaWad" | "kappaWad" | "feeWad", bigint> & { trend: number };
@@ -102,6 +121,18 @@ export async function indexPool(opts: {
         .filter((m) => m.tx === tx && (add ? m.from === zeroAddress && m.to.toLowerCase() !== LOCKED : m.to === zeroAddress))
         .sort((x, y) => Math.abs(x.at - at) - Math.abs(y.at - at))[0];
 
+    const firstSample = samples.length ? samples[0].blockNumber : undefined;
+    if (!carry && moves.some((l) => l.eventName === "HookSwap" && (firstSample === undefined || l.blockNumber < firstSample))) {
+      carry = await regimeBefore(from - 1n);
+    }
+    // the latest sample at or before a block, walked in chain order
+    const sampleBlocks = [...atBlock.keys()];
+    let next = 0;
+    const regimeAt = (block: bigint) => {
+      while (next < sampleBlocks.length && sampleBlocks[next] <= block) carry = atBlock.get(sampleBlocks[next++]);
+      return carry ?? { kappa: 0, trend: "none" };
+    };
+
     for (const l of moves) {
       const { amount0, amount1 } = l.args as { amount0: bigint; amount1: bigint };
       const legs = fromPair(dep, [amount0, amount1]);
@@ -109,7 +140,7 @@ export async function indexPool(opts: {
       const common = { tx_hash: l.transactionHash.toLowerCase(), log_index: l.logIndex, block_number: Number(l.blockNumber), ts: times.get(l.blockNumber)!, hook };
       if (l.eventName === "HookSwap") {
         const buy = legs.usdc > 0n; // positive = paid in
-        const { kappa, trend } = atBlock.get(l.blockNumber) ?? { kappa: 0, trend: "none" };
+        const { kappa, trend } = regimeAt(l.blockNumber);
         const withTrend = kappa > 0 && trend === (buy ? "up" : "down");
         run.swaps.push({
           ...common, trader: senders.get(l.transactionHash)!, zero_for_one: sideToZeroForOne(dep, buy ? "buy" : "sell"), side: buy ? "buy_weth" : "sell_weth",
@@ -126,6 +157,7 @@ export async function indexPool(opts: {
         });
       }
     }
+    regimeAt(to); // the page's last sample carries into the next page
     run.toBlock = to;
   }
   return run;
