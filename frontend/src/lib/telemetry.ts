@@ -96,12 +96,20 @@ export function scrub(v: unknown): unknown {
 
 type Flow = "swap" | "deposit" | "withdrawal" | "dca_plan" | "launch_deposit" | "launch_withdrawal";
 
-/** A transaction flow as `<flow>_submitted`, then `<flow>_confirmed` or `<flow>_failed`, so each has its own funnel. */
+/**
+ * A transaction flow as `<flow>_submitted`, then `<flow>_confirmed` or `<flow>_failed`, so each has its
+ * own funnel. The outcome is also sent as `transaction_confirmed` or `transaction_failed`, for figures
+ * across every flow, such as a visitor's first transaction of any kind.
+ */
 export function trackFlow(flow: Flow, props?: Props) {
   track(`${flow}_submitted`, props);
+  const outcome = (state: "confirmed" | "failed", p?: Props) => {
+    track(`${flow}_${state}`, p);
+    track(`transaction_${state}`, { ...p, flow });
+  };
   return {
-    confirmed: () => track(`${flow}_confirmed`, props),
-    failed: (e: unknown) => track(`${flow}_failed`, { ...props, reason: errorKind(e) }),
+    confirmed: () => outcome("confirmed", props),
+    failed: (e: unknown) => outcome("failed", { ...props, reason: errorKind(e) }),
   };
 }
 
