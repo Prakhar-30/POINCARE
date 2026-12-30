@@ -30,6 +30,8 @@ export type PoolState = {
   /** v3 protocol cut, as fractions of the fee and of the spread. null on older hooks. */
   protocolShare: { fee: number; spread: number } | null;
   loading: boolean;
+  /** False until reserves and fees have been read, so a figure is never shown as zero when it is unknown. */
+  known: boolean;
 };
 
 /** Live read of the deployed PoincareHook on Base. Polls every block-ish.
@@ -85,5 +87,6 @@ export function usePoolState(): PoolState {
     paused: data?.[10]?.result === true,
     protocolShare: feeShare === undefined || spreadShare === undefined ? null : { fee: feeShare / 10_000, spread: spreadShare / 10_000 },
     loading: isLoading,
+    known: reserves !== undefined && (previewBuy !== undefined || data?.[9]?.result !== undefined),
   };
 }

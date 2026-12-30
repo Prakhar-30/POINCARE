@@ -1,9 +1,8 @@
 import { useEffect, useState } from "react";
-import { useSearchParams } from "react-router-dom";
 import { useAccount } from "wagmi";
 import { usePoolState } from "@/hooks/usePoolState";
 import { useBalances } from "@/hooks/useBalances";
-import { useParam } from "@/hooks/useParam";
+import { useParam, useUrlParams } from "@/hooks/useParam";
 import { DcaOrders } from "@/components/ui/DcaOrders";
 import { DcaTicket, type DcaPrefill } from "@/components/ui/DcaTicket";
 import { MarketView, type MarketPanel } from "@/components/ui/MarketView";
@@ -21,26 +20,19 @@ import type { Side } from "@/lib/poincare-sdk";
 const AMOUNT_RE = /^\d*\.?\d*$/;
 
 function useTradeParams() {
-  const [params, setParams] = useSearchParams();
+  const [params, write] = useUrlParams();
   const side: Side = params.get("side") === "sell" ? "sell" : "buy";
   const fromUrl = params.get("amt") ?? "";
   const [amt, setAmt] = useState(AMOUNT_RE.test(fromUrl) ? fromUrl : "");
-  const write = (key: string, v: string) =>
-    setParams((prev) => {
-      const next = new URLSearchParams(prev);
-      if (v) next.set(key, v);
-      else next.delete(key);
-      return next;
-    }, { replace: true });
 
   // after a pause, not per keystroke
   useEffect(() => {
-    const t = setTimeout(() => write("amt", amt), 400);
+    const t = setTimeout(() => write({ amt }), 400);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [amt]);
 
-  return { side, setSide: (v: Side) => write("side", v === "sell" ? v : ""), amt, setAmt };
+  return { side, setSide: (v: Side) => write({ side: v === "sell" ? v : "" }), amt, setAmt };
 }
 
 export function Trade() {

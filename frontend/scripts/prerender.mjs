@@ -24,14 +24,13 @@ async function main() {
   const { createServer } = await import("vite");
   const React = (await import("react")).default;
   const { renderToStaticMarkup } = await import("react-dom/server");
-  const { StaticRouter } = await import("react-router-dom/server.js");
-  const { Routes, Route } = await import("react-router-dom");
 
   // the few browser globals the modules touch while loading and rendering
   globalThis.localStorage ??= { getItem: () => null, setItem: () => {}, removeItem: () => {} };
 
-  const vite = await createServer({ root: ROOT, server: { middlewareMode: true }, appType: "custom", logLevel: "error" });
+  const vite = await createServer({ root: ROOT, server: { middlewareMode: true }, appType: "custom", logLevel: "error", ssr: { noExternal: ["react-router", "react-router-dom"], resolve: { conditions: ["module-sync", "module", "node", "development|production"] } } }); // the router's ES module build, one copy for page and prerender
   try {
+    const { StaticRouter, Routes, Route } = await vite.ssrLoadModule("react-router-dom");
     const { Docs } = await vite.ssrLoadModule("/src/pages/Docs.tsx");
     const { PAGES, GROUPS } = await vite.ssrLoadModule("/src/pages/devdocs/pages.tsx");
     const { ThemeProvider } = await vite.ssrLoadModule("/src/providers/ThemeProvider.tsx");

@@ -331,7 +331,7 @@ function Review({
           <Row label="Done by">{when(plan.deadline)}</Row>
           <Row label="If there is a trend fee">{PROTECTION_TEXT[protection].title}</Row>
           <Row label={side === "buy" ? "Never pay more than" : "Never sell for less than"}>{limit && Number(limit) > 0 ? `${fmtNum(Number(limit), 0)} USDC per WETH` : "No limit"}</Row>
-          <Row label={`Fee per ${one}`}>{fmtPct(s.fee)} {protection === "always" ? " + a trend fee up to 1%" : ""}</Row>
+          <Row label={`Fee per ${one}`}>{s.known ? fmtPct(s.fee) : "—"} {protection === "always" ? " + a trend fee up to 1%" : ""}</Row>
           <Row label={paysSpread ? `≈ ${getSym} at today's price and trend fee` : `≈ ${getSym} at today's price`}>{estOut > 0 ? `${fmtNum(estOut, dp(getSym))} ${getSym}` : "—"}</Row>
         </dl>
 

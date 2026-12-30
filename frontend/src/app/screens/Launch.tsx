@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useUrlParams } from "@/hooks/useParam";
 import { useAccount } from "wagmi";
 import { formatUnits, parseUnits, type Address as Addr } from "viem";
 import { CHAIN_NAME, EXPLORER, hasLaunchFactory } from "@/config/contracts";
@@ -43,7 +43,7 @@ const same = (a?: string, b?: string) => !!a && !!b && a.toLowerCase() === b.toL
 
 export function Launch() {
   const data = useLaunchPools();
-  const [params, setParams] = useSearchParams();
+  const [params, write] = useUrlParams();
   const [mode, setMode] = useState<"add" | "remove">("add");
 
   // A link naming a token that is not listed must say so, never open on another token in its place.
@@ -51,13 +51,7 @@ export function Launch() {
   const listed = data.tokens.find((t) => same(t.address, asked));
   const token = asked ? listed : data.tokens[0];
   const quote = data.quotes.find((q) => same(q.address, params.get("quote") ?? undefined)) ?? data.quotes[0];
-  const pick = (t?: Addr, q?: Addr) =>
-    setParams((prev) => {
-      const next = new URLSearchParams(prev);
-      if (t) next.set("token", t);
-      if (q) next.set("quote", q);
-      return next;
-    }, { replace: true });
+  const pick = (t?: Addr, q?: Addr) => write({ ...(t && { token: t }), ...(q && { quote: q }) });
 
   const lp = useLaunchLiquidity(data.refetch);
 

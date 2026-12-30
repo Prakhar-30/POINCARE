@@ -54,6 +54,7 @@ export function SwapTicket({ s, side, setSide, amt, setAmt, onOverTime }: {
   const spread = buying ? s.spreadBuy : s.spreadSell;
   const have = buying ? bal.usdc : bal.weth;
   const amount = Number(amt) || 0;
+  const fee = s.known ? fmtPct(s.fee + spread) : "—";
   const usd = amount * (buying ? 1 : s.price);
   const slippageBps = BigInt(Math.round(slip * 100));
   const minOutWei = q.outWei === null ? 0n : (q.outWei * (10_000n - slippageBps)) / 10_000n;
@@ -122,7 +123,7 @@ export function SwapTicket({ s, side, setSide, amt, setAmt, onOverTime }: {
         ]}
         rows={[
           { label: "Price", value: q.execPrice > 0 ? `1 WETH = ${fmtNum(q.execPrice, 2)} USDC` : "—" },
-          { label: "Fees", value: fmtPct(s.fee + spread), tone: spread > 0 ? "warn" : undefined },
+          { label: "Fees", value: fee, tone: spread > 0 ? "warn" : undefined },
         ]}
         note={`If you would get less than ${atLeast}, the swap cancels itself and you only pay the network fee.`}
         confirmLabel={`Confirm ${verb.toLowerCase()}`} confirmDisabled={disabled} onConfirm={() => void onConfirm()} onClose={() => setReviewOpen(false)}
@@ -140,7 +141,7 @@ export function SwapTicket({ s, side, setSide, amt, setAmt, onOverTime }: {
         </div>
         <span className="sr-only" aria-live="polite">{spoken && `You receive about ${spoken} ${outSym}`}</span>
 
-        <TrendFeeNote side={side} spread={spread} onOverTime={onOverTime} />
+        <TrendFeeNote side={side} spread={spread} known={s.known} loading={s.loading} onOverTime={onOverTime} />
         {costly && !short && (
           <label className="consent">
             <input type="checkbox" checked={accepted} onChange={(e) => setAccepted(e.target.checked)} />
@@ -162,10 +163,10 @@ export function SwapTicket({ s, side, setSide, amt, setAmt, onOverTime }: {
             </button>
           )}
 
-        <Disclosure label="Details" value={`Fee ${fmtPct(s.fee + spread)}`}>
+        <Disclosure label="Details" value={`Fee ${fee}`}>
           <Facts>
-            <Fact label="Base fee">{fmtPct(s.fee)}</Fact>
-            <Fact label="Trend fee" tone={spread > 0 ? "warn" : undefined}>{spread > 0 ? fmtPct(spread) : "None"}</Fact>
+            <Fact label="Base fee">{s.known ? fmtPct(s.fee) : "—"}</Fact>
+            <Fact label="Trend fee" tone={spread > 0 ? "warn" : undefined}>{!s.known ? "—" : spread > 0 ? fmtPct(spread) : "None"}</Fact>
             <Fact label="Price change from this trade" tone={impact > IMPACT_WARN ? "bad" : undefined}>{impact > 1 ? ">100%" : fmtPct(impact)}</Fact>
             {market !== null && <Fact label="Market price">{fmtNum(market, 2)} USDC</Fact>}
             <Fact label="You receive at least">{atLeast}</Fact>

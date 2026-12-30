@@ -3,7 +3,8 @@ import { fmtPct } from "@/lib/format";
 import type { Side } from "@/lib/poincare-sdk";
 
 /** The one fact that makes this pool different, for the trade in hand: is there an extra fee now? */
-export function TrendFeeNote({ side, spread, onOverTime }: { side: Side; spread: number; onOverTime: () => void }) {
+export function TrendFeeNote({ side, spread, known, loading, onOverTime }: { side: Side; spread: number; known: boolean; loading: boolean; onOverTime: () => void }) {
+  if (!known) return <p className="fee-note" role="status">{loading ? "Loading the live price…" : "Can't reach the network. Trying again every few seconds."}</p>;
   if (!(spread > 0)) {
     return (
       <p className="fee-note" data-tone="good" role="status">

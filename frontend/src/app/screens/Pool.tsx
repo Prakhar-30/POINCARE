@@ -73,8 +73,8 @@ export function Pool() {
           <Disclosure label="Pool size" value={size > 0 ? fmtUsd(size, { compact: true }) : undefined}>
             <Facts>
               <Fact label="Holds">{fmtBig(pos.weth, 2)} WETH + {fmtBig(pos.usdc, 0)} USDC</Fact>
-              <Fact label="Base fee">{fmtPct(s.fee)}</Fact>
-              <Fact label="Trend fee now">{Math.max(s.spreadBuy, s.spreadSell) > 0 ? `${fmtPct(Math.max(s.spreadBuy, s.spreadSell))} on ${s.spreadBuy > 0 ? "buys" : "sells"}` : "None"}</Fact>
+              <Fact label="Base fee">{s.known ? fmtPct(s.fee) : "—"}</Fact>
+              <Fact label="Trend fee now">{!s.known ? "—" : Math.max(s.spreadBuy, s.spreadSell) > 0 ? `${fmtPct(Math.max(s.spreadBuy, s.spreadSell))} on ${s.spreadBuy > 0 ? "buys" : "sells"}` : "None"}</Fact>
               <Fact label="Traded, all time">{totals ? fmtUsd(totals.volume_usdc, { compact: true }) : "—"}</Fact>
               {s.protocolShare && <Fact label="Kept by Poincaré">{shareText(s.protocolShare)}</Fact>}
               <Fact label="Contract"><a href={`${EXPLORER}/address/${CONTRACTS.hook}`} target="_blank" rel="noreferrer" className="link-quiet" translate="no" aria-label="Pool contract on the block explorer (opens in a new tab)">{shorten(CONTRACTS.hook)}</a></Fact>
