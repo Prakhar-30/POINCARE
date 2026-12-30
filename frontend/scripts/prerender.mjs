@@ -136,4 +136,5 @@ function toText(html) {
 
 main().catch((e) => {
   console.warn("prerender skipped (the site still works without it):", e?.stack || e);
+  if (process.env.GITHUB_ACTIONS) process.exitCode = 1; // CI fails on it, a live deploy does not
 });

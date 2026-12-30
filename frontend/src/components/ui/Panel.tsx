@@ -1,48 +1,11 @@
 import type { CSSProperties, ReactNode } from "react";
 
-/**
- * The exchange-panel vocabulary shared by Dashboard, Pool and Analytics: one header for every
- * panel, so titles, controls and dividers line up across a grid, and one stat strip, so headline
- * figures read as a row of hairline-split cells rather than a pile of separate cards.
- */
-
+/** One header for every panel, so titles, controls and dividers line up. */
 export function PanelHead({ id, title, children, style }: { id: string; title: ReactNode; children?: ReactNode; style?: CSSProperties }) {
   return (
     <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-5 py-3" style={{ minHeight: 54, borderBottom: "1px solid var(--divider)", ...style }}>
       <h2 id={id} className="font-display flex items-center gap-2.5" style={{ fontSize: 15, fontWeight: 650, color: "var(--text)" }}>{title}</h2>
       {children}
-    </div>
-  );
-}
-
-/** Cells split by 1px hairlines: two per row on phones, `cols` across from 1024px up. */
-export function StatStrip({ cols, children, label }: { cols: string; children: ReactNode; label?: string }) {
-  return (
-    <dl className="stat-strip" aria-label={label} style={{ ["--cols" as string]: cols }}>
-      {children}
-    </dl>
-  );
-}
-
-export function StatCell({
-  label, value, sub, ink, tone, title,
-}: {
-  label: ReactNode;
-  value: ReactNode;
-  sub?: ReactNode;
-  ink?: string;
-  /** "good" tints the cell green: reserved for the value the hook kept for LPs. */
-  tone?: "good";
-  title?: string;
-}) {
-  return (
-    <div className="min-w-0" data-tone={tone} title={title}>
-      <dt style={{ fontSize: 12, fontWeight: 600, color: tone ? "var(--green-label)" : "var(--muted)" }}>{label}</dt>
-      <dd>
-        <div className="font-display truncate" style={{ fontSize: "clamp(17px, 4.6vw, 21px)", fontWeight: 650, color: ink ?? "var(--text)", lineHeight: 1.3 }}>{value}</div>
-        {/* captions wrap rather than truncate: they carry the figure's basis ("over the latest 200 swaps") */}
-        {sub && <div style={{ fontSize: 12, lineHeight: 1.4, color: tone ? "var(--green-sub)" : "var(--text-3)", marginTop: 2, textWrap: "pretty" }}>{sub}</div>}
-      </dd>
     </div>
   );
 }

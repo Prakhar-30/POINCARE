@@ -29,35 +29,8 @@ Checks run when it was applied:
 - After 007, an anon INSERT into `swaps`, `lp_events` and `detector_samples` is refused with
   401 / `42501` (permission denied); reads and the `touch_wallet` RPC still work.
 
-How it works: `recordSwap`, `recordLpEvent` and `recordDetectorSamples` in
-`src/lib/db.ts` call the function with the transaction hash only (samples: a block range, split
-into 1000-block chunks). The function re-reads amounts, sender, block time and spread from the
-receipt. A write that fails on our side (RPC outage, network, function down) is queued in
-`localStorage` and retried the next time the app opens; one the function rejects (bad or
-foreign transaction, HTTP 400/422) is dropped.
-
-To redeploy the function (or set it up on a new project), from `frontend/`:
-
-1. Deploy the function and set its secrets:
-
-   ```sh
-   npx supabase login
-   npx supabase link --project-ref gogjpdgluflntcgsarhn
-   npx supabase functions deploy record --no-verify-jwt
-   npx supabase secrets set RECORD_ALLOWED_HOOKS=0x50060b3dccdd222767aadeaab324343f7c746a88 \
-     RECORD_USDC=0x1b4034d6c443eff3d2e9051a08147ef9ed8ebc70 RECORD_WETH=0x26b5d554c8118f247d5fa8a469ff3a3d3084a449 \
-     RECORD_ALLOWED_ORIGINS=https://www.poincaretrade.in,https://poincaretrade.in,https://poincare-beta.vercel.app
-   # optional, recommended: a dedicated RPC first, the public one as fallback
-   npx supabase secrets set RECORD_RPC_URL=https://<provider-url>,https://sepolia.unichain.org
-   ```
-
-   `--no-verify-jwt` is required: the site's publishable key is not a JWT.
-2. Smoke-test: post an already-recorded swap's hash. Expect `{"stored":false,"duplicate":true}`
-   (verified on chain, nothing written).
-3. Ship this frontend, make one test swap, and confirm it reaches the tape.
-4. Run `supabase/migration_007_verified_writes.sql`. The tables are then read-only to the
-   public. Confirm with an anon insert of a deliberately invalid row: it must fail with
-   `42501` (permission denied), not `23514` (a constraint).
+The `record` function has since been replaced by the `indexer` job. Setup, secrets and order:
+[`supabase/README.md`](./supabase/README.md).
 
 Scripts: `trend.mjs` records through the function like the app. `replay.mjs` and
 `probe-replay-cex.mjs` stamp each row with the historical candle's date, which the function
@@ -84,34 +57,20 @@ permissions policy. It also sets long-lived caching for hashed `/assets/*`.
 - **Project root:** Vercel only reads `vercel.json` from the project's root directory.
   Confirm the project's Root Directory is `frontend`. If it is the repo root, move the file
   there.
-- **CSP is report-only for now:** the Content Security Policy ships as
-  `Content-Security-Policy-Report-Only`, so it cannot break a wallet flow.
-- **Before enforcing it:**
-  1. On a preview deploy, open the console.
-  2. Connect with MetaMask, WalletConnect (QR) and Coinbase.
-  3. Do a swap and a deposit.
-  4. Add any host the console reports as blocked.
-  5. Rename the header to `Content-Security-Policy`.
+- **The CSP is enforced.** `connect-src` lists exact hosts, and `pnpm build` runs `scripts/check-csp.mjs`,
+  which stops if the build's Supabase, RPC or PostHog host is missing.
+- **Before each production release:** on a preview deploy, connect with MetaMask, WalletConnect (QR) and
+  Base wallet, then do one swap and one deposit with the browser console open.
 
 ## 4. Dependencies
 
-`pnpm audit --prod` reports 16 high, 29 moderate and 2 low findings, all transitive through the
-wallet connectors (wagmi → @wagmi/connectors → MetaMask SDK / Porto / WalletConnect): axios,
-follow-redirects, ws, socket.io-parser, decode-uri-component, zod, hono.
+`pnpm-workspace.yaml` refuses releases younger than a week, packages from git or tarball URLs, and
+install scripts that are not listed, and pins patched versions of what the wallet kits pull in.
 
-Most of these sit on Node-only code paths (HTTP adapters, websocket servers) and are not
-reachable in the browser bundle. The clean fix is upgrading `wagmi` and `@rainbow-me/rainbowkit`
-to their latest 2.x releases, then running `pnpm install && pnpm build` and smoke-testing a
-connect, a swap and a deposit.
+`pnpm audit --prod` (2026-12-30) leaves four findings with no compatible fix, neither reachable from the site:
 
-If the upgrade does not clear them, pin the patched versions with these overrides in
-`package.json`:
-
-```json
-"pnpm": { "overrides": { "axios": "^1.20.0", "follow-redirects": "^1.16.2", "socket.io-parser": "^4.2.7", "ws@8": "^8.21.0" } }
-```
-
-Leave `zod` alone unless the tree is already on zod 4: its patched line is a major version.
+- `zod` 3 (high), inside two wallet SDKs. A visitor could only slow down their own browser tab.
+- `css-what` 6 (three moderate), used by RainbowKit's styling tool on its own fixed selectors.
 
 ## 5. Small follow-ups
 
@@ -120,13 +79,9 @@ Leave `zod` alone unless the tree is already on zod 4: its patched line is a maj
   - Keep "Enforce SSL" on.
   - Make sure no service-role key exists outside the edge-function secrets.
   - Rotate the publishable key only if you ever suspect a leak. It is public by design.
-- **Wallet privacy:** `wallets` is readable by anyone: addresses, first/last seen and visit
-  counts. If that matters, drop `anon_read_wallets` and serve `fetchWalletProfile` through an
-  RPC that returns one row for one address.
-- **CI:** `.github/workflows/test.yml` runs only Foundry. Add a frontend job:
-  `pnpm install --frozen-lockfile && pnpm typecheck && pnpm build && pnpm audit --prod --audit-level=high`.
+- **Wallet privacy:** `wallets` is closed to the public; `wallet_profile` returns one address, in whole days.
 
-## 6. Infrastructure simulations, 2026-12-30 (code fixes on `claude/mainnet-prep-continue-2026-12-30`)
+## 6. Infrastructure simulations, 2026-12-30
 
 Twelve local simulations (API, scheduled jobs, keeper wallet, AI report, database roles, indexers,
 frontend injection, transaction safety, supply chain, secrets, SDK/MCP, hosting and deploy). Fixed in

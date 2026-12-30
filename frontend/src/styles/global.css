@@ -202,13 +202,6 @@
 .btn-primary:hover:not(:disabled) {
   background: var(--action-hover);
 }
-.btn-positive {
-  background: var(--positive);
-  color: #fff;
-}
-.btn-positive:hover:not(:disabled) {
-  background: var(--positive-hover);
-}
 .btn-negative {
   background: var(--negative);
   color: #fff;
@@ -245,9 +238,6 @@
   color: #fff;
   opacity: 0.85;
 }
-.btn-positive[aria-busy="true"]:disabled {
-  background: var(--positive);
-}
 .btn-negative[aria-busy="true"]:disabled {
   background: var(--negative);
 }
@@ -278,19 +268,14 @@
 }
 /* Hit slop: small icon controls keep their size but take a 44px touch target on touch screens,
    via an invisible box around them. Fine pointers keep the visual size so neighbours never overlap. */
-.icon-btn-plain,
-.hit-slop {
+.icon-btn-plain {
   position: relative;
 }
 @media (pointer: coarse) {
-  .icon-btn-plain::after,
-  .hit-slop::after {
+  .icon-btn-plain::after {
     content: "";
     position: absolute;
     inset: -6px;
-  }
-  .hit-slop::after {
-    inset: -13px;
   }
 }
 
@@ -359,15 +344,6 @@
 .field input {
   outline: none;
 }
-.field-label {
-  display: flex;
-  justify-content: space-between;
-  gap: 8px;
-  font-size: 12px;
-  font-weight: 700;
-  color: var(--muted);
-  margin-bottom: 8px;
-}
 
 /* App nav tabs: inactive tabs brighten on hover; the active pill is drawn by framer-motion. */
 .nav-tab {
@@ -384,13 +360,6 @@
 }
 .link-quiet:hover {
   color: var(--lav-ink);
-}
-/* Docs cards and pagers: the border answers the pointer, as on the big docs sites. */
-.docs-card {
-  transition: border-color 0.15s ease-out;
-}
-.docs-card:hover {
-  border-color: var(--lav);
 }
 /* A card that wraps a visually hidden native radio: the card shows the keyboard focus. */
 .radio-card:has(input:focus-visible) {
@@ -477,18 +446,12 @@ kbd,
 }
 
 /* motion */
-@keyframes blink {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.3; }
-}
+
 @keyframes pulseDot {
   0%, 100% { opacity: 1; transform: scale(1); }
   50% { opacity: 0.45; transform: scale(0.8); }
 }
-@keyframes floaty {
-  0%, 100% { transform: translateY(0); }
-  50% { transform: translateY(-5px); }
-}
+
 @keyframes shimmer {
   0% { background-position: -200% 0; }
   100% { background-position: 200% 0; }
@@ -510,33 +473,13 @@ kbd,
   .shimmer { animation: none; background: var(--lav-dim); }
 }
 
-/* Collapsed preview of long generated prose: the first lines, then a "read more" control. */
-.prose-clamp p {
-  display: -webkit-box;
-  -webkit-line-clamp: 4;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-.prose-clamp-tall p {
-  -webkit-line-clamp: 10;
-}
-
 /* bonding-curve motion: drifting dash current + one-shot trade ripple */
 @keyframes curveFlow {
   to { stroke-dashoffset: -64; }
 }
-.curve-flow {
-  stroke-dasharray: 2 14;
-  animation: curveFlow 3.2s linear infinite;
-}
 @keyframes curveRipple {
   from { transform: scale(0.4); opacity: 0.55; }
   to { transform: scale(3); opacity: 0; }
-}
-.curve-ripple {
-  transform-box: fill-box;
-  transform-origin: center;
-  animation: curveRipple 1.1s ease-out forwards;
 }
 
 /* security status bar: one static line on the app's trading tabs. Info, not alarm: the
@@ -586,24 +529,12 @@ kbd,
   background: color-mix(in srgb, var(--lav) 18%, transparent);
   color: var(--text);
 }
-/* LP earnings card: the depositor column sits under the history on narrow screens, beside it from 1024 */
-.lp-earn-side {
-  border-top: 1px solid var(--divider);
-}
-@media (min-width: 1024px) {
-  .lp-earn-side {
-    border-top: 0;
-    border-left: 1px solid var(--divider);
-  }
-}
 .tape-more {
   transition: background-color 0.15s ease-out;
 }
 .tape-more:hover:not(:disabled) {
   background: var(--surface-3) !important;
 }
-.anim-floaty { animation: floaty 5s ease-in-out infinite; }
-.anim-blink { animation: blink 1.6s infinite; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
@@ -622,55 +553,6 @@ kbd,
 }
 .depth-row:hover {
   background-color: var(--surface-2);
-}
-
-/* Dashboard account strip: exchange-style stat cells split by hairlines.
-   Phones: balance on its own row, the three trade stats side by side beneath it. */
-.acct-strip {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  border-top: 1px solid var(--divider);
-}
-.acct-cell {
-  padding: 12px 14px 14px;
-}
-.acct-cell:first-child {
-  grid-column: 1 / -1;
-  padding: 14px 20px 16px;
-}
-.acct-cell + .acct-cell {
-  border-top: 1px solid var(--divider);
-}
-.acct-cell + .acct-cell + .acct-cell {
-  border-left: 1px solid var(--divider);
-}
-@media (max-width: 639px) {
-  .acct-sub { display: none; }
-}
-@media (min-width: 1024px) {
-  .acct-strip {
-    grid-template-columns: minmax(0, 1.5fr) repeat(3, minmax(0, 1fr));
-  }
-  .acct-cell,
-  .acct-cell:first-child {
-    grid-column: auto;
-    padding: 14px 20px 16px;
-  }
-  .acct-cell + .acct-cell {
-    border-top: 0;
-    border-left: 1px solid var(--divider);
-  }
-}
-.row-hover {
-  transition: background-color 0.12s ease-out;
-}
-.row-hover:hover {
-  background-color: var(--surface-2);
-}
-
-/* Dashboard columns end on the same line: the last panel in each column absorbs the difference */
-.dash-col > :last-child {
-  flex: 1 1 auto;
 }
 
 /* Shared stat strip: hairlines come from the 1px grid gap over the divider colour */
@@ -744,84 +626,6 @@ kbd,
   --lp-card: #1e1b2a;
   --lp-stage: radial-gradient(80% 90% at 50% 100%, #3a3460 0%, #26223a 45%, #1a1726 80%);
 }
-.lp-btn-ink {
-  background: var(--lp-ink);
-  color: var(--lp-on-ink);
-  border-radius: 999px;
-  box-shadow: none;
-}
-.lp-btn-ink:hover {
-  background: var(--lp-ink-hover);
-}
-/* the launch action on a dark card: light pill, dark label, the same in both themes */
-.lp-btn-light {
-  background: #f6f3fb;
-  color: #15131c;
-}
-.lp-btn-light:hover {
-  background: #ffffff;
-}
-.lp-btn-ghost {
-  background: transparent;
-  color: var(--lp-head);
-  border: 1px solid var(--border-strong);
-  border-radius: 999px;
-}
-.lp-btn-ghost:hover {
-  background: var(--surface);
-}
-.lp-band .lp-btn-ghost {
-  color: var(--lp-band-text);
-  border-color: var(--lp-band-line);
-}
-.lp-band .lp-btn-ghost:hover {
-  background: var(--lp-band-2);
-}
-.lp-band {
-  background: var(--lp-band);
-  color: var(--lp-band-text);
-}
-.lp-band a.link-quiet {
-  color: var(--lp-band-muted);
-}
-.lp-band a.link-quiet:hover {
-  color: var(--lp-band-text);
-}
-.lp-head {
-  font-family: var(--font-display);
-  color: var(--lp-head);
-  font-weight: 600;
-  letter-spacing: -0.035em;
-  text-wrap: balance;
-}
-.lp-card {
-  background: var(--lp-card);
-  border: 1px solid var(--border);
-  border-radius: 28px;
-}
-.lp-stage {
-  background: var(--lp-stage);
-  border-radius: 36px;
-}
-.lp-card-link {
-  transition: border-color 0.2s ease-out, background-color 0.2s ease-out;
-}
-.lp-card-link:hover {
-  border-color: var(--lav-dim);
-  background: var(--surface);
-}
-.lp-card-link:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 3px;
-}
-.lp-reviewer {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  transition: border-color 0.2s ease-out;
-}
-.lp-reviewer:hover {
-  border-color: var(--lav-dim);
-}
 /* the phone render ships on its own near-black backdrop, so its card keeps that colour in both themes */
 .lp-showcase {
   background: #0d0c11;
@@ -890,66 +694,6 @@ kbd,
   justify-content: center;
   width: 52px;
   height: 28px;
-}
-
-/* Ticker bar (Trade, Pool): one row of hairline-split stats where it fits; below the breakpoint
-   the pair and price keep their own row and the stats flow into a grid, so nothing scrolls
-   sideways or hides behind the card's edge. `.ticker-lg` collapses below 1024, `.ticker` below 1280. */
-.ticker {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 22px;
-}
-.ticker-lead {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 22px;
-}
-.ticker-div {
-  width: 1px;
-  align-self: stretch;
-  background: var(--divider);
-}
-@media (max-width: 1279px) {
-  .ticker:not(.ticker-lg) {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(90px, 1fr));
-    gap: 12px;
-  }
-  .ticker:not(.ticker-lg) > .ticker-lead {
-    grid-column: 1 / -1;
-    padding-bottom: 10px;
-    border-bottom: 1px solid var(--divider);
-  }
-  .ticker:not(.ticker-lg) > .ticker-div {
-    display: none;
-  }
-}
-@media (max-width: 1023px) {
-  .ticker.ticker-lg {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(90px, 1fr));
-    gap: 12px;
-  }
-  .ticker.ticker-lg > .ticker-lead {
-    grid-column: 1 / -1;
-    padding-bottom: 10px;
-    border-bottom: 1px solid var(--divider);
-  }
-  .ticker.ticker-lg > .ticker-div {
-    display: none;
-  }
-}
-
-/* A segmented control that becomes a 2x2 grid on phones instead of scrolling sideways. */
-@media (max-width: 639px) {
-  .seg-grid {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    width: 100%;
-  }
 }
 
 /* Keyboard hint: a small key cap for shortcuts (command menu, tab hints). */
@@ -1069,25 +813,6 @@ kbd,
 }
 .lx-chapter-dark .lx-meta {
   color: #a49eb9;
-}
-.lx-eyebrow {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  font-size: 18px;
-  font-weight: 500;
-  letter-spacing: -0.01em;
-  color: var(--lx-sub);
-}
-.lx-eyebrow-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 30px;
-  height: 30px;
-  border-radius: 9px;
-  background: var(--action);
-  color: #fff;
 }
 .lx-btn {
   display: inline-flex;
@@ -1320,15 +1045,6 @@ a.lx-card:hover {
 [data-theme="dark"] .seg-item[aria-pressed="true"] {
   background: rgba(255, 255, 255, 0.13);
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06);
-}
-
-/* Trade ticket order-type tabs: the core look is inline in Trade.tsx (so a stale stylesheet can
-   never leave them unstyled); here only the hover, which inline styles cannot express. */
-.ticket-tab {
-  transition: color 0.15s ease-out, border-color 0.15s ease-out;
-}
-.ticket-tab[aria-pressed="false"]:hover {
-  color: var(--text) !important;
 }
 
 /* Launch pools: list rows brighten on hover; the pair picker keeps the field look. */

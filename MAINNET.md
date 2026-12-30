@@ -1,7 +1,27 @@
 # Base mainnet: deploy and hand over
 
-How Poincaré goes to Base (chain 8453), who signs what, and in what order. Nothing here has been
-run against Base: the script has been exercised locally only (`test/BaseDeploy.t.sol`).
+How Poincaré goes to Base (chain 8453), who signs what, and in what order. Nothing has
+been sent to Base yet. The whole sequence was rehearsed on 2026-12-30 on a local copy of Base with a
+2-of-3 Safe: deploy, seed, Safe acceptance, `check()`, the app's swaps, deposits, withdrawals and
+plans, then a pause and a resume (*Rehearsal*, below).
+
+## Launch order
+
+Do these in order. Each one depends on the one before it.
+
+1. **Safe on Base**, 2 of 3, each owner key on its own hardware wallet. The testnet Safe address has no
+   code on Base, so create a new one at app.safe.global. Send a small test payment in and out.
+2. **Outside review** of the final commit. The SFS-Labs review covered `78d75e24`, and the hook has changed since.
+3. **Two fresh wallets**: the deployer (used once) and the DCA keeper (holds a little ETH for gas only).
+4. **Backend project** for Base (*Backend for Base*, below).
+5. **Dry run**, then **deploy** (*Steps, in order*, 1 to 4). Deploy and seed happen in one run.
+6. **Safe accepts the DCA**, **`check()` passes**, **LP shares move to the Safe** (steps 5 to 8).
+7. **Verify the source on Basescan** (step 9). Uniswap rejects hooks whose source is not verified.
+8. **Publish the SDK and MCP packages**, then the **site**, from a preview first: one swap, one deposit and
+   one withdrawal with a real wallet before it goes to production.
+9. **Apply to Uniswap's hook allowlist** (step 11). It can take any amount of time or be refused, and
+   nothing in our own app waits for it.
+10. **Turn on the keeper and indexer schedules**, and watch the first hours.
 
 ## Addresses Poincaré uses on Base
 
@@ -107,14 +127,41 @@ FOUNDRY_PROFILE=deploy forge script script/DeployPoincareBase.s.sol:DeployPoinca
 | 4 | Deployer signs | Same command plus `--broadcast --slow` and the deployer's signer (`--ledger`, or `--account <name>` from a keystore made with `cast wallet import <name> --interactive`; never `--private-key`, which lands in shell history and `ps`). Writes `deployments/base.json`, `base-router.json`, `base-dca.json`, `base-governance.json` |
 | 5 | Anyone | Write the Safe batch: `NETWORK=base SAFE=0x... forge script script/SafeAcceptOwnershipBatch.s.sol` → `deployments/safe/base-dca-accept-ownership.json` |
 | 6 | Safe owners sign | Safe{Wallet} → Apps → Transaction Builder → drag in the file → check the target is the `poincareDCA` of `base-dca.json` and the call is `acceptOwnership()` → create batch → owners sign up to the threshold → execute |
-| 7 | Anyone | Check on Basescan: `PoincareDCA.owner()` is the Safe and `pendingOwner()` is zero |
-| 8 | Maintainer | Fill `frontend/src/config/contracts.ts` (`hook`, `lens`, `router`, `dca`, `launchFactory`, `deployBlock`) and the SDK's Base entry from the JSON files; set the API/keeper secrets (DCA.md, *Deploy*) |
-| 9 | Deployer (optional) | After 25 blocks (5 s), move the seed LP shares wherever they should live |
+| 7 | Deployer | Move all seed LP shares to the Safe: call `transfer` on the hook (it is the LP token). Possible 25 blocks (5 s) after the deposit. Not optional: until then one key can withdraw the seed |
+| 8 | Anyone | `forge script script/DeployPoincareBase.s.sol:DeployPoincareBase --sig "check()" --rpc-url $BASE_RPC`. It reads every contract, owner and role back from Base and fails on any difference |
+| 9 | Anyone | Verify the source: the step 4 command with `--resume --verify --etherscan-api-key $BASESCAN_KEY` in place of `--broadcast` (not rehearsed: it needs the real explorer) |
+| 10 | Maintainer | `node script/set-base-addresses.mjs <supabase project ref>` fills the app, the SDK and the CSP from the JSON files. Then `pnpm --dir packages/sdk sync:frontend && pnpm --dir packages/api bundle:edge`, run the checks and commit |
+| 11 | Maintainer | Submit the hook at developers.uniswap.org/hook-allowlist. Uniswap's interface and API route through a hook with custom swap amounts only once it is listed |
 
 The JSON files are written during forge's simulation, before anything is sent, and an anvil fork of
 Base also reports chain 8453. `set-base-addresses.mjs` refuses them unless forge's broadcast record shows
 every transaction mined; still check each address on Basescan (or `cast code <addr> --rpc-url $BASE_RPC`)
-before step 8. Never `--broadcast` a rehearsal to a fork from this checkout.
+before step 10. Never `--broadcast` a rehearsal to a fork from this checkout.
+
+### In an emergency
+
+Two Safe signatures stop trading at once, with no delay:
+
+| Call | On | Stops |
+|---|---|---|
+| `setPaused(true)` | PoincareHook | Swaps and new deposits. Withdrawals stay open |
+| `setPaused(true)` | PoincareDCA | New plans and fills. Cancelling stays open |
+| `setPaused(hook, true)` | PoincareLaunchFactory | One launch pool |
+
+Keep these three as saved batches in the Safe's Transaction Builder, and practise on the testnet first.
+The Safe resumes the DCA itself. Resuming the hook or a launch pool goes through the timelock and takes two days.
+
+### Rehearsal (2026-12-30)
+
+Local fork of Base with ETH at $1,581, a 2-of-3 Safe and a seed of 15,810 USDC and 10 WETH.
+
+| Checked | Result |
+|---|---|
+| Deploy with factory | 28.9M gas, about 0.00024 ETH at 0.008 gwei. Have at least 0.01 ETH on the deployer |
+| Safe acceptance and `check()` | Every contract, owner and role matches |
+| App, production Base build | Swap both ways, deposit, withdraw, create and cancel a plan |
+| Pause | Swaps revert and withdrawals succeed |
+| Resume | Refused from the Safe directly, refused before the delay, works after two days |
 
 ### If the run stops halfway
 
@@ -138,14 +185,17 @@ call (guardian).
 
 Mainnet and testnet share no database, key or function: Base gets a new Supabase project.
 
-1. Create the project, then SQL editor: run `frontend/supabase/baseline.sql`, then `cron.sql`.
+1. Create the project and run `frontend/supabase/baseline.sql` in its SQL editor. Run `cron.sql` last,
+   once the functions are deployed and the contracts are live.
    `baseline.sql` refuses to run on a project that already has tables, and records `base` in
    `public.network`.
-2. Testnet project, once: run `frontend/supabase/migration_011_network.sql` before deploying
-   functions from this commit. The indexer, keeper and report now check `public.network` against
+2. Testnet project, once: run `migration_010_indexer.sql`, `migration_011_network.sql` and
+   `migration_012_hardening.sql` from `frontend/supabase/`, in that order, before deploying functions
+   from this commit, then `cron.sql`. The indexer, keeper and report now check `public.network` against
    `POINCARE_NETWORK` and write nothing on a mismatch (or when the row is missing).
 3. Function secrets on the Base project: `POINCARE_NETWORK=base`, its own `POINCARE_RPC_URL`,
    `CRON_SECRET`, `KEEPER_PRIVATE_KEY` (a new keeper wallet, never the testnet one), `GEMINI_API_KEY`.
+   Full list: [`frontend/supabase/README.md`](./frontend/supabase/README.md).
 4. Site build for Base: `VITE_NETWORK=base`, `VITE_SUPABASE_URL` and the publishable key of the
    Base project. Add that project's `https://` and `wss://` origins to `connect-src` in
    `frontend/vercel.json`: `pnpm build` runs `scripts/check-csp.mjs` and stops until you do.
