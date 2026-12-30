@@ -23,7 +23,7 @@ import { errorKind } from "@/lib/errors";
 type Props = Record<string, string | number | boolean | null | undefined>;
 
 const KEY = import.meta.env.VITE_POSTHOG_KEY;
-const HOST = import.meta.env.VITE_POSTHOG_HOST || "https://us.i.posthog.com";
+const HOST = import.meta.env.VITE_POSTHOG_HOST || "https://eu.i.posthog.com";
 
 let ph: PostHog | null = null;
 let started = false;

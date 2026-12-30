@@ -6,11 +6,11 @@
 //     node analytics/posthog/create-dashboard.mjs --apply  # creates it
 //
 // The personal API key needs the dashboard:write and insight:write scopes. It is a secret: keep it
-// in your shell, never in a VITE_ variable or the repo. POSTHOG_API_HOST defaults to the US cloud.
+// in your shell, never in a VITE_ variable or the repo. POSTHOG_API_HOST defaults to the EU cloud.
 import { DASHBOARD, TILES } from "./dashboards.mjs";
 
 const apply = process.argv.includes("--apply");
-const host = (process.env.POSTHOG_API_HOST || "https://us.posthog.com").replace(/\/+$/, "");
+const host = (process.env.POSTHOG_API_HOST || "https://eu.posthog.com").replace(/\/+$/, "");
 const key = process.env.POSTHOG_PERSONAL_API_KEY;
 const project = process.env.POSTHOG_PROJECT_ID;
 

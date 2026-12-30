@@ -38,7 +38,8 @@ It opens with the funnel from first visit to first confirmed transaction, then t
 cover visitors and where they come from, wallets connected, the swap and deposit funnels, confirmed actions per day,
 swaps by side, why transactions failed, DCA plans, launch pools, wrong-network clicks and docs copies.
 
-Create it once the Base site is live (dry run first, it prints every query):
+Created on 2026-12-30 in the project the site already reports to. It stays empty until the Base site is
+live. To create it again, or in another project (the first command is a dry run that prints every query):
 
 ```bash
 node analytics/posthog/create-dashboard.mjs
@@ -53,6 +54,6 @@ every event a tile uses is still sent by the app.
 ## Setup for Base
 
 1. Create a PostHog project for Base (or reuse one: the `network` filter keeps them apart).
-2. Set `VITE_POSTHOG_KEY` (the `phc_` key) and, for the EU cloud, `VITE_POSTHOG_HOST` in the Base build.
+2. Set `VITE_POSTHOG_KEY` (the `phc_` key) in the Base build (`VITE_POSTHOG_HOST` only if the project is not on the EU cloud).
    `pnpm build` stops if that host isn't in `connect-src` in `frontend/vercel.json`.
 3. Run the dashboard script above.

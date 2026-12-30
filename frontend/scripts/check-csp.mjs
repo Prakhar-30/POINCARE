@@ -37,7 +37,7 @@ if (supabase) {
   need.push(o, o.replace(/^https:/, "wss:"));
 }
 for (const v of ["VITE_RPC_URL", "VITE_POSTHOG_HOST"]) if (env[v]?.trim()) need.push(origin(env[v].trim()));
-if (env.VITE_POSTHOG_KEY && !env.VITE_POSTHOG_HOST) need.push("https://us.i.posthog.com");
+if (env.VITE_POSTHOG_KEY && !env.VITE_POSTHOG_HOST) need.push("https://eu.i.posthog.com");
 
 const missing = need.filter((o) => o && !connect.includes(o));
 if (missing.length) {
