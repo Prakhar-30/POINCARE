@@ -140,7 +140,7 @@ abstract contract McBase is PoincareTestBase {
         _direct(c1, 0x4441, u0, u1, s0, s1, usdcIs0, 30, 0, true);
         // C2: launch pool through the real factory, native ETH quote (always currency0). In a Base
         // timing run the factory builds it as on Base (PoincareLaunchConfig.forChain(8453)).
-        if (BMS != 0) vm.chainId(8453);
+        if (BMS != 0) vm.chainId(vm.envOr("MC_LAUNCH_CHAIN", uint256(8453)));
         _launch();
         // C3: C1 with protocol shares at the cap
         _direct(c1, 0x4443, u0, u1, s0, s1, usdcIs0, 2500, 2500, true);

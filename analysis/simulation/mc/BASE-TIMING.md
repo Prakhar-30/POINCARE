@@ -69,4 +69,46 @@ share; they widened the tail (p95) both ways. 25 blocks had the lowest profitabl
 
 ## 3. Attack families on the Base configuration
 
-See section 3 of the report that follows the campaign (below).
+All 24 Monte Carlo families (S1–S15, N1–N10) on the shipped Base configuration: 0.2 s blocks,
+C1/C3/C4 with the 2 s interval, slack 1.4e-3 and 25-block lock, C2 built by the launch factory
+as on Base (1 s interval, 25-block lock). Fuzz seeds 1 and 2, 300 runs each: **16,800 fuzz
+episodes plus 8 invariant suites of 256 runs at depth 300 (614,400 handler calls). No hard
+invariant (I1–I12) failed.** CSVs in `base200ms/final/seed{1,2}/`, aggregate in
+`base200ms/final/econ_agg.txt` (`python3 -I test/mc/econ_agg.py <dir>`).
+
+Run with:
+
+```sh
+MC_BLOCK_MS=200 MC_SAMPLE_INTERVAL=2 MC_K=1400000000000000 MC_LP_LOCK=25 \
+MC_CSV_DIR=analysis/simulation/mc/base200ms/final/seed1/ FOUNDRY_PROFILE=mc \
+  forge test --match-path 'test/mc/Mc[NS]*.t.sol' --fuzz-seed 1 --fuzz-runs 300
+```
+
+The harness moves the world per block, so at 0.2 s blocks it is five times harsher per second
+than the 1 s runs it is compared with; differences are an upper bound on what Base adds.
+
+Three harness fixes were needed, none in the contracts: seconds-to-blocks conversions assumed
+1 s blocks (S1, S7, S8, S9, S15), N8 tried a paused withdrawal inside the new 25-block lock,
+and the smoke test's 12% bound was below its own fee-plus-spread arithmetic (12.23%).
+
+Economic results against the Unichain campaign (Round 3, 1 s and 2 s blocks):
+
+| Family | Base (0.2 s, shipped config) | Unichain campaign |
+|---|---|---|
+| S3 spread dodge, premium bps TVL | mean −34.3, p95 +4.3, 13% positive | mean −32 / −28, p95 +7.1 / +7.5 |
+| S3 pre-arm | both checks pass | collected-share check failed |
+| S3 fake-trend farm, gain vs passive LP | mean −2.1, p95 +55, 43% positive (n=106) | mean −14.6 / −8.6, p95 +30 / +62, 29–31% |
+| S3 dust clock, premium bps TVL | mean 12.3, p95 59; spread collected p50 0.90 | mean 65 / 56, p95 170 / 161; p50 0.19 |
+| S4 inflation, C1 net saving | mean −75.9, p95 +2.8, 9% positive | mean −49 / −47, p95 −0.9 / +12.8 |
+| S4 inflation, C2 net saving | mean −10.2, p95 +93 | mean +12.0 / +0.4, p95 +106 / +41 |
+| S4 suppression, C1 / C2 | 26% / 35% positive, p95 0.5 / 15.9 | 93–95% / 55–70%, p95 3 / 23–28 |
+| S6 JIT | same-block JIT blocked in all 600; E[Π given q=0.5] −20,332 bps of V | blocked in all 1,500; −14,289 |
+| S6 incumbent LPs, bps TVL | mean −17.7, p95 +0.05 | mean −8.8, p95 +42.8 |
+| S7 DCA, SDK defaults, cross-block shortfall | 197 / 199 bps mean | 306 / 265 bps mean |
+| S7 DCA grief | 25% of slots stalled; attacker pays 2,567 USDC a stall (mean) | 43%; 8,815 USDC |
+
+The fake-trend farm on launch pools (C2) looked worse at n=31 (mean +14 bps). A focused rerun of
+S3 at 4,000 runs (seeds 11–14, `base200ms/launch-farm/`) put it back in line: C2 attacker gain
+mean −21.7 bps, 31% positive, p95 +84, LPs +20.2 bps (Unichain: −20.8, 26%, p95 +62). Without
+the 1 s interval (every 0.2 s block) it was −24.5, 29%, p95 +56, LPs +18.8, so the interval is
+kept for its detection, not for this family.
