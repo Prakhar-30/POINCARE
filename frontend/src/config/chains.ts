@@ -1,11 +1,13 @@
-import { base } from "wagmi/chains";
+import { base, unichainSepolia } from "wagmi/chains";
 import { createConfig, http, type Config } from "wagmi";
 import type { Chain } from "viem";
+import { IS_MAINNET } from "./contracts";
 
-export const LIVE_CHAINS: [Chain, ...Chain[]] = [base];
+const chain: Chain = IS_MAINNET ? base : unichainSepolia;
+export const LIVE_CHAINS: [Chain, ...Chain[]] = [chain];
 
 export const TRANSPORTS = {
-  [base.id]: http("https://mainnet.base.org"),
+  [chain.id]: http(IS_MAINNET ? "https://mainnet.base.org" : "https://sepolia.unichain.org"),
 };
 
 /**

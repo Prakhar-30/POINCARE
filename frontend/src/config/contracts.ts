@@ -1,7 +1,9 @@
 import { toPair } from "@/lib/poincare-sdk";
 
-// Poincaré on Base mainnet. Source of truth is deployments/base.json at the repo root;
-// once the contracts are deployed, fill the empty addresses below (and nothing else).
+// Poincaré's deployments. Each build serves ONE network, chosen by VITE_NETWORK (default "base"), so
+// mainnet and testnet are separate sites with their own backend and analytics and can never mix.
+// Source of truth is deployments/*.json at the repo root; once the contracts are on Base, fill the
+// empty addresses in its entry below (and nothing else).
 
 /** `lens` may be empty before launch; every feature that needs it checks `hasLens` and
  *  degrades gracefully. While `hook` is empty the app shows a "Launching on Base" state
@@ -36,23 +38,55 @@ type Deployment = {
   launchFactory: string;
 };
 
-const DEPLOYMENT: Deployment = {
-  chainId: 8453,
-  name: "Base",
-  nativeSymbol: "ETH",
-  explorer: "https://basescan.org",
-  poolManager: "0x498581fF718922c3f8e6A244956aF099B2652b2b",
-  hook: "",
-  lens: "",
-  router: "", // PoincareRouter from script/DeployPoincareBase.s.sol (deployments/base-router.json, MAINNET.md); not hookmate's Base V4Router
-  usdc: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
-  weth: "0x4200000000000000000000000000000000000006",
-  decimals: { usdc: 6, weth: 18 },
-  deployBlock: 0n,
-  dca: "",
-  previousHook: "",
-  launchFactory: "", // PoincareLaunchFactory on Base, set at deploy
-};
+const DEPLOYMENTS = {
+  base: {
+    chainId: 8453,
+    name: "Base",
+    nativeSymbol: "ETH",
+    explorer: "https://basescan.org",
+    poolManager: "0x498581fF718922c3f8e6A244956aF099B2652b2b",
+    hook: "",
+    lens: "",
+    router: "", // PoincareRouter from script/DeployPoincareBase.s.sol (deployments/base-router.json, MAINNET.md); not hookmate's Base V4Router
+    usdc: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+    weth: "0x4200000000000000000000000000000000000006",
+    decimals: { usdc: 6, weth: 18 },
+    deployBlock: 0n,
+    dca: "",
+    previousHook: "",
+    launchFactory: "", // PoincareLaunchFactory on Base, set at deploy
+  },
+  // deployments/unichain-sepolia.json and unichain-sepolia-dca.json
+  "unichain-sepolia": {
+    chainId: 1301,
+    name: "Unichain Sepolia",
+    nativeSymbol: "ETH",
+    explorer: "https://sepolia.uniscan.xyz",
+    poolManager: "0x00B036B58a818B1BC34d502D3fE730Db729e62AC",
+    hook: "0x50060b3dCcDD222767aAdeAAB324343f7C746A88",
+    lens: "0x58D20C4deC23498A369109BccbeE2D2559B7D4bd",
+    router: "0x9cD2b0a732dd5e023a5539921e0FD1c30E198Dba",
+    usdc: "0x1b4034D6C443Eff3D2e9051A08147eF9eD8EBc70",
+    weth: "0x26b5D554c8118F247d5FA8a469Ff3a3d3084A449",
+    decimals: { usdc: 18, weth: 18 },
+    deployBlock: 70529644n,
+    dca: "0xd04B1e9aeF69ab0475309C1fd17E650dFdb02aF1",
+    previousHook: "",
+    launchFactory: "",
+  },
+} satisfies Record<string, Deployment>;
+
+export type Network = keyof typeof DEPLOYMENTS;
+
+/** A misspelt VITE_NETWORK stops the app instead of quietly serving the wrong chain. */
+export const NETWORK: Network = (() => {
+  const v = import.meta.env.VITE_NETWORK?.trim() || "base";
+  if (!(v in DEPLOYMENTS)) throw new Error(`VITE_NETWORK "${v}" is not one of: ${Object.keys(DEPLOYMENTS).join(", ")}`);
+  return v as Network;
+})();
+export const IS_MAINNET = NETWORK === "base";
+
+const DEPLOYMENT: Deployment = DEPLOYMENTS[NETWORK];
 
 /** Wallets that ran the historical market replay (the first also seeded the pool); their tape
  *  rows carry the original market date of the candle they reproduce, not execution time. */

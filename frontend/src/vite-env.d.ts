@@ -1,6 +1,8 @@
 /// <reference types="vite/client" />
 
 interface ImportMetaEnv {
+  /** Which deployment this build serves: "base" (default) or "unichain-sepolia". */
+  readonly VITE_NETWORK?: string;
   readonly VITE_SUPABASE_URL: string;
   readonly VITE_SUPABASE_PUBLISHABLE_KEY: string;
   readonly VITE_WALLETCONNECT_PROJECT_ID?: string;
