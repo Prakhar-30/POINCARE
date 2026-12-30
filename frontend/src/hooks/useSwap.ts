@@ -14,6 +14,7 @@ import { useStepper } from "@/hooks/useStepper";
 import { useToast } from "@/components/ui/Toast";
 import { fmtNum } from "@/lib/format";
 import { trackFlow } from "@/lib/telemetry";
+import { MAX_BELOW_MARKET, belowMarket, independentMarketPrice } from "@/lib/marketCheck";
 import type { TradeQuote } from "@/hooks/useQuote";
 
 export type SwapStatus = "idle" | "busy" | "success" | "error";
@@ -78,10 +79,15 @@ export function useSwap() {
       if (fresh < minOutWei) throw new Error("The price moved while you were confirming. Check the new price and try again.");
       const freshMin = (fresh * (10_000n - slippageBps)) / 10_000n;
       const min = freshMin > minOutWei ? freshMin : minOutWei;
+      if (min === 0n) throw new Error("This amount is too small to protect with a minimum. Try a larger amount.");
+      // checked against Chainlink through a second RPC: a lying RPC cannot set both the quote and the check
+      const freshIn = fromWei(amountInWei, inSym), freshOut = fromWei(fresh, outSym);
+      const below = belowMarket(buy, buy ? freshIn / freshOut : freshOut / freshIn, await independentMarketPrice());
+      if (below > MAX_BELOW_MARKET) throw new Error(`The pool's price is ${(below * 100).toFixed(1)}% worse than the market. Nothing was sent.`);
 
       const receipt = await sendCall(publicClient, wallet, address, {
         address: router, abi: ROUTER_ABI, functionName: "swapExactTokensForTokens",
-        args: [amountInWei, min, zeroForOne, POOL_KEY, "0x", address, txDeadline()],
+        args: [amountInWei, min, zeroForOne, POOL_KEY, "0x", address, await txDeadline(publicClient)],
       }, GAS.swap);
       const hash = receipt.transactionHash;
       const href = `${EXPLORER}/tx/${hash}`;

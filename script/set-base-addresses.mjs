@@ -10,6 +10,17 @@ const read = (name) => JSON.parse(fs.readFileSync(`deployments/${name}.json`, "u
 const [pool, router, dca, gov] = ["base", "base-router", "base-dca", "base-governance"].map(read);
 for (const f of [pool, router, dca, gov]) if (f.chainId !== 8453) throw new Error(`expected chain 8453, found ${f.chainId}`);
 if (router.router !== dca.router) throw new Error("the router and DCA files disagree");
+// DeployPoincareBase writes deployments/base*.json while forge simulates, before anything is sent.
+// Trust them only once forge's own broadcast record shows every transaction mined and successful.
+const runFile = "broadcast/DeployPoincareBase.s.sol/8453/run-latest.json";
+const run = JSON.parse(fs.readFileSync(runFile, "utf8"));
+if (run.pending?.length) throw new Error(`${runFile}: ${run.pending.length} transactions pending; finish with --resume first`);
+if (!run.receipts?.length || run.receipts.length !== run.transactions.length) throw new Error(`${runFile}: not every transaction has a receipt`);
+if (run.receipts.some((r) => r.status !== "0x1")) throw new Error(`${runFile}: a transaction reverted`);
+const created = new Set(run.transactions.flatMap((t) => [t.contractAddress, ...(t.additionalContracts ?? []).map((c) => c.address)]).filter(Boolean).map((a) => a.toLowerCase()));
+for (const [name, a] of [["hook", pool.poincareHook], ["lens", pool.poincareLens], ["router", router.router], ["dca", dca.poincareDCA]]) {
+  if (!a || !created.has(a.toLowerCase())) throw new Error(`${name} ${a} is not in ${runFile}: the JSON files come from another run`);
+}
 const [minUsdc, minWeth] = pool.currency0 === pool.usdc ? [dca.minSlice0, dca.minSlice1] : [dca.minSlice1, dca.minSlice0];
 const factory = /^0x0+$/.test(gov.launchFactory) ? "" : gov.launchFactory;
 

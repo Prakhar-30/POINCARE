@@ -11,14 +11,14 @@ import {
   previewSlice,
   requireDca,
   safeErrorText,
-  sendTx,
   wethInUsdc,
   zeroForOneToSide,
 } from "@poincaretrade/sdk";
-import { type Hash, type PublicClient, type WalletClient, parseGwei } from "viem";
+import { TxRevertedError, sendTx } from "@poincaretrade/sdk";
+import { type Hash, type PublicClient, type WalletClient, WaitForTransactionReceiptTimeoutError, parseGwei } from "viem";
 
 /** Why the keeper itself (not the contract) held a slice this pass. */
-export type KeeperHold = "price-guard" | "dust" | "gas-price" | "would-revert";
+export type KeeperHold = "price-guard" | "dust" | "gas-price" | "would-revert" | "pending-tx" | "halted";
 
 export type KeeperRun = {
   keeper: string;
@@ -45,7 +45,7 @@ export const KEEPER_DEFAULTS = {
   /** How far back (seconds) the recent reference prices are read. */
   priceLookbackSec: [15, 60, 120] as readonly number[],
   /** Send nothing while gas costs more than this. Base and Unichain sit well under 0.1 gwei. */
-  maxFeeGwei: 2,
+  maxFeeGwei: 0.1, // Base usually runs near 0.01 gwei: a spike above this waits for the next pass
   /** Stop starting work after this long: cron calls again every minute. */
   budgetMs: 40_000,
   /** Skip orders whose planned slice is worth less than this, in USDC. */
@@ -90,7 +90,7 @@ export async function runKeeper(opts: {
   minSliceUsdc?: string | number | bigint;
 }): Promise<KeeperRun> {
   const { publicClient, walletClient, deployment } = opts;
-  const maxTx = opts.maxTx ?? KEEPER_DEFAULTS.maxTx;
+  const maxTx = Math.min(Math.max(1, Math.floor(opts.maxTx ?? KEEPER_DEFAULTS.maxTx)), 50);
   const maxMove = opts.maxPriceMoveBps ?? KEEPER_DEFAULTS.maxPriceMoveBps;
   const lookback = opts.priceLookbackBlocks ?? lookbackBlocks(deployment);
   const now = opts.now ?? Date.now;
@@ -161,11 +161,22 @@ export async function runKeeper(opts: {
 
   // 3. Send: slices largest first, then refunds, each dry-run first. Money only moves by the
   // contract's rules, so stopping early at the cap, the clock or a gas spike just waits a minute.
-  const { maxFeePerGas } = await publicClient.estimateFeesPerGas();
-  const tooDear = maxFeePerGas > parseGwei(String(opts.maxFeeGwei ?? KEEPER_DEFAULTS.maxFeeGwei));
+  const cap = parseGwei((opts.maxFeeGwei ?? KEEPER_DEFAULTS.maxFeeGwei).toFixed(9));
+  const est = await publicClient.estimateFeesPerGas();
+  const tooDear = est.maxFeePerGas > cap;
+  // never let the wallet re-estimate at send time: sign at most `cap`
+  const fees = { maxFeePerGas: cap, maxPriorityFeePerGas: est.maxPriorityFeePerGas < cap ? est.maxPriorityFeePerGas : cap };
+  // an unconfirmed tx of ours (stuck, or another pass still running): send nothing behind it
+  const [latestNonce, pendingNonce] = await Promise.all([
+    publicClient.getTransactionCount({ address: account.address, blockTag: "latest" }),
+    publicClient.getTransactionCount({ address: account.address, blockTag: "pending" }),
+  ]);
+  let blocked = pendingNonce > latestNonce, reverts = 0;
   let sent = 0, refunds = 0;
   const attempt = async (id: bigint, build: typeof buildExecuteSliceTx): Promise<Hash | undefined> => {
     if (tooDear) return void hold("gas-price");
+    if (blocked) return void hold("pending-tx");
+    if (reverts >= 3) return void hold("halted");
     if (sent >= maxTx || outOfTime()) return void run.deferred++;
     const tx = build(deployment, id);
     try {
@@ -175,8 +186,11 @@ export async function runKeeper(opts: {
     }
     sent++;
     try {
-      return (await sendTx(walletClient, publicClient, tx, { timeoutMs: 20_000 })).transactionHash;
+      const left = KEEPER_DEFAULTS.budgetMs - (now() - startedAt);
+      return (await sendTx(walletClient, publicClient, tx, { fees, timeoutMs: Math.max(2_000, Math.min(20_000, left)) })).transactionHash;
     } catch (e) {
+      if (e instanceof WaitForTransactionReceiptTimeoutError) blocked = true;
+      if (e instanceof TxRevertedError) reverts++;
       run.errors.push({ id, error: safeErrorText(e) });
     }
   };

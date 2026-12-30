@@ -58,9 +58,16 @@ export async function indexPool(opts: {
 
   const readPage = async (from: bigint, to: bigint) => {
     const all = await client.getLogs({ address: dep.hook, events: [...events, detectorSample], fromBlock: from, toBlock: to, strict: true });
-    // re-check what the RPC was asked for: only this hook, only this pool, only this range
-    const logs = all.filter((l) => l.address.toLowerCase() === dep.hook.toLowerCase() && l.blockNumber >= from && l.blockNumber <= to
-      && (!("poolId" in l.args) || l.args.poolId === poolId));
+    // a page counts as read only if its last block exists: a node ahead of the chain cannot move the cursor
+    await client.getBlock({ blockNumber: to });
+    // re-check what the RPC was asked for: only this hook, only this pool, only this range, each log
+    // once and in chain order (a duplicated log would make the batch insert fail on every run)
+    const seen = new Set<string>();
+    const logs = all
+      .filter((l) => l.address.toLowerCase() === dep.hook.toLowerCase() && l.blockNumber >= from && l.blockNumber <= to
+        && (!("poolId" in l.args) || l.args.poolId === poolId) && !l.removed
+        && !seen.has(`${l.transactionHash}:${l.logIndex}`) && !!seen.add(`${l.transactionHash}:${l.logIndex}`))
+      .sort((a, b) => Number(a.blockNumber - b.blockNumber) || a.logIndex - b.logIndex);
     const moves = logs.filter((l) => l.eventName === "HookSwap" || l.eventName === "HookModifyLiquidity");
     const swapTxs = new Set(moves.filter((l) => l.eventName === "HookSwap").map((l) => l.transactionHash));
     const samples = logs.filter((l) => l.eventName === "DetectorSample");

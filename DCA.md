@@ -234,12 +234,18 @@ From `frontend/`:
 ```sh
 npx supabase functions deploy poincare-api --no-verify-jwt
 npx supabase functions deploy dca-keeper --no-verify-jwt
-npx supabase secrets set POINCARE_DCA_ADDRESS=0x<dca> KEEPER_PRIVATE_KEY=0x<keeper key> DCA_KEEPER_SECRET=<long random string>
-# optional: POINCARE_RPC_URL=https://<dedicated rpc>   KEEPER_MAX_TX=20   DCA_INDEX_MAX_CHUNKS=10
+# put the values in a gitignored file (.env.* is ignored), push it, then delete it, so the keeper key
+# never lands in shell history:
+#   POINCARE_NETWORK=base  POINCARE_DCA_ADDRESS=0x<dca>  KEEPER_PRIVATE_KEY=0x<keeper key>
+#   CRON_SECRET=<openssl rand -hex 32>  KEEPER_MAX_GWEI=0.1
+#   optional: POINCARE_RPC_URL=https://<dedicated rpc>  KEEPER_MAX_TX=20 (at most 50)
+#             HEARTBEAT_URL_DCA_KEEPER=...  HEARTBEAT_URL_INDEXER=...
+npx supabase secrets set --env-file ./.env.keeper && shred -u ./.env.keeper
 ```
 
-`KEEPER_PRIVATE_KEY` and `DCA_KEEPER_SECRET` live only in Supabase secrets; never in the repo or a
-`VITE_` variable.
+`KEEPER_PRIVATE_KEY` and `CRON_SECRET` (at least 32 characters) live only in Supabase secrets; never
+in the repo or a `VITE_` variable. The keeper signs at most `KEEPER_MAX_GWEI` (default 0.1 gwei), sends
+nothing behind one of its own unconfirmed transactions, and stops a pass after three reverts.
 
 ### 4. Create the index tables, then schedule the keeper
 
@@ -248,8 +254,8 @@ Run `frontend/supabase/migration_009_dca_index.sql` in the SQL editor first: it 
 every PoincareDCA event since the cursor (1,000-block pages, `DCA_INDEX_MAX_CHUNKS` per tick, default 10),
 and the app reads those tables before the chain.
 
-Open `frontend/supabase/migration_008_dca_keeper_cron.sql`, replace `<DCA_KEEPER_SECRET>` with the
-same value as the function secret, and run it in the SQL editor. Don't commit the edited file.
+Schedule it with `frontend/supabase/cron.sql`: store `project_url` and `cron_secret` in Vault from the
+SQL editor as its header says, so nothing is pasted into a tracked file. `migration_008` is superseded.
 
 Check it: `select id, status_code, left(content::text, 300) from net._http_response order by id desc limit 5;`
 A 200 with `"checked": N` is a keeper pass.

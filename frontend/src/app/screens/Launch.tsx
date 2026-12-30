@@ -224,7 +224,7 @@ function DepositTicket({ data, token, quote, pick, lp, unlisted }: {
         onConfirm={() => {
           if (disabled) return;
           setReviewOpen(false);
-          void lp.deposit({ token, quote, amountToken: a, amountQuote: b, hook: pool?.hook, firstDeposit: !priced }).then(() => { balToken.refetch(); balQuote.refetch(); });
+          void lp.deposit({ token, quote, amountToken: a, amountQuote: b, hook: pool?.hook, firstDeposit: !priced, reviewed: priced ? { token: rToken, quote: rQuote } : undefined }).then(() => { balToken.refetch(); balQuote.refetch(); });
         }}
       />
       <div style={{ padding: "14px 16px 10px" }} className="flex flex-col gap-3">

@@ -125,3 +125,39 @@ Leave `zod` alone unless the tree is already on zod 4: its patched line is a maj
   RPC that returns one row for one address.
 - **CI:** `.github/workflows/test.yml` runs only Foundry. Add a frontend job:
   `pnpm install --frozen-lockfile && pnpm typecheck && pnpm build && pnpm audit --prod --audit-level=high`.
+
+## 6. Infrastructure simulations, 2026-12-30 (code fixes on `claude/mainnet-prep-continue-2026-12-30`)
+
+Twelve local simulations (API, scheduled jobs, keeper wallet, AI report, database roles, indexers,
+frontend injection, transaction safety, supply chain, secrets, SDK/MCP, hosting and deploy). Fixed in
+code: keeper fee cap signed into every transaction, pending-transaction guard, revert halt, `KEEPER_MAX_TX`
+capped at 50; job leases of 120 s released at the end, network guard before any write, a monotonic
+cursor, per-job heartbeats; indexer re-reads replace their range (reorgs), drop duplicate or foreign logs,
+skip out-of-bounds rows instead of stalling, and never count a block the node can't show; API rate-limit
+keys validated with a per-instance ceiling, bounded caches; AI report single writer, per-call budget,
+only plain-prose notes stored; `touch_wallet` flood fix, sequences closed, 2 s timeout for the public
+roles, whole-day wallet profiles; swap check against Chainlink through a second RPC, deposits refused
+if the pool moved since review, deadlines from the chain clock, hookmate's router refused.
+
+Run `migration_011_network.sql` then `migration_012_hardening.sql` on the testnet project before
+deploying the functions; the Base project gets both from `baseline.sql`.
+
+Still for the owner, outside the code:
+- **Which IP header the platform writes.** `clientIp` trusts `cf-connecting-ip`, then the first
+  `x-forwarded-for` hop. Send one request to the deployed `poincare-api` with a made-up
+  `x-forwarded-for` and `cf-connecting-ip` and check (in the function log) that the platform replaces
+  them. If it doesn't, switch `clientIp` to the last hop.
+- **GitHub environments** `npm` and `supabase-mainnet`: deployment branches "main" only, a required
+  reviewer, and `main` protected. The workflow's `if:` checks are not a boundary on their own.
+- **Supabase settings:** max rows 1000 or less; exposed schemas `public` only; sign-ups and anonymous
+  sign-ins off (the site uses no Auth); pg_graphql off if unused; extensions only in `extensions`;
+  check `select relname, relacl from pg_class where relnamespace='public'::regnamespace and relacl::text ~ 'anon='`
+  returns nothing after any dashboard change. Prune `net._http_response`. Testnet: delete the unused
+  Vault secret `dca_keeper_secret` left by migration 008.
+- **Heartbeats:** set `HEARTBEAT_URL_INDEXER` and `HEARTBEAT_URL_DCA_KEEPER` (the old shared
+  `HEARTBEAT_URL` is no longer read).
+- **A mainnet site build** now needs its own `VITE_SUPABASE_URL` and publishable key, or
+  `ALLOW_NO_BACKEND=1` set on purpose.
+- **Known, left for after launch:** react-router 6.30.6 has a ReDoS advisory with no 6.x fix (only the
+  tab of whoever opens a crafted link hangs; the v7 upgrade fixes it). The MCP server's confirmCode is a
+  speed bump, not a human check: keep `send=true` off unless needed.

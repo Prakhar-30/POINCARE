@@ -26,6 +26,7 @@ sql -d testnet -c "insert into swaps (tx_hash, block_number, trader, zero_for_on
   values ('$T', 500, '$W', true, 'buy_weth', 100, 0.05, 2000, 100, true, 0.01, 1, '$H'); insert into dca_index_cursor values ('$H', 900)"
 sql -d testnet -f "$SQL/migration_010_indexer.sql" >/dev/null
 sql -d testnet -f "$SQL/migration_011_network.sql" >/dev/null
+sql -d testnet -f "$SQL/migration_012_hardening.sql" >/dev/null
 sql -d mainnet -f "$SQL/baseline.sql" >/dev/null
 
 shape="select table_name, column_name, data_type, is_nullable, coalesce(column_default, '') from information_schema.columns where table_schema = 'public'
@@ -68,6 +69,12 @@ expect "made-up wallets are capped"    mainnet service_role "select count(*) <= 
 expect "slots run out"                 mainnet service_role "select string_agg(take_slot('s', 2, 60)::text, ',') from generate_series(1, 4)" "true,true,false,false"
 expect "a lease is exclusive"          mainnet service_role "select try_lease('k', 50); select try_lease('k', 50)" "$(printf 't\nf')"
 expect "service stores a swap twice"   mainnet service_role "insert into swaps (tx_hash, log_index, trader, zero_for_one, side, amount_in, amount_out, price, notional_usdc, hook) select '$T', i, '$W', false, 'sell_weth', 1, 2000, 2000, 2000, '$H' from generate_series(1, 2) i; select refresh_pool_daily('$H', '2020-01-01'); select refresh_pool_daily('$H', '2020-01-01'); select swap_count, volume_usdc from v_pool_totals_by_hook" "$(printf '\n\n2|4000')"
+expect "public cannot touch sequences" mainnet anon "select setval('swaps_id_seq', 9223372036854775807)" denied
+expect "public cannot release a lease"  mainnet anon "select release_lease('k')" denied
+expect "cursor never moves back"        mainnet service_role "select advance_cursor('x', 100); select advance_cursor('x', 50); select last_block from index_cursor where contract = 'x'" "$(printf '\n\n100')"
+expect "a lease is clamped to 10 min"   mainnet service_role "select try_lease('long', 2147483647); select held_until < now() + interval '11 minutes' from leases where lease = 'long'" "$(printf 't\nt')"
+expect "a released lease can be taken"  mainnet service_role "select release_lease('k'); select try_lease('k', 50)" "$(printf '\nt')"
+expect "profiles show whole days"       mainnet anon "select last_seen = date_trunc('day', last_seen) from wallet_profile('$W')" t
 expect "every table has row security"  mainnet service_role "select count(*) from pg_tables where schemaname = 'public' and not rowsecurity" 0
 
 if sql -d testnet -f "$SQL/migration_011_network.sql" >/dev/null 2>&1; then echo "FAILED: 011 ran twice"; fail=1; else echo "ok: 011 refuses to run twice"; fi

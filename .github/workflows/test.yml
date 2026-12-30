@@ -78,7 +78,7 @@ jobs:
         working-directory: frontend
         run: |
           pnpm install --frozen-lockfile
-          for network in base unichain-sepolia; do VITE_NETWORK=$network pnpm build; done
+          for network in base unichain-sepolia; do ALLOW_NO_BACKEND=1 VITE_NETWORK=$network pnpm build; done
           node ../analytics/posthog/check-events.mjs
 
       - name: Database

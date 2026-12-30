@@ -155,6 +155,12 @@ contract DeployPoincareBase is PoincareHookDeployer, PoincareLaunchFactoryDeploy
         p.seedWeth = vm.envOr("SEED_WETH", uint256(0));
         if (p.seedUsdc == 0 && p.seedWeth == 0) {
             require(vm.envOr("ALLOW_UNSEEDED", uint256(0)) == 1, "SEED_USDC and SEED_WETH are required");
+        } else if (p.seedWeth > 0) {
+            // the 500..100000 band only catches a decimals slip: pin today's market price as well,
+            // since a seed 2x off hands half its value to the first arbitrageur
+            uint256 expected = vm.envUint("SEED_PRICE_USDC"); // whole USDC per WETH, e.g. 3412
+            uint256 price = p.seedUsdc * 1e12 / p.seedWeth;
+            require(price * 100 >= expected * 98 && price * 100 <= expected * 102, "seed ratio more than 2% from SEED_PRICE_USDC");
         }
 
         p.minSliceUsdc = vm.envOr("MIN_SLICE_USDC", 10 ** IERC20Metadata(BaseAddresses.USDC).decimals());

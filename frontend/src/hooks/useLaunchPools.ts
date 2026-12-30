@@ -23,8 +23,19 @@ const NATIVE_TOKEN: LaunchToken = { address: NATIVE, symbol: CONTRACTS.nativeSym
 const unique = (xs: Address[]) => [...new Set(xs.map((x) => x.toLowerCase()))] as Address[];
 const same = (a: Address, b: Address) => a.toLowerCase() === b.toLowerCase();
 const refetchInterval = 8000;
-/** A token names itself, so its symbol is untrusted text: no control or text-direction characters, and short. */
-const cleanSymbol = (s: string) => [...s.replace(/[\p{C}\p{Z}]/gu, "")].slice(0, 12).join("") || "?";
+/** A token names itself, so its symbol is untrusted text: no control, text-direction or invisible
+ *  characters, no stacked accents, and short. */
+const INVISIBLE = /[\p{C}\p{Z}\u115F\u1160\u3164\uFFA0\u2800]/gu;
+/** Latin look-alikes from other scripts, folded before comparing with our own symbols. */
+const LOOKALIKE: Record<string, string> = { А: "A", В: "B", С: "C", Е: "E", Н: "H", Т: "T", Ѕ: "S", Ԁ: "D", Ԝ: "W", Ս: "U", Ϲ: "C", Ε: "E", Η: "H", Τ: "T", Ꭰ: "D", Ꮃ: "W", Ꮪ: "S", Ꮯ: "C", Ꭼ: "E", Ꮋ: "H", Ꭲ: "T" };
+const RESERVED = new Set(["ETH", "WETH", "USDC", CONTRACTS.nativeSymbol.toUpperCase()]);
+const OURS = [NATIVE, CONTRACTS.weth, CONTRACTS.usdc];
+const cleanSymbol = (s: string, a: Address) => {
+  const t = [...s.normalize("NFKC").replace(INVISIBLE, "").replace(/(\p{M}{2})\p{M}+/gu, "$1")].slice(0, 12).join("") || "?";
+  const folded = [...t.toUpperCase()].map((c) => LOOKALIKE[c] ?? c).join("");
+  // anyone can call a token "USDC": one that is not ours carries the end of its address
+  return RESERVED.has(folded) && !OURS.some((o) => same(o, a)) ? `${t}·${a.slice(-4)}` : t;
+};
 
 /**
  * Everything the Launch screen shows, read from the factory in three batched rounds: what it
@@ -82,7 +93,7 @@ export function useLaunchPools() {
     const i = erc20s.findIndex((x) => same(x, a));
     const symbol = meta.data?.[2 * i]?.result as string | undefined;
     const decimals = meta.data?.[2 * i + 1]?.result as number | undefined;
-    return symbol === undefined || decimals === undefined ? undefined : { address: a, symbol: cleanSymbol(symbol), decimals };
+    return symbol === undefined || decimals === undefined ? undefined : { address: a, symbol: cleanSymbol(symbol, a), decimals };
   };
 
   const pools: LaunchPool[] = hooks.flatMap((hook, i) => {

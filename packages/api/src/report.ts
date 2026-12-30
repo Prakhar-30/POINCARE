@@ -57,7 +57,7 @@ where the spread is charged) and the kind that is not (choppy markets that go no
 one the current numbers look like.
 
 Around 3 to 5 sentences per paragraph at most. Do not invent figures that are not in the data.
-Do not tell anyone to deposit or withdraw.`;
+Do not tell anyone to deposit or withdraw. Plain text only: no markdown, lists, links or web addresses.`;
 
 type Note = { body: string; model: string | null; created_at: string };
 
@@ -78,8 +78,8 @@ export async function reportFacts(db: Db, poincare: PoincareClient) {
   const t = totals[0];
   const volume = Number(t?.volume_usdc ?? 0), paid = Number(t?.paid_volume ?? 0);
   return {
-    trend: r.trend,
-    riskLevel: r.level === "building" ? "watching" : r.level,
+    trend: (["none", "up", "down"] as const).find((x) => x === r.trend) ?? "none",
+    riskLevel: r.level === "engaged" ? "engaged" : r.level === "building" ? "watching" : "calm",
     progressToTrendPct: round(Math.min(1, r.evidence.progress) * 100, 1),
     choppy: r.gated,
     spreadNowPct: round(Math.max(r.spread.buy, r.spread.sell) * 100, 2),
@@ -91,7 +91,7 @@ export async function reportFacts(db: Db, poincare: PoincareClient) {
     downPct: share(charged.filter((s) => s.trend === "down").length, samples.length),
     longestTrendRun: longest,
     avgSpreadWhenChargedPct: round((kappas.reduce((a, k) => a + k, 0) / (charged.length || 1)) * 100, 2),
-    swaps: Number(t?.swap_count ?? 0),
+    swaps: round(Number(t?.swap_count ?? 0), 0),
     volumeUsdc: usd(volume),
     withTrendVolumeUsdc: usd(paid),
     freeVolumeUsdc: usd(volume - paid),
@@ -100,9 +100,17 @@ export async function reportFacts(db: Db, poincare: PoincareClient) {
   };
 }
 
-async function generate(opts: { apiKey: string; models: string[]; fetchFn: typeof fetch }, prompt: string): Promise<{ text: string; model: string }> {
+/** A note every visitor sees: plain prose, 2-4 paragraphs, with figures, no links or markup. */
+export function usableNote(text: string): boolean {
+  const paras = text.split(/\n{2,}/);
+  return text.length >= 200 && text.length <= 4_000 && paras.length >= 2 && paras.length <= 4
+    && !/https?:|www\.|[<>\[\]`*#]|\b[a-z0-9-]+\.(?:com|xyz|io|org|net|app|finance)\b/i.test(text);
+}
+
+async function generate(opts: { apiKey: string; models: string[]; fetchFn: typeof fetch; budget: () => Promise<boolean> }, prompt: string): Promise<{ text: string; model: string }> {
   let status = 0;
   for (const model of opts.models) {
+    if (!(await opts.budget())) break;
     const res = await opts.fetchFn(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
       method: "POST",
       headers: { "Content-Type": "application/json", "x-goog-api-key": opts.apiKey },
@@ -119,10 +127,10 @@ async function generate(opts: { apiKey: string; models: string[]; fetchFn: typeo
       if (TRY_NEXT_MODEL.has(status)) continue;
       break;
     }
-    const candidate = (await res.json())?.candidates?.[0];
+    const candidate = (await res.json().catch(() => null))?.candidates?.[0];
     const text = (candidate?.content?.parts ?? []).map((p: { text?: string }) => p?.text ?? "").join("").trim();
     // a cut-off answer must never be stored: it would be served to everyone until the next one
-    if (text && (!candidate.finishReason || candidate.finishReason === "STOP")) return { text, model };
+    if (candidate?.finishReason === "STOP" && usableNote(text)) return { text, model };
   }
   throw new Error(`no model answered (last status ${status})`);
 }
@@ -142,17 +150,18 @@ export function createReport(opts: { db: Db; poincare: PoincareClient; apiKey?: 
       [last] = await db.select<Note>("ai_notes", `select=body,model,created_at&hook=eq.${hook}&kind=eq.report&order=created_at.desc&limit=1`);
       if (last && now() - Date.parse(last.created_at) < FRESH_MS) return answer(last, true);
       if (!opts.apiKey) return last ? answer(last, true) : json({ error: "not configured" }, 503);
-      const slot = (await db.rpc<boolean>("take_slot", { slot: `report:${hook}`, max_uses: PER_WINDOW, window_sec: FRESH_MS / 1000 }))
-        && (await db.rpc<boolean>("take_slot", { slot: "report:day", max_uses: PER_DAY, window_sec: 86_400 }));
+      // one writer at a time: callers that find the note stale while it is being written share the last one
+      if (!(await db.rpc<boolean>("try_lease", { lease: `report:${hook}`, seconds: 95 }))) return last ? answer(last, true) : json({ error: "cooling down" }, 429);
+      const slot = await db.rpc<boolean>("take_slot", { slot: `report:${hook}`, max_uses: PER_WINDOW, window_sec: FRESH_MS / 1000 });
       if (!slot) return last ? answer(last, true) : json({ error: "cooling down" }, 429);
 
       const facts = await reportFacts(db, poincare);
-      const out = await generate({ apiKey: opts.apiKey, models: opts.models ?? DEFAULT_MODELS.split(","), fetchFn: opts.fetchFn ?? fetch }, `${TASK}\n\nData:\n${JSON.stringify(facts, null, 1)}`);
+      const out = await generate({ apiKey: opts.apiKey, models: opts.models ?? DEFAULT_MODELS.split(","), fetchFn: opts.fetchFn ?? fetch, budget: () => db.rpc<boolean>("take_slot", { slot: "report:day", max_uses: PER_DAY, window_sec: 86_400 }) }, `${TASK}\n\nData:\n${JSON.stringify(facts, null, 1)}`);
       const note: Note = { body: out.text, model: out.model, created_at: new Date(now()).toISOString() };
       await db.upsert("ai_notes", [{ hook, kind: "report", cache_key: note.created_at, ...note }], "hook,kind,cache_key");
       return answer(note, false);
     } catch (e) {
-      console.error("report:", safeErrorText(e));
+      console.error("report:", opts.apiKey ? safeErrorText(e).replaceAll(opts.apiKey, "[key]") : safeErrorText(e));
       return last ? answer(last, true) : json({ error: "report unavailable" }, 502);
     }
   };

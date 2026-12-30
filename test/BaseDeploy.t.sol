@@ -279,6 +279,7 @@ contract BaseDeployTest is Test {
         script.readParams();
 
         vm.setEnv("SEED_USDC", vm.toString(SEED_USDC));
+        vm.setEnv("SEED_PRICE_USDC", "3000");
         vm.setEnv("SEED_WETH", vm.toString(SEED_WETH));
         vm.setEnv("KEEPER", vm.toString(keeper));
         vm.setEnv("TIMELOCK_DELAY", vm.toString(uint256(2 days)));

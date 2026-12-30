@@ -21,18 +21,25 @@ type FakeOpts = {
   /** executeSlice reverts for these ids (e.g. a recipient the token blacklists) */
   revertIds?: bigint[];
   maxFeePerGas?: bigint;
+  /** the priority fee the RPC suggests (a hostile one may say anything) */
+  priorityFee?: bigint;
+  /** an unconfirmed transaction of the keeper's is waiting */
+  pendingTx?: boolean;
+  /** every receipt comes back reverted */
+  receiptsRevert?: boolean;
   chainId?: number;
 };
 const MID = 434_000_000_000_000n; // ~1/2304 WETH per USDC
 const BIG: FakeOrder = { zeroForOne: true, scheduleBudget: 1000n * W, slices: 10 }; // 100 USDC slices
 
 function fakeChain(statusById: Record<string, number>, opts: FakeOpts = {}) {
-  const sent: { fn: string; id: bigint; gas: bigint }[] = [];
+  const sent: { fn: string; id: bigint; gas: bigint; maxFeePerGas?: bigint; maxPriorityFeePerGas?: bigint }[] = [];
   const simulated: string[] = [];
   const ids = Object.keys(statusById).map(BigInt);
   const publicClient = {
     getBlockNumber: async () => 1_000_000n,
-    estimateFeesPerGas: async () => ({ maxFeePerGas: opts.maxFeePerGas ?? 10_000_000n }),
+    estimateFeesPerGas: async () => ({ maxFeePerGas: opts.maxFeePerGas ?? 10_000_000n, maxPriorityFeePerGas: opts.priorityFee ?? 1_000_000n }),
+    getTransactionCount: async ({ blockTag }: { blockTag: string }) => (blockTag === "pending" && opts.pendingTx ? 8 : 7),
     getBalance: async () => W / 100n,
     readContract: async ({ functionName, args, blockNumber }: { functionName: string; args?: readonly unknown[]; blockNumber?: bigint }) => {
       switch (functionName) {
@@ -57,7 +64,7 @@ function fakeChain(statusById: Record<string, number>, opts: FakeOpts = {}) {
         default: throw new Error(`unexpected read ${functionName}`);
       }
     },
-    waitForTransactionReceipt: async ({ hash }: { hash: Hex }) => ({ status: "success", transactionHash: hash }),
+    waitForTransactionReceipt: async ({ hash }: { hash: Hex }) => ({ status: opts.receiptsRevert ? "reverted" : "success", transactionHash: hash }),
     call: async ({ data }: { data: Hex }) => {
       const d = decodeFunctionData({ abi: dcaAbi, data });
       simulated.push(d.functionName);
@@ -68,9 +75,9 @@ function fakeChain(statusById: Record<string, number>, opts: FakeOpts = {}) {
   const walletClient = {
     account: { address: KEEPER },
     chain: { id: opts.chainId ?? 1301 },
-    sendTransaction: async ({ data, gas }: { data: Hex; gas: bigint }) => {
+    sendTransaction: async ({ data, gas, maxFeePerGas, maxPriorityFeePerGas }: { data: Hex; gas: bigint; maxFeePerGas?: bigint; maxPriorityFeePerGas?: bigint }) => {
       const d = decodeFunctionData({ abi: dcaAbi, data });
-      sent.push({ fn: d.functionName, id: (d.args as [bigint])[0], gas });
+      sent.push({ fn: d.functionName, id: (d.args as [bigint])[0], gas, maxFeePerGas, maxPriorityFeePerGas });
       return `0x${sent.length.toString(16).padStart(64, "0")}` as Hex;
     },
   } as unknown as WalletClient;
@@ -214,5 +221,29 @@ describe("runKeeper", () => {
     };
     await runKeeper({ ...c, deployment: withDca({ ...BASE_SHAPED, blockMs: 200 }, DCA) });
     expect(blocks).toEqual([75n, 300n, 600n]);
+  });
+
+  it("signs at most the fee cap, whatever the RPC suggests at send time", async () => {
+    const c = fakeChain({ "1": 0, "2": 0 }, { priorityFee: 400_000_000_000n });
+    await runKeeper({ ...c, deployment: dep, maxFeeGwei: 0.1 });
+    expect(c.sent.length).toBe(2);
+    for (const t of c.sent) {
+      expect(t.maxFeePerGas).toBe(100_000_000n);
+      expect(t.maxPriorityFeePerGas).toBe(100_000_000n);
+    }
+  });
+
+  it("sends nothing behind an unconfirmed transaction of its own", async () => {
+    const c = fakeChain({ "1": 0, "2": 0 }, { pendingTx: true });
+    const run = await runKeeper({ ...c, deployment: dep });
+    expect(c.sent).toHaveLength(0);
+    expect(run.held["pending-tx"]).toBe(2);
+  });
+
+  it("stops after three reverts and never sends more than 50 a pass", async () => {
+    const c = fakeChain(Object.fromEntries(Array.from({ length: 10 }, (_, i) => [String(i + 1), 0])), { receiptsRevert: true });
+    const run = await runKeeper({ ...c, deployment: dep, maxTx: 100_000 });
+    expect(c.sent).toHaveLength(3);
+    expect(run.held.halted).toBe(7);
   });
 });

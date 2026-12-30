@@ -19,7 +19,7 @@ import { readConfig } from "./config.js";
 import { createServer, type Signer } from "./server.js";
 
 async function main() {
-  const { deployment, rpcUrl, privateKey, maxOrderUsdc } = readConfig(process.env);
+  const { deployment, rpcUrl, privateKey, maxOrderUsdc, maxOrderWeth } = readConfig(process.env);
   const transport = http(rpcUrl);
   const publicClient = createPublicClient({ chain: chainOf(deployment), transport }) as PublicClient;
   await assertChain(publicClient, deployment).catch((e) => {
@@ -34,6 +34,7 @@ async function main() {
     signer = {
       address: account.address,
       maxOrderUsdc,
+      maxOrderWeth,
       send: async (tx) => {
         await assertChain(publicClient, deployment);
         return sendTx(wallet, publicClient, tx);

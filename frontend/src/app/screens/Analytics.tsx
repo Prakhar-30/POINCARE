@@ -67,7 +67,7 @@ export function Analytics() {
             <Tape bare title="Recent trades" rows={tape.rows} onLoadMore={tape.loadMore} hasMore={tape.hasMore} loadingMore={tape.loadingMore} maxHeight={360} empty="No trades yet." />
           </Disclosure>
           <Disclosure label="Written summary" onOpen={() => setAsk(true)}>
-            {report.data ? <div className="prose-plain">{report.data.body.split(/\n{2,}/).map((p) => <p key={p.slice(0, 40)}>{p}</p>)}<small>Written by AI from the figures on this page.</small></div>
+            {report.data ? <div className="prose-plain">{report.data.body.split(/\n{2,}/).map((p, i) => <p key={i}>{p}</p>)}<small>Written by AI from the figures on this page.</small></div>
               : report.isError ? <p className="empty-line">The summary is not available right now.</p>
               : <p className="empty-line">Writing…</p>}
           </Disclosure>

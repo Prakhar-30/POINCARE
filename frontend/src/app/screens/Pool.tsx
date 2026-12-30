@@ -141,7 +141,7 @@ function Deposit({ price, size, bal, lp, paused }: { price: number; size: number
   const onConfirm = async () => {
     if (disabled) return;
     setReviewOpen(false);
-    await lp.add({ usdc, weth, valueUsdc: value });
+    await lp.add({ usdc, weth, valueUsdc: value, reviewedPrice: price });
     setTimeout(lp.reset, 2500);
   };
 
