@@ -1,7 +1,6 @@
 [profile.default]
 bytecode_hash = "none"
 evm_version = "cancun"
-ffi = true
 fs_permissions = [{access = "read-write", path = ".forge-snapshots/"}, {access = "read-write", path = "./analysis/simulation/"}, {access = "read-write", path = "./deployments/"}]
 libs = ["lib"]
 out = "out"

@@ -27,9 +27,10 @@ import {BaseAddresses} from "./BaseAddresses.sol";
 import {PoincareHookDeployer} from "./DeployPoincareUnichain.s.sol";
 import {PoincareLaunchFactoryDeployer} from "./DeployPoincareLaunchFactory.s.sol";
 
-/// @dev The one Safe call the script needs, to tell a Safe from any other contract.
+/// @dev The two Safe calls the script needs, to tell a real multisig from any other contract.
 interface ISafeLike {
     function getThreshold() external view returns (uint256);
+    function isOwner(address owner) external view returns (bool);
 }
 
 /// @title DeployPoincareBase: the whole Poincaré set on Base mainnet, governed from the first block
@@ -38,9 +39,7 @@ interface ISafeLike {
 ///              `test/DeployedConfig.t.sol`), bound to the USDC/WETH dynamic-fee pool (tick spacing
 ///              60) on the canonical Base PoolManager; protocol cut 0.3% of the spread, none of the fee
 ///           2. PoincareLens on it
-///           3. initialize the pool and seed hook-owned liquidity with SEED_USDC / SEED_WETH (exact
-///              approvals, exact minimums: a deposit landed between initialize and the seed makes the
-///              seed revert instead of joining at someone else's price)
+///           3. initialize the pool
 ///           4. PoincareRouter on the PoolManager (never hookmate's Base router: finding F-2)
 ///           5. PoincareDCA on that Lens and router, 6-decimal USDC minimums, optional KEEPER
 ///           6. governance: the hook to a TimelockController (Safe sole proposer/canceller/executor,
@@ -48,6 +47,9 @@ interface ISafeLike {
 ///              to the Safe (Ownable2Step: the Safe must call acceptOwnership, see MAINNET.md)
 ///           7. PoincareLaunchFactory (unless DEPLOY_LAUNCH_FACTORY=false), handed to its own
 ///              timelock in the same way, the Safe as guardian
+///           8. seed hook-owned liquidity with SEED_USDC / SEED_WETH, after the handover (exact
+///              approvals, exact minimums: a deposit landed first makes the seed revert instead of
+///              joining at someone else's price)
 ///         The deployer keeps no role anywhere; it holds the seed LP shares (locked 10 blocks).
 ///
 ///         Env (addresses checksummed or not; amounts in base units):
@@ -173,7 +175,9 @@ contract DeployPoincareBase is PoincareHookDeployer, PoincareLaunchFactoryDeploy
         require(p.safe != p.deployer, "SAFE must not be the deployer");
         require(p.safe.code.length > 0, "SAFE has no code on this chain");
         (bool ok, bytes memory ret) = p.safe.staticcall(abi.encodeCall(ISafeLike.getThreshold, ()));
-        require(ok && ret.length == 32 && abi.decode(ret, (uint256)) > 0, "SAFE does not answer getThreshold()");
+        require(ok && ret.length == 32, "SAFE does not answer getThreshold()");
+        require(abi.decode(ret, (uint256)) >= 2, "SAFE must need at least 2 signatures");
+        require(!ISafeLike(p.safe).isOwner(p.deployer), "DEPLOYER must not be a SAFE owner");
         require(p.recipient != address(0), "PROTOCOL_RECIPIENT is zero");
         require(p.delay >= MIN_DELAY, "TIMELOCK_DELAY below 1 day");
         require(p.minSliceUsdc > 0 && p.minSliceWeth > 0, "DCA minimum slices must be positive");
@@ -192,6 +196,39 @@ contract DeployPoincareBase is PoincareHookDeployer, PoincareLaunchFactoryDeploy
         // USDC per WETH from base units: USDC has 6 decimals, WETH 18 (checked above).
         uint256 price = seedUsdc * 1e12 / seedWeth;
         require(price >= MIN_SEED_PRICE && price <= MAX_SEED_PRICE, "seed price outside 500..100000 USDC/WETH");
+    }
+
+    // ------------------------------------------------------------------ check a finished deploy
+
+    /// @notice Reads deployments/base*.json and checks the live contracts against them. Sends nothing:
+    ///           forge script script/DeployPoincareBase.s.sol:DeployPoincareBase --sig "check()" --rpc-url $BASE_RPC
+    function check() external view {
+        require(block.chainid == BaseAddresses.CHAIN_ID, "DeployPoincareBase: Base mainnet (8453) only");
+        string memory b = vm.readFile("./deployments/base.json");
+        string memory d = vm.readFile("./deployments/base-dca.json");
+        string memory g = vm.readFile("./deployments/base-governance.json");
+        Result memory r;
+        Params memory p;
+        r.poolManager = IPoolManager(BaseAddresses.POOL_MANAGER);
+        r.hook = PoincareHook(payable(vm.parseJsonAddress(b, ".poincareHook")));
+        r.lens = PoincareLens(vm.parseJsonAddress(b, ".poincareLens"));
+        r.router = PoincareRouter(payable(vm.parseJsonAddress(d, ".router")));
+        r.dca = PoincareDCA(vm.parseJsonAddress(d, ".poincareDCA"));
+        r.hookTimelock = TimelockController(payable(vm.parseJsonAddress(g, ".hookTimelock")));
+        r.factory = PoincareLaunchFactory(vm.parseJsonAddress(g, ".launchFactory"));
+        r.factoryTimelock = TimelockController(payable(vm.parseJsonAddress(g, ".factoryTimelock")));
+        p.deployer = vm.parseJsonAddress(d, ".owner"); // the owner at deploy time
+        p.safe = vm.parseJsonAddress(g, ".safe");
+        p.recipient = vm.parseJsonAddress(g, ".protocolRecipient");
+        p.keeper = vm.parseJsonAddress(d, ".keeper");
+        p.delay = vm.parseJsonUint(g, ".timelockDelay");
+        p.withFactory = address(r.factory) != address(0);
+
+        verify(r, p);
+        require(r.dca.owner() == p.safe, "the Safe has not accepted the DCA yet");
+        require(!r.hook.paused() && !r.dca.paused(), "something is paused");
+        console2.log("Every contract, owner and role matches deployments/base*.json");
+        console2.log("LP shares still on the deployer key (move them to the Safe):", r.hook.balanceOf(p.deployer));
     }
 
     // ------------------------------------------------------------------ deploy
@@ -218,7 +255,6 @@ contract DeployPoincareBase is PoincareHookDeployer, PoincareLaunchFactoryDeploy
         require(
             PoolId.unwrap(r.hook.poolKey().toId()) == PoolId.unwrap(r.hook.expectedPoolId()), "hook bound to wrong pool"
         );
-        if (p.seedUsdc > 0) _seed(r, p);
 
         r.router = new PoincareRouter(r.poolManager);
         (r.minSlice0, r.minSlice1) = Currency.unwrap(c0) == BaseAddresses.USDC
@@ -232,6 +268,8 @@ contract DeployPoincareBase is PoincareHookDeployer, PoincareLaunchFactoryDeploy
             (r.factory, r.factoryTimelock) =
                 _deployFactory(r.poolManager, p.safe, p.quotes, p.recipient, p.delay, p.deployer);
         }
+        // Money goes in last, when the deployer key no longer controls anything it could touch.
+        if (p.seedUsdc > 0) _seed(r, p);
     }
 
     /// @dev Exact approvals and exact minimums, amounts in the pool's sorted order.
@@ -267,7 +305,10 @@ contract DeployPoincareBase is PoincareHookDeployer, PoincareLaunchFactoryDeploy
         require(r.hookTimelock.getMinDelay() == p.delay, "hook timelock delay");
         _checkTimelock(r.hookTimelock, p);
 
-        require(r.dca.owner() == p.deployer && r.dca.pendingOwner() == p.safe, "DCA must be offered to the Safe");
+        require(
+            r.dca.owner() == p.safe || (r.dca.owner() == p.deployer && r.dca.pendingOwner() == p.safe),
+            "DCA must be offered to the Safe"
+        );
         if (p.keeper != address(0)) require(r.dca.isKeeper(p.keeper), "DCA keeper");
 
         if (p.withFactory) {
@@ -303,7 +344,7 @@ contract DeployPoincareBase is PoincareHookDeployer, PoincareLaunchFactoryDeploy
         console2.log("currency1         ", Currency.unwrap(r.key.currency1));
         console2.log("Safe (guardian)   ", p.safe);
         console2.log("revenue recipient ", p.recipient);
-        console2.log("NEXT: the Safe calls PoincareDCA.acceptOwnership() (deployments/safe/, MAINNET.md)");
+        console2.log("NEXT: the Safe calls PoincareDCA.acceptOwnership(), then run check() (MAINNET.md)");
     }
 
     function _persist(Result memory r, Params memory p) internal {

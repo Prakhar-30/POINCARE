@@ -27,7 +27,7 @@ import {PoincareRouterLookup} from "./DeployPoincareRouter.s.sol";
 ///
 ///   (after script/DeployPoincareRouter.s.sol has written deployments/<NETWORK>-router.json)
 ///   NETWORK=base KEEPER=0x... FOUNDRY_PROFILE=deploy forge script script/DeployPoincareDCA.s.sol \
-///     --rpc-url $RPC --private-key $PK --broadcast
+///     --rpc-url $RPC --ledger --broadcast
 ///
 ///         (The deploy profile's optimizer brings the runtime to ~14 KB, under the EIP-170 limit.)
 ///

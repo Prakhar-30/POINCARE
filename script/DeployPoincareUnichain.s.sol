@@ -227,7 +227,7 @@ abstract contract PoincareHookDeployer is Script {
 ///         Run (key passed inline, never committed; the deploy profile keeps init code in limits):
 ///           [WETH=0x... USDC=0x... FAUCET=0x...] [PROTOCOL_RECIPIENT=0x...] FOUNDRY_PROFILE=deploy \
 ///           forge script script/DeployPoincareUnichain.s.sol:DeployPoincareUnichain \
-///             --rpc-url unichain_sepolia --private-key $PK --broadcast
+///             --rpc-url unichain_sepolia --ledger --broadcast
 contract DeployPoincareUnichain is PoincareHookDeployer {
     using PoolIdLibrary for PoolKey;
 

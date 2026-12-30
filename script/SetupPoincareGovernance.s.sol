@@ -70,7 +70,7 @@ abstract contract PoincareGovernance {
 ///
 ///   SAFE=0x... HOOK=0x... [DCA=0x...] [PROTOCOL_RECIPIENT=0x...] [TIMELOCK_DELAY=seconds] \
 ///   forge script script/SetupPoincareGovernance.s.sol --rpc-url unichain_sepolia \
-///     --private-key $PK --broadcast
+///     --ledger --broadcast
 ///
 ///         Then, from the Safe: `PoincareDCA.acceptOwnership()`. Revenue goes to the Safe unless
 ///         PROTOCOL_RECIPIENT says otherwise. The default delay matches Uniswap governance's.

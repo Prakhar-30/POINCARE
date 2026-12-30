@@ -6,19 +6,23 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   test:
     name: Foundry Project
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           submodules: recursive
+          persist-credentials: false
 
       - name: Install Foundry
-        uses: foundry-rs/foundry-toolchain@v1
+        uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1.9.2
         with:
-          version: stable
+          version: v1.11.0
 
       # The default profile skips test/sim (the fork replays need an archive RPC), so this is
       # the whole offline suite: unit, fuzz, invariant, manipulation, calibration, regression.
@@ -41,3 +45,40 @@ jobs:
       # (via-IR + optimizer); make sure that build stays green, not only the default one.
       - name: Deploy scripts compile (deploy profile)
         run: FOUNDRY_PROFILE=deploy forge build script/DeployPoincareBase.s.sol script/SafeAcceptOwnershipBatch.s.sol
+
+  app:
+    name: Packages, app and database
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+        with:
+          package_json_file: packages/package.json
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+
+      - name: Packages
+        working-directory: packages
+        run: pnpm install --frozen-lockfile && pnpm check
+
+      # the copies of the SDK in the app and the edge functions must match packages/
+      - name: Generated code is up to date
+        working-directory: packages
+        run: |
+          pnpm --dir sdk sync:frontend
+          pnpm --dir api bundle:edge
+          git diff --exit-code
+
+      - name: App
+        working-directory: frontend
+        run: |
+          pnpm install --frozen-lockfile
+          for network in base unichain-sepolia; do VITE_NETWORK=$network pnpm build; done
+
+      - name: Database
+        run: frontend/scripts/test-schema.sh

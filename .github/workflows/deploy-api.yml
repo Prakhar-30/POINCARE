@@ -1,50 +1,65 @@
-name: Deploy HTTP API
+name: Deploy edge functions
 
-# Redeploys a Supabase edge function from frontend/supabase/functions: `poincare-api` (the HTTP
-# API, the default) or `explain` (the AI summaries on the Analytics page).
+# Deploys the Supabase functions in frontend/supabase/functions to one network's project.
 # Started by hand only (Actions tab, "Run workflow"); it never runs on a push.
-# Needs one repository secret, SUPABASE_ACCESS_TOKEN: a Supabase personal access token
-# (supabase.com/dashboard/account/tokens). The function's own secrets (POINCARE_DCA_ADDRESS,
-# optional POINCARE_RPC_URL) are already set on the project and are not touched here.
+#
+# Each network is a GitHub environment (Settings, Environments: `supabase-testnet` and
+# `supabase-mainnet`) holding its own SUPABASE_ACCESS_TOKEN secret and SUPABASE_PROJECT_REF
+# variable, so a testnet run cannot touch mainnet. Require a reviewer on `supabase-mainnet`.
+# The functions' own secrets live in Supabase (frontend/supabase/README.md) and are not touched.
 
 on:
   workflow_dispatch:
     inputs:
-      function:
-        description: Which function to deploy
+      network:
+        description: Which project
         type: choice
-        options: [poincare-api, explain]
-        default: poincare-api
+        options: [testnet, mainnet]
+        default: testnet
+      function:
+        description: Which function
+        type: choice
+        options: [all, poincare-api, indexer, dca-keeper, explain]
+        default: all
 
 permissions:
   contents: read
 
 jobs:
   deploy:
-    name: Deploy ${{ inputs.function }}
+    name: ${{ inputs.function }} to ${{ inputs.network }}
+    if: inputs.network == 'testnet' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    environment: supabase-${{ inputs.network }}
     defaults:
       run:
         working-directory: frontend
     env:
-      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
-      PROJECT_REF: gogjpdgluflntcgsarhn
+      PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
       FUNCTION: ${{ inputs.function }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
-      - uses: supabase/setup-cli@v1
+      - uses: supabase/setup-cli@1dedf2c611547ede7232d26866dd3c56ab903bbb # v1.7.3
         with:
           version: 3.4.0
 
-      # --no-verify-jwt: the API is public and keyless; callers send the site's publishable key,
-      # which is not a JWT (see frontend/SECURITY-BACKEND.md).
+      # --no-verify-jwt: the public functions are keyless and the scheduled ones check their own secret
       - name: Deploy
-        run: supabase functions deploy "$FUNCTION" --remote="$PROJECT_REF" --no-verify-jwt --yes
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+        run: |
+          test -n "$PROJECT_REF" || { echo "set SUPABASE_PROJECT_REF on this environment"; exit 1; }
+          [ "$FUNCTION" = all ] && list="poincare-api indexer dca-keeper explain" || list="$FUNCTION"
+          for f in $list; do supabase functions deploy "$f" --project-ref "$PROJECT_REF" --no-verify-jwt; done
 
       - name: Smoke test
-        if: inputs.function == 'poincare-api'
         run: |
-          curl -fsS "https://$PROJECT_REF.supabase.co/functions/v1/poincare-api/health"
-          echo
-          curl -fsS -o /dev/null -w "lp/position: %{http_code}\n" "https://$PROJECT_REF.supabase.co/functions/v1/poincare-api/lp/position?owner=0x000000000000000000000000000000000000dEaD"
+          base="https://$PROJECT_REF.supabase.co/functions/v1"
+          curl -fsS "$base/poincare-api/health"; echo
+          for f in indexer dca-keeper; do
+            code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$base/$f")
+            echo "$f without its secret: $code"; test "$code" = 401
+          done

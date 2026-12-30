@@ -19,10 +19,17 @@ import {DeployPoincareBase} from "../script/DeployPoincareBase.s.sol";
 import {DeployPoincareUnichain} from "../script/DeployPoincareUnichain.s.sol";
 import {SafeAcceptOwnershipBatch} from "../script/SafeAcceptOwnershipBatch.s.sol";
 
-/// @dev Stands in for a Safe: answers getThreshold(), and is a contract account.
+/// @dev Stands in for a Safe: a contract account with a threshold and one known owner.
 contract MockSafe {
-    function getThreshold() external pure returns (uint256) {
-        return 2;
+    uint256 public immutable getThreshold;
+    address immutable owner;
+
+    constructor(uint256 threshold, address owner_) {
+        (getThreshold, owner) = (threshold, owner_);
+    }
+
+    function isOwner(address who) external view returns (bool) {
+        return who == owner;
     }
 }
 
@@ -49,7 +56,7 @@ contract BaseDeployTest is Test {
         _constructAt(BaseAddresses.WETH, abi.encodePacked(type(MockERC20).creationCode, abi.encode("Wrapped Ether", "WETH", uint8(18))));
         MockERC20(BaseAddresses.USDC).mint(deployer, SEED_USDC);
         MockERC20(BaseAddresses.WETH).mint(deployer, SEED_WETH);
-        safe = address(new MockSafe());
+        safe = address(new MockSafe(2, makeAddr("safe owner")));
         script = new DeployPoincareBase();
     }
 
@@ -195,6 +202,20 @@ contract BaseDeployTest is Test {
         DeployPoincareBase.Params memory p = _params();
         p.safe = BaseAddresses.WETH; // a contract, but not a Safe
         vm.expectRevert(bytes("SAFE does not answer getThreshold()"));
+        script.deploy(p);
+    }
+
+    function test_deploy_refusesSingleSignerSafe() public {
+        DeployPoincareBase.Params memory p = _params();
+        p.safe = address(new MockSafe(1, makeAddr("safe owner")));
+        vm.expectRevert(bytes("SAFE must need at least 2 signatures"));
+        script.deploy(p);
+    }
+
+    function test_deploy_refusesDeployerAsSafeOwner() public {
+        DeployPoincareBase.Params memory p = _params();
+        p.safe = address(new MockSafe(2, deployer));
+        vm.expectRevert(bytes("DEPLOYER must not be a SAFE owner"));
         script.deploy(p);
     }
 

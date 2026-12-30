@@ -209,7 +209,7 @@ Steps 1 and 2 are done for Unichain Sepolia (above). Steps 3 to 5 need the Supab
 cast wallet new
 
 KEEPER=0x<keeper address> FOUNDRY_PROFILE=deploy forge script script/DeployPoincareDCA.s.sol \
-  --rpc-url unichain_sepolia --private-key $PK --broadcast
+  --rpc-url unichain_sepolia --ledger --broadcast
 ```
 
 This writes `deployments/unichain-sepolia-dca.json` (contract address, owner, keeper, block, and

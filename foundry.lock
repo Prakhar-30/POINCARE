@@ -1,14 +1,14 @@
 {
   "lib/forge-std": {
-    "rev": "8bbcf6e3f8f62f419e5429a0bd89331c85c37824"
+    "rev": "257559546b763ec5fa7371fb77fef9102db86446"
   },
   "lib/hookmate": {
-    "rev": "33408fbc15e083eb0bc4205fa37cb6ba0a926f44"
+    "rev": "ef3e9845e0b2bc9cd5810644d7d337b00c47bc75"
   },
   "lib/solady": {
     "rev": "ab96a830e705de13e0f58cfaefadab4ac8257655"
   },
   "lib/uniswap-hooks": {
-    "rev": "e59fe72c110c3862eec9b332530dce49ca506bbb"
+    "rev": "26dc8e53f812a1ca390d470342adb6cd8c3286ad"
   }
 }

@@ -49,7 +49,7 @@ abstract contract PoincareLaunchFactoryDeployer is PoincareGovernance {
 ///
 ///   SAFE=0x... [QUOTES=0x...,0x...] [PROTOCOL_RECIPIENT=0x...] [TIMELOCK_DELAY=seconds] \
 ///   FOUNDRY_PROFILE=deploy forge script script/DeployPoincareLaunchFactory.s.sol \
-///     --rpc-url unichain_sepolia --private-key $PK --broadcast
+///     --rpc-url unichain_sepolia --ledger --broadcast
 contract DeployPoincareLaunchFactory is Script, PoincareLaunchFactoryDeployer {
     function run() external returns (PoincareLaunchFactory factory, TimelockController timelock) {
         address safe = vm.envAddress("SAFE");
