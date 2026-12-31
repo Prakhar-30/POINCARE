@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { type PublicClient, encodeAbiParameters, encodeEventTopics, parseAbi, zeroAddress } from "viem";
 import { entryPoint07Address } from "viem/account-abstraction";
-import { UNICHAIN_SEPOLIA } from "@poincaretrade/sdk";
+import { UNICHAIN_SEPOLIA, dcaAbi } from "@poincaretrade/sdk";
 import { BASE_SHAPED } from "../../sdk/test/fixtures.js";
 import { indexPool, poolIdOf } from "../src/poolIndexer.js";
 
@@ -104,6 +104,22 @@ describe("indexPool", () => {
     } as unknown as PublicClient })).swaps.map((s) => s.trader.slice(-2));
     expect(await go(entryPoint07Address)).toEqual(["c1", "c2"]);
     expect(await go(ROUTER)).toEqual(["a1", "a1"]); // a contract that only pretends to be an entry point
+  });
+
+  it("credits a scheduled order's fill to the order's owner, not the keeper that sent it", async () => {
+    const dep = UNICHAIN_SEPOLIA, owner = "0x00000000000000000000000000000000000000d1";
+    const fill = (logIndex: number, id: bigint, address: string) => ({
+      address, logIndex, data: encodeAbiParameters([{ type: "uint64" }, { type: "uint256" }, { type: "uint256" }, { type: "uint256" }, { type: "uint32" }, { type: "uint256" }], [0n, W, W, 0n, 1, 0n]),
+      topics: encodeEventTopics({ abi: dcaAbi, eventName: "SliceExecuted", args: { id } }),
+    });
+    const base = client([swap(3, 100n * W, -W / 20n)]).client;
+    const go = async (to: string, emitter: string) => (await indexPool({ deployment: dep, poolId: POOL, fromBlock: 1n, publicClient: {
+      ...base, getTransaction: async () => ({ from: USER, to }), getTransactionReceipt: async () => ({ logs: [fill(8, 7n, emitter)] }),
+      readContract: async (c: { functionName: string; args?: [bigint] }) => (c.functionName === "getOrder" && c.args![0] === 7n ? { owner } : base.readContract(c as never)),
+    } as unknown as PublicClient })).swaps.map((s) => s.trader);
+    expect(await go(dep.dca!, dep.dca!)).toEqual([owner]);
+    expect(await go(dep.dca!, ROUTER)).toEqual([USER.toLowerCase()]); // the fill event must come from the DCA itself
+    expect(await go(ROUTER, dep.dca!)).toEqual([USER.toLowerCase()]);
   });
 
   it("never asks for plain LP-token transfers, which anyone can spam", async () => {

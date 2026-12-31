@@ -58,7 +58,7 @@ export const PAGES: DocPage[] = [
       <>
         <CardGrid items={[
           { to: "how-it-works", title: "How Poincaré works", body: "New here? The problem and the idea, in plain words with figures.", icon: "eye" },
-          { to: "trust", title: "Why you can trust it", body: "No owner, no oracle, a hard 5% cap, and two independent reviews.", icon: "shield" },
+          { to: "trust", title: "Why you can trust it", body: "Fixed pricing rules, no oracle, a hard 5% cap, and two independent reviews.", icon: "shield" },
           { to: "quickstart", title: "Quickstart", body: "Read the regime, quote a swap and plan a DCA order in five minutes.", icon: "spark" },
           { to: "sdk", title: "TypeScript SDK", body: "@poincaretrade/sdk: one client for regime, quotes, swaps, liquidity and DCA orders, with unsigned transactions for any signer.", icon: "layers" },
           { to: "mcp", title: "MCP server", body: "19 tools and 4 strategy prompts for Claude and any MCP client. Unsigned by default; swaps and liquidity are never sent.", icon: "curve" },

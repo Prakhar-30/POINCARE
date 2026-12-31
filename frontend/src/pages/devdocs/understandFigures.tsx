@@ -93,7 +93,7 @@ export function SidesIllustration() {
 export function GuaranteesIllustration() {
   const items: { title: string; body: string; tone: "accent" | "green" }[] = [
     { title: "No oracle", body: "Nothing outside the pool decides its prices.", tone: "accent" },
-    { title: "No owner", body: "No admin key. Settings are fixed for good at launch, even for us.", tone: "accent" },
+    { title: "Fixed pricing rules", body: "The code and fee settings cannot be changed after launch, even by us.", tone: "accent" },
     { title: "Capped at 5%", body: "The spread can never go higher, and it only ever applies to one side.", tone: "green" },
     { title: "Never a worse deal against the trend", body: "Trading against a trend always gets the plain price.", tone: "green" },
   ];

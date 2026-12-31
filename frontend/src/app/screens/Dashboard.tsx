@@ -142,10 +142,11 @@ function Activity({ me }: { me: ReturnType<typeof useWalletActivity> }) {
   const [shown, setShown] = useState(PAGE);
   const plans = useDcaOrders();
   const fills = useDcaFills(plans.data).data ?? [];
+  const fillTxs = new Set(fills.map((f) => f.txHash.toLowerCase())); // a fill is also a pool trade: list it once, with its plan
   const time = (ts?: string) => (ts ? Date.parse(ts) : Date.now());
 
   const entries: Entry[] = [
-    ...me.swaps.map((t) => {
+    ...me.swaps.filter((t) => !fillTxs.has(t.tx_hash.toLowerCase())).map((t) => {
       const buy = t.side === "buy_weth";
       return { key: t.tx_hash, ts: time(t.ts), hash: t.tx_hash, detail: "", fee: feeText(t.with_trend ? t.spread_frac : 0), ...swapEntry(buy, buy ? t.amount_out : t.amount_in, t.notional_usdc) };
     }),

@@ -1,4 +1,4 @@
-import { type PoincareDeployment, fromPair, hookAbi, marketPrice, marketTrend, sideToZeroForOne, fromWad } from "@poincaretrade/sdk";
+import { type PoincareDeployment, dcaAbi, fromPair, getOrder, hookAbi, marketPrice, marketTrend, sideToZeroForOne, fromWad } from "@poincaretrade/sdk";
 import { type Address, type Hex, type PublicClient, encodeAbiParameters, formatUnits, keccak256, parseAbi, parseAbiItem, parseEventLogs, zeroAddress } from "viem";
 import { entryPoint06Address, entryPoint07Address, entryPoint08Address, entryPoint09Address } from "viem/account-abstraction";
 
@@ -61,16 +61,18 @@ export async function indexPool(opts: {
   const head = (await client.getBlockNumber()) - (opts.confirmations ?? 0n);
   const run: PoolRun = { fromBlock, toBlock: fromBlock - 1n, swaps: [], lpEvents: [], samples: [], behind: false };
 
-  /** Who made the swap at a log index: the sender, or the smart wallet when a bundler sent it. */
+  /** Who made the swap at a log index: the sender, the smart wallet when a bundler sent it, or the order's owner when a DCA keeper did. */
   const traderOf = async (hash: Hex): Promise<(logIndex: number) => string> => {
     const tx = await client.getTransaction({ hash });
-    const from = tx.from.toLowerCase();
-    if (!tx.to || !ENTRY_POINTS.has(tx.to.toLowerCase())) return () => from;
-    const entryPoint = tx.to.toLowerCase();
-    const { logs } = await client.getTransactionReceipt({ hash });
-    // the entry point closes each operation with its event, so a swap belongs to the next one
-    const ops = parseEventLogs({ abi: userOperation, logs }).filter((l) => l.address.toLowerCase() === entryPoint);
-    return (logIndex) => ops.find((o) => o.logIndex > logIndex)?.args.sender.toLowerCase() ?? from;
+    const from = tx.from.toLowerCase(), to = tx.to?.toLowerCase();
+    const viaDca = !!to && to === dep.dca?.toLowerCase();
+    if (!to || (!viaDca && !ENTRY_POINTS.has(to))) return () => from;
+    const logs = (await client.getTransactionReceipt({ hash })).logs.filter((l) => l.address.toLowerCase() === to);
+    // both contracts close each swap they carried with their own event, so a swap belongs to the next one
+    const closers = viaDca
+      ? await Promise.all(parseEventLogs({ abi: dcaAbi, eventName: "SliceExecuted", logs }).map(async (l) => ({ at: l.logIndex, who: (await getOrder(client, dep, l.args.id))?.owner })))
+      : parseEventLogs({ abi: userOperation, logs }).map((l) => ({ at: l.logIndex, who: l.args.sender }));
+    return (logIndex) => closers.find((c) => c.at > logIndex)?.who?.toLowerCase() ?? from;
   };
 
   const readPage = async (from: bigint, to: bigint) => {

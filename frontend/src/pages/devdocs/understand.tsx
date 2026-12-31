@@ -90,7 +90,7 @@ export const UNDERSTAND_PAGES: Page[] = [
 
         <H2>Read next</H2>
         <CardGrid items={[
-          { to: "trust", title: "Why you can trust it", body: "No owner, no oracle, a hard cap, and two independent reviews.", icon: "shield" },
+          { to: "trust", title: "Why you can trust it", body: "Fixed pricing rules, no oracle, a hard cap, and two independent reviews.", icon: "shield" },
           { to: "regime", title: "The pool's state", body: "Calm, building or trending, and how to read it in code.", icon: "wave" },
           { to: "dca-orders", title: "Spread-aware DCA", body: "Orders that wait out the spread and still finish on time.", icon: "layers" },
           { to: "alerts", title: "Regime alerts", body: "Get a message when a trend starts or ends.", icon: "gauge" },
@@ -104,14 +104,15 @@ export const UNDERSTAND_PAGES: Page[] = [
     slug: "trust",
     group: GROUP,
     title: "Why you can trust it",
-    lede: "Poincaré has no owner and no outside price feed, its settings are fixed for good, and its spread is capped. Two independent security reviews have looked at it, and four years of back-tests support it. Here is what holds, and the limits that still apply.",
-    keywords: "trust safety guarantees no owner immutable oracle cap reviews audit evidence backtest limits",
+    lede: "Poincaré uses no outside price feed, its pricing rules are fixed for good, its spread is capped, and nobody else can move your deposit. Two independent security reviews have looked at it, and four years of back-tests support it. Here is what holds, and the limits that still apply.",
+    keywords: "trust safety guarantees owner admin pause protocol fee immutable oracle cap reviews audit evidence backtest limits",
     body: () => (
       <>
         <H2>What always holds</H2>
         <GuaranteesIllustration />
         <Ul>
-          <li><B>Nobody can change the rules.</B> There is no admin, no upgrade and no fee switch. What was deployed is what runs.</li>
+          <li><B>The pricing rules are fixed.</B> The code cannot be upgraded, and nobody can change the pool's fee settings or how the spread is worked out.</li>
+          <li><B>Your deposit stays yours.</B> Nobody can move it, and withdrawals cannot be paused.</li>
           <li><B>No outside feed to trust.</B> The pool works only from its own market, so there is no oracle to fail or to be bribed.</li>
           <li><B>Faking a trend does not pay.</B> Moving the real price costs money, and the side that is not charged only ever gets the plain price, so there is no prize to collect.</li>
           <li><B>Quotes match swaps.</B> The quote you see is worked out by the same code the swap uses.</li>
@@ -134,6 +135,7 @@ export const UNDERSTAND_PAGES: Page[] = [
 
         <H2>Limits you should know</H2>
         <Ul>
+          <li><B>We keep a few controls.</B> A multisig sets our share of what traders already pay: today 0.3% of the spread and none of the fee, never more than 25% of either. Changes wait through a public delay. The multisig can also pause swaps and new deposits at once in an emergency; turning them back on waits through the delay.</li>
           <li><B>Liquidity is full-range.</B> It is simpler to hold, but less capital-efficient than a concentrated position.</li>
           <li><B>Back-tests are not promises.</B> Real markets can behave differently from history.</li>
         </Ul>

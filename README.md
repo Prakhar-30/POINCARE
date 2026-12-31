@@ -26,8 +26,9 @@ everyone in a calm market, trades at the plain pool price.
 - **For integrators:** it is a standard v4 pool. The canonical `V4Quoter` prices it correctly, and
   a view-only quoter is provided.
 
-It needs no oracle, keeper or off-chain operator. Its only input is the pool's own price. It has
-no owner, its settings are fixed at deployment, and the extra spread has a hard cap.
+It needs no oracle, keeper or off-chain operator. Its only input is the pool's own price. Its
+pricing rules are fixed at deployment and the extra spread has a hard cap. The owner, a multisig behind
+a timelock, can only set the protocol's share (at most 25%) and pause swaps and deposits, never withdrawals.
 
 ## Results
 
