@@ -48,7 +48,8 @@ The chosen variant was ahead of plain on 149 of 150 paths. Raw "LP vs plain" ris
 intervals, but only by charging flat-market flow: at equal false-alarm rates (about 7%), 2 s
 captures the most trend flow (34% against 31% at 3 s and 27% at 5 s). Uninformed flow that is
 charged by mistake mostly routes elsewhere, so a high false-alarm rate costs volume that this
-model does not price; the choice holds false alarms near 7%.
+model does not price; the choice holds false alarms near 7%
+(10% in the larger check of section 4).
 
 ## 2. LP lock length (S6 JIT, `base200ms/lock*/S6.csv`)
 
@@ -124,3 +125,34 @@ S3 at 4,000 runs (seeds 11–14, `base200ms/launch-farm/`) put it back in line: 
 mean −21.7 bps, 31% positive, p95 +84, LPs +20.2 bps (Unichain: −20.8, 26%, p95 +62). Without
 the 1 s interval (every 0.2 s block) it was −24.5, 29%, p95 +56, LPs +18.8, so the interval is
 kept for its detection, not for this family.
+
+## 4. The same settings on real ETH prices (2026-12-31)
+
+Sections 1 to 3 use made-up markets. This check replays the shipped Base settings on real one-second
+ETH/USDT prices (Binance), with the hook's detector, fee and spread rules rewritten in C for speed.
+About 800 combinations of settings were searched on three months; the best few were then judged on
+245 days in eight other months.
+
+- **Made-up markets, 4,000 paths:** the shipped settings charge 37.9% of trend flow and 10.1% of
+  flat-market flow. The 7% of section 1 came from 150 paths.
+- **Real prices:** the spread is on at most 0.11% of the time. A real two-second move is about 1.5 to
+  2 bps; the slack is 14 bps. In practice the pool earns like a plain 5 bps pool.
+
+LP result in bps of the deposit per day, by how much trades (turnover a day) and how much extra cost
+ordinary traders accept before they go elsewhere:
+
+| Pool | 0.1, 10 bps | 0.5, 10 bps | 0.5, 3 bps | 2, 5 bps |
+|---|---|---|---|---|
+| Plain 5 bps, and the shipped settings | 0.09 | 3.07 | 2.24 | 13.32 |
+| Flat 9 bps | 0.32 | 4.05 | 2.37 | 16.43 |
+| Flat 10 bps | 0.35 | 4.14 | 2.28 | 16.78 |
+| Best detector found (floor and slack both changed) | 0.38 | 4.21 | 2.36 | 16.73 |
+
+The gain comes from a higher fee floor, about 8 to 10 bps in place of 5. A tuned detector adds at most
+about 0.07 bps a day to a well-chosen flat fee. The price of a higher floor is volume: about a third of
+price-sensitive ordinary trades go elsewhere, against 15% at 5 bps, and more when traders accept only
+3 bps.
+
+Limits: how traders react is a model, not a measurement, and the prices are Binance's, not Base's. The
+shipped configuration is unchanged. The fee floor and the detector cannot be changed after deployment,
+so settle this before it, and rerun section 3 on whatever is chosen.

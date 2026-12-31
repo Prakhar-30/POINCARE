@@ -62,6 +62,10 @@ jobs:
         with:
           node-version: 22
 
+      # a lockfile entry with its own address installs from there, matching hash and all
+      - name: Lockfiles use the npm registry only
+        run: "! grep -hvE '^ +deprecated:' packages/pnpm-lock.yaml frontend/pnpm-lock.yaml | grep -E 'tarball:|git\\+|https?://'"
+
       - name: Packages
         working-directory: packages
         run: pnpm install --frozen-lockfile && pnpm check

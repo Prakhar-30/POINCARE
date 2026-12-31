@@ -44,6 +44,7 @@ jobs:
         with:
           name: npm-packages
           path: .npm-pack/*.tgz
+          include-hidden-files: true
           if-no-files-found: error
 
   # Only npm itself runs here, on the finished files.

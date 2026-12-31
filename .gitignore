@@ -18,7 +18,12 @@ docs/
 # key material never belongs in the repo
 *.pem
 *.key
+*.keystore
 keystore/
+UTC--*
+id_rsa*
+id_ed25519*
+.npmrc
 
 # Node modules
 node_modules/
