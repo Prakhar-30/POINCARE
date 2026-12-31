@@ -1,5 +1,7 @@
 import { createPublicClient, http, isAddressEqual, parseAbi, zeroAddress, type Address } from "viem";
 import { CONTRACTS, IS_MAINNET, LAUNCH_FACTORY_ABI } from "@/config/contracts";
+import { quoteLaunch } from "@/lib/launchQuote";
+import type { LaunchPool } from "@/hooks/useLaunchPools";
 
 /** Chainlink ETH / USD on Base (8 decimals). */
 export const ETH_USD_FEED = "0x71041dddad3595F9CEd3DcCFBe3D1F4b0a16Bb70";
@@ -37,3 +39,12 @@ export async function independentMarketPrice(): Promise<number | null> {
 /** How much worse than the market a swap fills (0.03 = 3% worse); 0 when it is better or unknown. */
 export const belowMarket = (buying: boolean, execPrice: number, market: number | null) =>
   !market || !(execPrice > 0) ? 0 : Math.max(0, buying ? execPrice / market - 1 : 1 - execPrice / market);
+
+/** What a launch pool pays, asked through that second RPC. A new token has no market price to compare with,
+ *  so this is what stops one wrong RPC from setting the minimum of a trade. */
+export async function confirmLaunchQuote(pool: LaunchPool, buying: boolean, amount: bigint, min: bigint): Promise<void> {
+  const out = await quoteLaunch(independent, pool, buying, amount).catch(() => null);
+  if (out === null) throw new Error("The price could not be checked with a second source. Nothing was sent. Try again in a moment.");
+  // the two sources can be a block apart; anything more means one of them is wrong
+  if (min * 100n < out * 90n) throw new Error("The price could not be confirmed: two sources disagree. Nothing was sent. Try again in a moment.");
+}

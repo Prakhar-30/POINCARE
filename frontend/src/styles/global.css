@@ -1306,6 +1306,13 @@ a.lx-card:hover {
   background: transparent;
   outline: none;
 }
+/* a long figure gets smaller rather than cut off */
+.amount-main[data-long="true"] :is(input, output) {
+  font-size: clamp(20px, 6.6vw, 30px);
+}
+.amount-main[data-long="very"] :is(input, output) {
+  font-size: clamp(16px, 5vw, 24px);
+}
 /* the box carries the focus state, so the figure itself needs no underline */
 .amount-main .num-input {
   border-bottom: 0 !important;
@@ -1325,6 +1332,22 @@ a.lx-card:hover {
   font-size: 16px;
   font-weight: 600;
   color: var(--text);
+}
+.token-pick {
+  position: relative;
+  padding: 6px 8px 6px 6px;
+  margin-right: -8px;
+  border-radius: 99px;
+  cursor: pointer;
+  transition: background 0.15s ease-out;
+}
+.token-pick:hover {
+  background: var(--lav-soft);
+}
+.token-pick::after {
+  content: "";
+  position: absolute;
+  inset: -5px 0;
 }
 .field-error {
   margin-top: 6px;

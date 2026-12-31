@@ -1,7 +1,8 @@
 import { useState, type ReactNode } from "react";
+import { Link } from "react-router-dom";
 import { useUrlParams } from "@/hooks/useParam";
 import { useAccount } from "wagmi";
-import { formatUnits, parseUnits, type Address as Addr } from "viem";
+import { formatUnits, type Address as Addr } from "viem";
 import { CHAIN_NAME, EXPLORER, hasLaunchFactory } from "@/config/contracts";
 import { X_PROFILE } from "@/config/links";
 import { useLaunchPools, useTokenBalance, type LaunchPool, type LaunchToken } from "@/hooks/useLaunchPools";
@@ -15,8 +16,8 @@ import { Skel } from "@/components/ui/Skeleton";
 import { ConnectCta } from "@/components/ui/ConnectCta";
 import { PausedNotice } from "@/components/ui/PausedNotice";
 import { ReviewSheet, type ReviewRow } from "@/components/ui/ReviewSheet";
-import { NATIVE } from "@/lib/launch";
-import { fmtNum, fmtPct, shorten } from "@/lib/format";
+import { human, NATIVE, priceText, sameAddress as same, toUnits } from "@/lib/launch";
+import { fmtPct, shorten } from "@/lib/format";
 
 /**
  * Launch pools: a team launching a token runs a Poincaré pool for it beside its other venues.
@@ -24,22 +25,6 @@ import { fmtNum, fmtPct, shorten } from "@/lib/format";
  * The pool list is on the left, the ticket on the right (first on phones, where it is the reason
  * for the visit). The picked pair lives in the URL, so a link can open on a given token.
  */
-
-const compact = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 2 });
-const human = (v: bigint, decimals: number) => {
-  const n = Number(formatUnits(v, decimals));
-  return n >= 1e6 ? compact.format(n) : fmtNum(n, n >= 1 ? 2 : 6);
-};
-/** Typed amount to base units; anything unparseable reads as zero. */
-const toUnits = (v: string, decimals: number) => {
-  try {
-    const [i, f = ""] = v.split(".");
-    return parseUnits(`${i || "0"}.${f.slice(0, decimals) || "0"}`, decimals);
-  } catch {
-    return 0n;
-  }
-};
-const same = (a?: string, b?: string) => !!a && !!b && a.toLowerCase() === b.toLowerCase();
 
 export function Launch() {
   const data = useLaunchPools();
@@ -59,7 +44,7 @@ export function Launch() {
     <div className="screen" data-size="wide-single"><div className="screen-main">
       <header className="screen-head">
         <h2>Launch pools</h2>
-        <p>Launching a token? Open a pool for it here. You can withdraw any time.</p>
+        <p>Launching a token? Open a pool for it here, and anyone can trade it. You can withdraw any time.</p>
       </header>
 
       {!hasLaunchFactory ? <NotLive /> : (
@@ -91,7 +76,7 @@ function NotLive() {
       <ol className="flex flex-col" style={{ marginTop: 10, gap: 8, paddingLeft: 20, listStyle: "decimal", maxWidth: "68ch", fontSize: 14, lineHeight: 1.5, color: "var(--text-2)" }}>
         <li>Your token is checked and listed: a standard token, no transfer fees or rebasing.</li>
         <li>You pick it here with ETH or a stablecoin, open its pool, and deposit. Your first deposit sets the starting price.</li>
-        <li>Traders reach the pool through Uniswap like any other. You withdraw whenever you want; withdrawals are never paused.</li>
+        <li>Anyone can then buy and sell it here, on Swap. You withdraw whenever you want; withdrawals are never paused.</li>
       </ol>
     </section>
   );
@@ -115,9 +100,9 @@ function PoolList({ data, selected, onPick }: { data: ReturnType<typeof useLaunc
             const active = p.hook === selected?.hook;
             const share = p.supply > 0n ? Number((p.shares * 1_000_000n) / p.supply) / 1e6 : 0;
             return (
-              <li key={p.hook} style={{ borderBottom: "1px solid var(--divider)" }}>
+              <li key={p.hook} className="flex items-center" style={{ borderBottom: "1px solid var(--divider)" }}>
                 <button type="button" onClick={() => onPick(p)} aria-pressed={active}
-                  className="w-full flex flex-wrap items-center gap-x-4 gap-y-1 px-5 py-3 text-left launch-row"
+                  className="flex-1 min-w-0 flex flex-wrap items-center gap-x-4 gap-y-1 px-5 py-3 text-left launch-row"
                   style={{ background: active ? "var(--lav-soft)" : undefined }}>
                   <span className="flex items-center gap-2.5 min-w-0" style={{ flex: "1 1 180px" }}>
                     <span className="flex shrink-0" aria-hidden="true">
@@ -132,6 +117,10 @@ function PoolList({ data, selected, onPick }: { data: ReturnType<typeof useLaunc
                   </span>
                   {p.shares > 0n && <span className="tabular-nums" style={{ fontSize: 13, fontWeight: 650, color: "var(--text)" }}>You: {fmtPct(share, share < 0.01 ? 3 : 2)}</span>}
                 </button>
+                {p.rToken > 0n && (
+                  <Link to={`/app?tab=trade&token=${p.token.address}&quote=${p.quote.address}`} className="btn btn-secondary btn-sm shrink-0" style={{ margin: "0 16px 0 4px" }}
+                    aria-label={`Trade ${p.token.symbol} with ${p.quote.symbol}`}>Trade</Link>
+                )}
               </li>
             );
           })}
@@ -210,7 +199,7 @@ function DepositTicket({ data, token, quote, pick, lp, unlisted }: {
         order: { token, quote, amountToken: a, amountQuote: b, hook: pool?.hook, firstDeposit: !priced, reviewed: priced ? { token: rToken, quote: rQuote } : undefined },
         legs: [{ label: "You deposit", amount: <>{amtToken} {token.symbol} + {amtQuote} {quote.symbol}</> }],
         rows: [
-          { label: priced ? "Pool price" : "Starting price", value: price > 0 ? `1 ${token.symbol} = ${fmtNum(price, price >= 1 ? 4 : 8)} ${quote.symbol}` : "—", tone: priced ? undefined : "warn" },
+          { label: priced ? "Pool price" : "Starting price", value: priceText(price, token.symbol, quote.symbol), tone: priced ? undefined : "warn" },
           { label: token.symbol, value: <Address value={token.address} /> },
           ...(pool ? [{ label: "Pool", value: <Address value={pool.hook} /> }] : []),
           ...(quote.address === NATIVE ? [] : [{ label: quote.symbol, value: <Address value={quote.address} /> }]),
@@ -248,7 +237,7 @@ function DepositTicket({ data, token, quote, pick, lp, unlisted }: {
         <AmountField token={quote} value={amtQuote} onInput={onQuote} balance={balQuote.value} short={shortQuote} />
 
         <dl className="flex flex-col gap-2 pt-3" style={{ borderTop: "1px solid var(--divider)", fontSize: 13 }}>
-          <Row label={priced ? "Pool price" : "Starting price"}>{price > 0 ? `1 ${token.symbol} = ${fmtNum(price, price >= 1 ? 4 : 8)} ${quote.symbol}` : "—"}</Row>
+          <Row label={priced ? "Pool price" : "Starting price"}>{priceText(price, token.symbol, quote.symbol)}</Row>
         </dl>
       </div>
 

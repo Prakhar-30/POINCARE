@@ -1,10 +1,11 @@
 import { CONTRACTS } from "@/config/contracts";
+import { tokenIcon } from "@/config/tokenIcons";
 import { NATIVE } from "@/lib/launch";
 
 /**
  * Real token glyphs for the WETH / USDC chips: the Ethereum diamond and the
  * USDC dollar disc, rendered inline so they theme with the rest of the UI. Any other token (a
- * launch pool's) gets its initial on a neutral disc rather than someone else's logo. Give `address`
+ * launch pool's) gets the icon we keep for its address, or its initial on a neutral disc. Give `address`
  * where the token is not ours: anyone can name a token "USDC", so the logo then follows the address.
  */
 export function TokenIcon({ sym, size = 20, address }: { sym: string; size?: number; address?: string }) {
@@ -26,6 +27,8 @@ export function TokenIcon({ sym, size = 20, address }: { sym: string; size?: num
     );
   }
   if (s !== "USDC") {
+    const icon = tokenIcon(address);
+    if (icon) return <img src={icon} alt={sym} width={size} height={size} className="shrink-0" style={{ width: size, height: size, borderRadius: 99, objectFit: "cover" }} />;
     return (
       <svg width={size} height={size} viewBox="0 0 32 32" aria-label={sym} role="img">
         <circle cx="16" cy="16" r="15.5" fill="var(--surface-2)" stroke="var(--border-strong)" />

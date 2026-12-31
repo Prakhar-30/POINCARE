@@ -18,6 +18,8 @@ type Deployment = {
   blockMs: number;
   explorer: string;
   poolManager: string;
+  /** Uniswap's V4Quoter, for the pools our own lens does not cover (launch pools). */
+  quoter: string;
   hook: string;
   lens: string;
   /** PoincareRouter (src/periphery/PoincareRouter.sol) the swap UI targets: it has the same
@@ -53,6 +55,7 @@ const DEPLOYMENTS = {
     blockMs: 200,
     explorer: "https://basescan.org",
     poolManager: "0x498581fF718922c3f8e6A244956aF099B2652b2b",
+    quoter: "0xE1A6C5803e3c44368b171BD680c7D32dfc92CA47", // Uniswap V4Quoter, as in deployments/base-uniswap.json
     hook: "",
     lens: "",
     router: "", // PoincareRouter from script/DeployPoincareBase.s.sol (deployments/base-router.json, MAINNET.md); not hookmate's Base V4Router
@@ -74,6 +77,7 @@ const DEPLOYMENTS = {
     blockMs: 1000,
     explorer: "https://sepolia.uniscan.xyz",
     poolManager: "0x00B036B58a818B1BC34d502D3fE730Db729e62AC",
+    quoter: "0x56dcd40a3f2d466f48e7f48bdbe5cc9b92ae4472", // Uniswap V4Quoter
     hook: "0x50060b3dCcDD222767aAdeAAB324343f7C746A88",
     lens: "0x58D20C4deC23498A369109BccbeE2D2559B7D4bd",
     router: "0x9cD2b0a732dd5e023a5539921e0FD1c30E198Dba",
@@ -143,6 +147,38 @@ export const POOL_KEY = {
   tickSpacing: CONTRACTS.tickSpacing,
   hooks: CONTRACTS.hook as `0x${string}`,
 } as const;
+
+/** Uniswap's V4Quoter: runs the real swap and reverts it, so a quote is what the pool would pay. Read it with a simulated call. */
+export const QUOTER_ABI = [
+  {
+    type: "function",
+    name: "quoteExactInputSingle",
+    stateMutability: "nonpayable",
+    inputs: [
+      {
+        name: "params",
+        type: "tuple",
+        components: [
+          {
+            name: "poolKey",
+            type: "tuple",
+            components: [
+              { name: "currency0", type: "address" },
+              { name: "currency1", type: "address" },
+              { name: "fee", type: "uint24" },
+              { name: "tickSpacing", type: "int24" },
+              { name: "hooks", type: "address" },
+            ],
+          },
+          { name: "zeroForOne", type: "bool" },
+          { name: "exactAmount", type: "uint128" },
+          { name: "hookData", type: "bytes" },
+        ],
+      },
+    ],
+    outputs: [{ name: "amountOut", type: "uint256" }, { name: "gasEstimate", type: "uint256" }],
+  },
+] as const;
 
 /** Single-pool exact-input swap on the router (PoincareRouter; same signature as IUniswapV4Router04). */
 export const ROUTER_ABI = [

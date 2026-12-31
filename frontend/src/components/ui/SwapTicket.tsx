@@ -35,8 +35,10 @@ const floorTo = (v: number, sym: string) => {
 };
 
 /** Pay, receive, one line about fees, one button. Everything else is under Details. */
-export function SwapTicket({ s, side, setSide, amt, setAmt, onOverTime }: {
+export function SwapTicket({ s, side, setSide, amt, setAmt, onOverTime, onToken }: {
   s: PoolState; side: Side; setSide: (s: Side) => void; amt: string; setAmt: (v: string) => void; onOverTime: () => void;
+  /** Opens the token list, when there are launched tokens to choose from. */
+  onToken?: () => void;
 }) {
   const { isConnected } = useAccount();
   const bal = useBalances();
@@ -138,13 +140,13 @@ export function SwapTicket({ s, side, setSide, amt, setAmt, onOverTime }: {
       />
       <form onSubmit={onSubmit} noValidate className="ticket">
         <div className="swap-pair">
-          <AmountBox id="ticket-amount" label="You pay" sym={inSym} value={amt} onChange={setAmt}
+          <AmountBox id="ticket-amount" label="You pay" sym={inSym} onToken={buying ? undefined : onToken} value={amt} onChange={setAmt}
             balance={isConnected && bal.known ? fmtBig(have, dpOf(inSym)) : undefined} max={have > 0 ? () => setAmt(floorTo(have, inSym)) : undefined}
             sub={amount > 0 ? `≈ ${fmtUsd(usd, { dp: 2 })}` : " "} />
           <button type="button" className="swap-flip" onClick={flip} aria-label={`Switch to ${buying ? "selling" : "buying"} WETH`}>
             <Icon name="swap" size={17} aria-hidden="true" />
           </button>
-          <AmountBox id="ticket-receive" label="You receive" sym={outSym} value={outText}
+          <AmountBox id="ticket-receive" label="You receive" sym={outSym} onToken={buying ? onToken : undefined} value={outText}
             sub={q.execPrice > 0 ? `1 WETH = ${fmtNum(q.execPrice, 2)} USDC` : " "} />
         </div>
         <span className="sr-only" aria-live="polite">{spoken && `You receive about ${spoken} ${outSym}`}</span>

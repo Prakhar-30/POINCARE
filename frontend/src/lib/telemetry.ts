@@ -95,7 +95,7 @@ export function scrub(v: unknown): unknown {
   return v;
 }
 
-type Flow = "swap" | "deposit" | "withdrawal" | "dca_plan" | "dca_cancel" | "dca_refund" | "launch_deposit" | "launch_withdrawal";
+type Flow = "swap" | "deposit" | "withdrawal" | "dca_plan" | "dca_cancel" | "dca_refund" | "launch_swap" | "launch_deposit" | "launch_withdrawal";
 
 /**
  * A transaction flow as `<flow>_submitted`, then `<flow>_confirmed` or `<flow>_failed`, so each has its
