@@ -2,11 +2,13 @@ import type { MouseEvent } from "react";
 import { Link } from "react-router-dom";
 import { WalletButton } from "@/components/ui/WalletButton";
 import { motion } from "framer-motion";
-import { CHAIN_NAME } from "@/config/contracts";
+import { CHAIN_NAME, IS_LIVE } from "@/config/contracts";
 import { Mark } from "@/components/brand/Logo";
 import { ThemeToggle } from "@/components/ui/ThemeToggle";
 import { Icon, type IconName } from "@/components/ui/Icon";
 import { useIsMobile } from "@/hooks/useMediaQuery";
+
+const NETWORK_LABEL = IS_LIVE ? CHAIN_NAME : `${CHAIN_NAME} · not live yet`;
 
 export type Tab = "dashboard" | "trade" | "pool" | "launch" | "analytics";
 
@@ -59,8 +61,8 @@ export function TopNav({ tab, setTab }: { tab: Tab; setTab: (t: Tab) => void }) 
       {mobile && (
         <div className="min-w-0 flex items-center gap-1.5 rounded-full px-2.5"
           style={{ minHeight: 30, fontSize: 12, fontWeight: 600, color: "var(--text-2)", background: "var(--surface)", border: "1px solid var(--nav-border)" }}>
-          <span aria-hidden="true" className="shrink-0" style={{ width: 7, height: 7, borderRadius: 99, background: "var(--up)" }} />
-          <span className="truncate">{CHAIN_NAME}</span>
+          <span aria-hidden="true" className="shrink-0" style={{ width: 7, height: 7, borderRadius: 99, background: IS_LIVE ? "var(--up)" : "var(--honey)" }} />
+          <span className="truncate">{NETWORK_LABEL}</span>
         </div>
       )}
 
@@ -107,8 +109,8 @@ export function TopNav({ tab, setTab }: { tab: Tab; setTab: (t: Tab) => void }) 
           className="hidden xl:flex items-center gap-2 rounded-full px-3 py-1.5 text-xs font-semibold whitespace-nowrap"
           style={{ color: "var(--text-3)", background: "var(--surface)", border: "1px solid var(--nav-border)" }}
         >
-          <span aria-hidden="true" style={{ width: 7, height: 7, borderRadius: 99, background: "var(--lav)" }} />
-          {CHAIN_NAME}
+          <span aria-hidden="true" style={{ width: 7, height: 7, borderRadius: 99, background: IS_LIVE ? "var(--lav)" : "var(--honey)" }} />
+          {NETWORK_LABEL}
         </div>
         <ThemeToggle />
         <div className="shrink-0 whitespace-nowrap">

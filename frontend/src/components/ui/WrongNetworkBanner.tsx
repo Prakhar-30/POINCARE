@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useNetwork } from "@/hooks/useNetwork";
-import { CHAIN_NAME } from "@/config/contracts";
+import { CHAIN_NAME, IS_LIVE } from "@/config/contracts";
 import { track } from "@/lib/telemetry";
 
 const TEXT = {
@@ -17,7 +17,7 @@ const TEXT = {
 export function WrongNetworkBanner() {
   const { elsewhere, switchNetwork } = useNetwork();
   const [state, setState] = useState<keyof typeof TEXT>("idle");
-  if (!elsewhere) return null;
+  if (!elsewhere || !IS_LIVE) return null; // before launch there is nothing to switch for
 
   const asking = state === "asking";
   const onSwitch = async () => {

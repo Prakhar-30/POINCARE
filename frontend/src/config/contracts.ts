@@ -6,7 +6,7 @@ import { DCA_FILL_FEE_BPS, toPair } from "@/lib/poincare-sdk";
 // empty addresses in its entry below (and nothing else).
 
 /** `lens` may be empty before launch; every feature that needs it checks `hasLens` and
- *  degrades gracefully. While `hook` is empty the app shows a "Launching on Base" state
+ *  degrades gracefully. While `hook` is empty the app shows a "not live yet" state
  *  instead of reading the chain (see `IS_LIVE`). */
 type Deployment = {
   chainId: number;
@@ -111,7 +111,7 @@ const REPLAY_TRADERS = new Set([
 export const isReplayTrader = (addr?: string | null) => !!addr && REPLAY_TRADERS.has(String(addr).toLowerCase());
 
 export const ACTIVE_CHAIN_ID = DEPLOYMENT.chainId;
-/** False until the hook is deployed: screens then show a "Launching on Base" state and no
+/** False until the hook is deployed: screens then show a "not live yet" state and no
  *  chain reads are made. */
 export const IS_LIVE = DEPLOYMENT.hook.length === 42;
 export const CHAIN_NAME = DEPLOYMENT.name;

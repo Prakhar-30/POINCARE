@@ -534,6 +534,28 @@ kbd,
 @media (pointer: coarse) {
   .network-bar .btn { min-height: 44px; }
 }
+/* Before launch: where the opening is announced. */
+.opening-news {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 14px;
+  max-width: 560px;
+  padding: 20px;
+}
+.opening-news h2 {
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--text);
+}
+.opening-news p {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--text-2);
+  text-wrap: pretty;
+}
 /* The wallet button on another network: RainbowKit's shape, with a honey mark on the avatar. */
 .wallet-btn {
   position: relative;

@@ -14,6 +14,7 @@ import { usePoolTotals } from "@/hooks/useBackend";
 import { fromWei } from "@/lib/units";
 import { fmtNum, fmtPct, fmtUsd, shorten } from "@/lib/format";
 import { CHAIN_NAME, CONTRACTS, EXPLORER, IS_LIVE } from "@/config/contracts";
+import { NOT_LIVE, OpeningNews } from "@/components/ui/NotLiveYet";
 import { useChainOffline } from "@/hooks/useChainHealth";
 import { loadAppRoute } from "@/app/preload";
 import { scrollBehavior } from "@/lib/platform";
@@ -163,7 +164,7 @@ function Hero() {
   // three facts, each a reading of the book in the middle: what is charged, what trades free, and
   // what a spread-aware DCA plan (the default "skip the spread" protection) does with it
   const offline = useChainOffline();
-  const wait = (w: string) => (IS_LIVE && !offline ? <Skel w={w} /> : "—");
+  const wait = (w: string) => (!offline ? <Skel w={w} /> : "—");
   const spreadV = !ready ? wait("8ch") : charged ? `+${fmtPct(Math.max(buy, sell))} on ${chargedSide}` : "None";
   const freeV = !ready ? wait("7ch") : !charged ? "Every swap" : buy > 0 ? "Every sell" : "Every buy";
   const dcaV = !ready ? wait("9ch") : !charged ? "Every slice fills" : buy > 0 ? "Buys wait, sells fill" : "Sells wait, buys fill";
@@ -186,6 +187,7 @@ function Hero() {
           <Reviewers />
         </motion.div>
 
+        {!IS_LIVE ? <OpeningNews title={NOT_LIVE} className="lx-card mx-auto mt-14 text-left" /> : (
         <motion.div {...enter(0.22)} className="relative mx-auto mt-14 md:mt-16" style={{ maxWidth: 1080 }}>
           {/* three facts floating around the book, desktop only. They read the same book as the
               chart, so flipping "Live / Trend fires" changes them too; the panel itself carries the
@@ -210,6 +212,7 @@ function Hero() {
             <LivePanel mode={mode} setMode={setMode} />
           </div>
         </motion.div>
+        )}
       </div>
     </header>
   );
@@ -289,7 +292,7 @@ function LivePanel({ mode, setMode }: { mode: "live" | "trend"; setMode: (m: "li
         </div>
         <span className="inline-flex items-center gap-1.5" style={{ fontSize: 12, fontWeight: 600, color: "var(--lx-sub)" }}>
           <span className="anim-pulse-dot" aria-hidden="true" style={{ width: 6, height: 6, borderRadius: 99, background: "var(--up)" }} />
-          {!IS_LIVE ? "Launching on Base" : offline ? `Can't reach ${CHAIN_NAME}` : s.known ? `Live · ${regime.toLowerCase()}` : "Loading…"}
+          {offline ? `Can't reach ${CHAIN_NAME}` : s.known ? `Live · ${regime.toLowerCase()}` : "Loading…"}
         </span>
       </div>
       <div className="px-4 pt-3 pb-2">
@@ -653,7 +656,7 @@ function Footer() {
           { label: "Source code", href: REPO },
         ])}
         {col("Network", [
-          { label: `Hook ${shorten(CONTRACTS.hook)}`, href: `${EXPLORER}/address/${CONTRACTS.hook}`, mono: true },
+          ...(IS_LIVE ? [{ label: `Hook ${shorten(CONTRACTS.hook)}`, href: `${EXPLORER}/address/${CONTRACTS.hook}`, mono: true }] : [{ label: `Not live on ${CHAIN_NAME} yet`, to: "/app" }]),
           { label: "@Poincare_AMM", href: X_PROFILE },
         ])}
       </div>
