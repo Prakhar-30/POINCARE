@@ -67,6 +67,18 @@ An attacker who knows the next price (q = 100) was profitable in 86% of episodes
 and 61% at 25; at q = 50 (no foresight) 31% at 25. Longer locks did not lower the profitable
 share; they widened the tail (p95) both ways. 25 blocks had the lowest profitable share.
 
+**The length is still open.** The five sweeps use the same 550 episodes, so 10 and 25 blocks compare
+episode by episode, and both effects are larger than chance:
+
+| | 10 blocks (2 s) | 25 blocks (5 s) |
+|---|---|---|
+| Attacks that pay (95% interval) | 46.7% (42.5 to 50.7) | 37.3% (33.3 to 41.3) |
+| Cost to the other LPs per attack, bps (95% interval) | 11.0 (9.3 to 12.7) | 15.4 (13.4 to 17.3) |
+
+25 blocks lets fewer attacks pay; 10 blocks costs the other LPs 4.5 bps less when one happens
+(paired, 3.4 to 5.6). The average attack loses money at both. Longer than 25 is worse for LPs.
+The lock cannot be changed after deployment, so settle it in the outside review.
+
 ## 3. Attack families on the Base configuration
 
 All 24 Monte Carlo families (S1–S15, N1–N10) on the shipped Base configuration: 0.2 s blocks,
