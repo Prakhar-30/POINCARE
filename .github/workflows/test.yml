@@ -80,6 +80,8 @@ jobs:
 
       - name: App
         working-directory: frontend
+        env:
+          VITE_RPC_URL: https://base-mainnet.g.alchemy.com/v2/ci # a Base build must name one; nothing calls it
         run: |
           pnpm install --frozen-lockfile
           for network in base unichain-sepolia; do ALLOW_NO_BACKEND=1 VITE_NETWORK=$network pnpm build; done
