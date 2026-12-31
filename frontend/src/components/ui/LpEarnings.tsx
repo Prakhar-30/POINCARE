@@ -125,7 +125,7 @@ export function LpEarnings({ price, tvl, sharePct, shares, positionValue, totals
                   {perMillion === null || !(exampleShare > 0) ? "—" : `≈ ${fmtUsd(perMillion * exampleShare, { dp: 2 })} per $1M traded`}
                 </div>
                 <div style={{ fontSize: 12, color: "var(--green-sub)", lineHeight: 1.5 }}>
-                  {exampleShare > 0 ? `${fmtPct(exampleShare, exampleShare < 0.0001 ? 4 : 3)} of the pool at its current size, plus the same share of the base fee.` : "Waiting for the pool's size."}
+                  {exampleShare > 0 ? `${fmtPct(exampleShare, exampleShare < 0.0001 ? 4 : 3)} of the pool at its current size, plus its part of the base fee.` : "Waiting for the pool's size."}
                 </div>
               </Box>
               <p style={{ fontSize: 12, lineHeight: 1.5, color: "var(--text-3)", margin: 0 }}>

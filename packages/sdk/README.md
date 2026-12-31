@@ -75,5 +75,5 @@ signature check: [Regime alerts](https://www.poincaretrade.in/docs/alerts). The 
 **Security:** the hook and the Lens it reads had a pre-audit scan by Olympix and an independent
 scoped review by SFS-Labs; PoincareDCA and later additions are covered by unit, fuzz, invariant and
 attack-simulation tests. The SDK understands the v2 contracts: the DCA status `"price-moved"` and the
-per-token minimum slice (`dcaMinSlice` on a deployment, `minSlice` on an order). MIT licensed (see
+per-token minimum slice (`dcaMinSlice` on a deployment, `minSlice` on an order), and the 0.10% each fill pays on Base (`dcaFillFeeBps`, `afterFillFee`). MIT licensed (see
 LICENSE).

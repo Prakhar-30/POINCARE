@@ -216,7 +216,7 @@ const id = await poincare.dca.create(
             <B>Watch it fill.</B> A keeper submits each slice when it is due. A held slice is not lost: it waits for the
             spread to clear and is made up later.
             <CodeTabs tabs={[
-              { label: "App", lang: "text", code: "Dashboard → Your activity → DCA, or the DCA panel beside the Trade ticket.\nEach fill also appears in your Trades history, tagged \"DCA #id · free\"." },
+              { label: "App", lang: "text", code: "Dashboard → Your activity → DCA, or the DCA panel beside the Trade ticket.\nEach fill also appears in your Trades history, tagged \"DCA #id\"." },
               { label: "SDK", lang: "ts", code: `const o = await poincare.dca.order(id);       // filled, remaining, refunded, amountOut
 const next = await poincare.dca.preview(id);  // { status: "ready" | "spread-too-high" | ..., nextSlotAt }` },
               { label: "HTTP", lang: "sh", code: `curl "${API_BASE}/dca/orders?owner=0xYourAddress"` },
@@ -721,6 +721,13 @@ curl -s "${API_BASE}/lp/remove/build?owner=0xYourWallet&percent=50"`} />
           [mono("executeSlice"), "Keeper or owner", "Fill the current slot's slice if the verdict is ready"],
           [mono("executeSliceMin"), "Keeper or owner", "The same, and it reverts if the slice would get less than the minimum you pass"],
         ]} />
+        <H2>What an order costs</H2>
+        <P>
+          On Base each fill pays Poincaré 0.10% of what it puts in, on top of the pool's own trading fee. 0.10% is a fixed ceiling
+          in the contract: the fee can be lowered, never raised above it. Only fills pay, so whatever you cancel or let expire
+          comes back whole. Your limit price already counts this fee: a fill that would be worse than your limit after it
+          does not happen.
+        </P>
         <H2>The refund record</H2>
         <P>
           Every order keeps {mono("amountIn")} (deposited), {mono("remaining")}, {mono("refunded")} and {mono("amountOut")}, so
@@ -1032,7 +1039,7 @@ const run = await pass();
       <>
         <Ul>
           <li><B>Reviewed and tested.</B> The hook and the Lens it reads had a pre-audit scan by Olympix and an independent scoped review by SFS-Labs. PoincareDCA and later protections are covered by unit, fuzz, invariant and attack-simulation tests; see <DocLink to="security">Security</DocLink>.</li>
-          <li><B>Funds stay yours.</B> No admin withdrawal exists. Only an order's owner can pause, edit or cancel it; refunds always go to the owner; fills go to the recipient.</li>
+          <li><B>Funds stay yours.</B> No admin withdrawal exists. The fee on a fill is kept apart from the orders' money and can only go to our multisig's account. Only an order's owner can pause, edit or cancel it; refunds always go to the owner; fills go to the recipient.</li>
           <li><B>Exact approvals.</B> The SDK approves exactly the order budget, never an unlimited allowance.</li>
           <li><B>Explicit gas.</B> Every transaction the SDK builds carries a gas limit; do not rely on estimation for calls through the hook.</li>
           <li><B>Public RPCs lag.</B> Reads can come from a replica a block or two behind. After a transaction, pin decision-making reads to its block, or use your own RPC.</li>

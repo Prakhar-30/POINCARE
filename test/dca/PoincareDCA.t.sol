@@ -6,6 +6,7 @@ import {Currency} from "@uniswap/v4-core/src/types/Currency.sol";
 import {Constants} from "@uniswap/v4-core/test/utils/Constants.sol";
 import {IERC20Minimal} from "@uniswap/v4-core/src/interfaces/external/IERC20Minimal.sol";
 import {BaseCustomAccounting} from "@openzeppelin/uniswap-hooks/src/base/BaseCustomAccounting.sol";
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
 
 import {PoincareHook} from "../../src/PoincareHook.sol";
@@ -195,7 +196,7 @@ contract PoincareDCATest is PoincareTestBase {
         p.recipient = payee;
         uint256 id = _create(p);
 
-        uint256 quote = lens.quoteExactInput(true, 1 ether);
+        uint256 quote = lens.quoteExactInput(true, 0.999 ether); // a slice less its 0.10% fee
         uint256 out = _exec(id);
 
         assertEq(out, quote, "fill matches the in-block Lens quote");
@@ -204,7 +205,7 @@ contract PoincareDCATest is PoincareTestBase {
         assertEq(o.remaining, 3 ether);
         assertEq(o.filled, 1);
         assertEq(o.amountOut, out);
-        assertEq(_t0().balanceOf(address(dca)), 3 ether, "only the filled share left escrow");
+        assertEq(_t0().balanceOf(address(dca)), 3.001 ether, "only the filled share left escrow; its fee waits");
     }
 
     function test_slice_oncePerSlot() public {
@@ -236,7 +237,7 @@ contract PoincareDCATest is PoincareTestBase {
         assertEq(o.amountOut, total);
         assertEq(uint8(_status(id)), uint8(PoincareDCA.Status.Filled));
         assertEq(dca.openOrderCount(), 0, "filled order leaves the open set");
-        assertEq(_t1().balanceOf(address(dca)), 0);
+        assertEq(_t1().balanceOf(address(dca)), dca.feesOwed(IERC20(address(_t1()))), "only the fees are left");
     }
 
     function test_futureStart_waits() public {
@@ -328,7 +329,7 @@ contract PoincareDCATest is PoincareTestBase {
     }
 
     function test_limitPrice_blocksBelowLimit() public {
-        uint256 quote = lens.quoteExactInput(true, 1 ether);
+        uint256 quote = lens.quoteExactInput(true, 0.999 ether); // a slice less its 0.10% fee
         PoincareDCA.OrderParams memory p = _params(true, 2 ether, 2);
         p.minPriceWad = quote * 1e18 / 1 ether + 1e15; // just above what the pool pays
         uint256 id = _create(p);
@@ -733,7 +734,7 @@ contract PoincareDCATest is PoincareTestBase {
         assertEq(filledIn + refunded, amountIn, "budget conserved through pauses and edits");
         assertEq(dca.getOrder(id).refunded, refunded, "the order records its refund");
         assertEq(_t0().balanceOf(user), balBefore - filledIn, "owner paid exactly what filled");
-        assertEq(_t0().balanceOf(address(dca)), 0, "nothing stranded");
+        assertEq(_t0().balanceOf(address(dca)), dca.feesOwed(IERC20(address(_t0()))), "nothing stranded but the fees");
     }
 
     /// @dev Whatever happens to an order, every unit of the budget is either swapped (and its
@@ -766,7 +767,7 @@ contract PoincareDCATest is PoincareTestBase {
         PoincareDCA.Order memory fo = dca.getOrder(id);
         assertEq(fo.amountIn - fo.remaining - fo.refunded, filledIn, "spent is derivable from the order alone");
         assertEq(_t0().balanceOf(user), balBefore - filledIn, "owner paid exactly what was filled");
-        assertEq(_t0().balanceOf(address(dca)), 0, "nothing stranded");
+        assertEq(_t0().balanceOf(address(dca)), dca.feesOwed(IERC20(address(_t0()))), "nothing stranded but the fees");
         if (catchUp && (skipMask >> (n - 1)) & 1 == 0) assertEq(refunded, 0, "catch-up finishes when the last slot runs");
     }
 

@@ -67,12 +67,21 @@ import {AsymmetricCurve} from "../libraries/AsymmetricCurve.sol";
 ///         - Ownership cannot be renounced: renouncing while paused would freeze every order's
 ///           fills for good.
 ///
+///         v4 (fill fee):
+///         - Each fill pays `fillFeeBps` of its input to the protocol, at most `MAX_FILL_FEE_BPS`
+///           (0.10%, a constant). Only fills pay: a cancelled or expired order gets every unfilled
+///           unit back. The rest of the slice is swapped, `quoteOut` and `minOut` are for that
+///           rest, and `minPriceWad` counts the whole slice, so a limit price holds after the fee.
+///         - Fees wait here in `feesOwed`, apart from the orders' budgets, so a fee payment that
+///           fails can never stop a fill. `collectFees` sends them to the hook's
+///           `protocolRecipient`; no one, the owner included, can send them anywhere else.
+///
 ///         Who can do what. Slices are triggered by an allowlisted keeper or by the order's
 ///         owner, and only when every condition above holds; the output goes straight from the
 ///         router to the order's recipient. No one else can move an order's funds: there is no
-///         admin withdrawal, the contract owner can only manage the keeper allowlist and pause
-///         new orders and fills, and only an order's owner can cancel it (expired orders refund
-///         to their owner, never to the caller).
+///         admin withdrawal, the contract owner can only manage the keeper allowlist, set the
+///         fill fee up to its cap and pause new orders and fills, and only an order's owner can
+///         cancel it (expired orders refund to their owner, never to the caller).
 ///
 ///         Managing a running order (owner only): `pause` / `resume` hold and release it, and
 ///         `editOrder` re-plans the REMAINING budget over a new schedule and rules. Neither can
@@ -87,6 +96,8 @@ contract PoincareDCA is Ownable2Step, ReentrancyGuard {
     uint32 public constant MIN_INTERVAL = 60;
     /// @notice Upper bound on slices per order.
     uint32 public constant MAX_SLICES = 10_000;
+    /// @notice v4: the most a fill can ever pay, 0.10% of its input.
+    uint16 public constant MAX_FILL_FEE_BPS = 10;
 
     PoincareHook public immutable hook;
     PoincareLens public immutable lens;
@@ -172,8 +183,8 @@ contract PoincareDCA is Ownable2Step, ReentrancyGuard {
     /// @notice A slice evaluation: what the next fill would do if triggered now.
     struct Preview {
         Status status;
-        uint256 amountIn; //  this slice's input (0 unless the order is live)
-        uint256 quoteOut; //  Lens quote for amountIn (0 unless the time and spread checks pass)
+        uint256 amountIn; //  this slice's input, fill fee included (0 unless the order is live)
+        uint256 quoteOut; //  Lens quote for amountIn less the fill fee (0 unless the time and spread checks pass)
         uint256 minOut; //    the floor the router would enforce
         uint256 spreadBps; // spread on the order's side this block, rounded up
         uint64 slot; //       current slot index
@@ -184,6 +195,10 @@ contract PoincareDCA is Ownable2Step, ReentrancyGuard {
     /// @notice v3 emergency lock (owner): no new orders and no fills. Cancels and refunds stay
     ///         open. Shares `nextOrderId`'s slot, so `createOrder` pays no extra cold read.
     bool public paused;
+    /// @notice v4: what each fill pays now, in bps of its input.
+    uint16 public fillFeeBps = MAX_FILL_FEE_BPS;
+    /// @notice v4: fees taken and not collected yet, per input token.
+    mapping(IERC20 => uint256) public feesOwed;
     mapping(uint256 => Order) internal _orders;
     mapping(address => uint256[]) internal _ordersOf;
     mapping(address => bool) public isKeeper;
@@ -196,6 +211,9 @@ contract PoincareDCA is Ownable2Step, ReentrancyGuard {
 
     event KeeperSet(address indexed keeper, bool allowed);
     event PausedSet(bool paused);
+    event FillFeeSet(uint16 bps);
+    event FillFeeCharged(uint256 indexed id, address indexed token, uint256 amount);
+    event FeesCollected(address indexed token, address indexed recipient, uint256 amount);
     event OrderCreated(uint256 indexed id, address indexed owner, bool zeroForOne, uint256 amountIn, uint32 slices, uint32 interval, uint64 startTime, uint64 deadline);
     event SliceExecuted(uint256 indexed id, uint64 slot, uint256 amountIn, uint256 amountOut, uint256 spreadBps, uint32 filled, uint256 remaining);
     event OrderCancelled(uint256 indexed id, uint256 refunded);
@@ -238,7 +256,7 @@ contract PoincareDCA is Ownable2Step, ReentrancyGuard {
         poolTickSpacing = key.tickSpacing;
     }
 
-    // ------------------------------------------------------------------ admin (keepers, emergency lock)
+    // ------------------------------------------------------------------ admin (keepers, fill fee, emergency lock)
 
     function setKeeper(address keeper, bool allowed) external onlyOwner {
         isKeeper[keeper] = allowed;
@@ -248,6 +266,23 @@ contract PoincareDCA is Ownable2Step, ReentrancyGuard {
     function setPaused(bool paused_) external onlyOwner {
         paused = paused_;
         emit PausedSet(paused_);
+    }
+
+    /// @notice Set what every later fill pays, open orders included; never above `MAX_FILL_FEE_BPS`.
+    function setFillFee(uint16 bps) external onlyOwner {
+        if (bps > MAX_FILL_FEE_BPS) revert InvalidParams("fee cap");
+        fillFeeBps = bps;
+        emit FillFeeSet(bps);
+    }
+
+    /// @notice Send the collected fees in `token` to the hook's revenue recipient. Anyone may call it.
+    function collectFees(IERC20 token) external nonReentrant returns (uint256 amount) {
+        address recipient = hook.protocolRecipient();
+        if (recipient == address(0)) revert InvalidParams("recipient");
+        amount = feesOwed[token];
+        feesOwed[token] = 0;
+        token.safeTransfer(recipient, amount);
+        emit FeesCollected(address(token), recipient, amount);
     }
 
     /// @notice Disabled: with no owner a pause could never be lifted, freezing every order's
@@ -327,11 +362,16 @@ contract PoincareDCA is Ownable2Step, ReentrancyGuard {
 
         IERC20 tokenIn = o.zeroForOne ? token0 : token1;
         IERC20 tokenOut = o.zeroForOne ? token1 : token0;
+        uint256 swapIn = _afterFee(pv.amountIn);
+        if (swapIn != pv.amountIn) {
+            feesOwed[tokenIn] += pv.amountIn - swapIn;
+            emit FillFeeCharged(id, address(tokenIn), pv.amountIn - swapIn);
+        }
         uint256 outBefore = tokenOut.balanceOf(o.recipient);
 
-        tokenIn.forceApprove(address(router), pv.amountIn);
+        tokenIn.forceApprove(address(router), swapIn);
         router.swapExactTokensForTokens({
-            amountIn: pv.amountIn,
+            amountIn: swapIn,
             amountOutMin: minOut > pv.minOut ? minOut : pv.minOut,
             zeroForOne: o.zeroForOne,
             poolKey: _poolKey(),
@@ -339,7 +379,7 @@ contract PoincareDCA is Ownable2Step, ReentrancyGuard {
             receiver: o.recipient,
             deadline: block.timestamp
         });
-        // The router pulls exactly amountIn for an exact-input swap; clear any residue anyway.
+        // The router pulls exactly `swapIn` for an exact-input swap; clear any residue anyway.
         if (tokenIn.allowance(address(this), address(router)) != 0) tokenIn.forceApprove(address(router), 0);
 
         amountOut = tokenOut.balanceOf(o.recipient) - outBefore;
@@ -530,7 +570,7 @@ contract PoincareDCA is Ownable2Step, ReentrancyGuard {
         bool checkSlip = o.maxSlippageBps < BPS;
         if (checkSlip && _movedAgainst(o.zeroForOne, o.maxSlippageBps, mid)) return _status(pv, Status.PriceMoved);
 
-        pv.quoteOut = lens.quoteExactInput(o.zeroForOne, pv.amountIn);
+        pv.quoteOut = lens.quoteExactInput(o.zeroForOne, _afterFee(pv.amountIn));
         if (checkSlip && _thinFill(o, pv, mid, spreadWad, feeWad)) return _status(pv, Status.PriceMoved);
         uint256 limitOut = o.minPriceWad == 0 ? 0 : _mulDivUp(pv.amountIn, o.minPriceWad, WAD);
         if (pv.quoteOut < limitOut) return _status(pv, Status.BelowLimit);
@@ -553,6 +593,11 @@ contract PoincareDCA is Ownable2Step, ReentrancyGuard {
             if (even > amt) amt = even;
         }
         if (o.scheduleFilled + 1 >= o.slices || amt > remaining) amt = remaining;
+    }
+
+    /// @dev What a slice swaps: its input less the fill fee, which rounds down.
+    function _afterFee(uint256 amountIn) internal view returns (uint256) {
+        return amountIn - amountIn * fillFeeBps / BPS;
     }
 
     /// @dev The pool's mid now, at `AsymmetricCurve.MID_SCALE`: the same computation, on the
@@ -580,17 +625,17 @@ contract PoincareDCA is Ownable2Step, ReentrancyGuard {
             : nowMid > FullMath.mulDiv(opened, BPS + bps, BPS);
     }
 
-    /// @dev v3 depth guard. True when the quote is worse than the mid, net of the vol fee (on
-    ///      the input) and the spread (on the output), by more than the order's slippage: the
-    ///      slice's own price impact is all that tolerance may absorb. A pool thinned under the
-    ///      slice, at an unchanged mid, fails here.
+    /// @dev v3 depth guard. True when the quote is worse than the mid, net of the fill fee and the
+    ///      vol fee (on the input) and the spread (on the output), by more than the order's
+    ///      slippage: the slice's own price impact is all that tolerance may absorb. A pool thinned
+    ///      under the slice, at an unchanged mid, fails here.
     function _thinFill(Order storage o, Preview memory pv, uint256 mid, uint256 spreadWad, uint256 feeWad)
         internal
         view
         returns (bool)
     {
         if (mid == 0) return true;
-        uint256 netIn = FullMath.mulDiv(pv.amountIn, WAD - feeWad, WAD);
+        uint256 netIn = FullMath.mulDiv(_afterFee(pv.amountIn), WAD - feeWad, WAD);
         uint256 atMid = o.zeroForOne
             ? FullMath.mulDiv(netIn, mid, AsymmetricCurve.MID_SCALE)
             : FullMath.mulDiv(netIn, AsymmetricCurve.MID_SCALE, mid);

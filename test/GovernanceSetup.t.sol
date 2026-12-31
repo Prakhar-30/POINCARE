@@ -9,6 +9,7 @@ import {PoincareHook} from "../src/PoincareHook.sol";
 import {PoincareLens} from "../src/PoincareLens.sol";
 import {PoincareDCA} from "../src/periphery/PoincareDCA.sol";
 import {PoincareGovernance} from "../script/SetupPoincareGovernance.s.sol";
+import {SafeSetPlatformFee} from "../script/SafeSetPlatformFee.s.sol";
 import {PoincareTestBase} from "./utils/PoincareTestBase.sol";
 
 /// @title GovernanceSetupTest: rehearsal of the Safe + timelock handover
@@ -92,6 +93,49 @@ contract GovernanceSetupTest is PoincareTestBase, PoincareGovernance {
 
         assertEq(hook.protocolSpreadShareBps(), 2_000, "applied after the delay");
         assertEq(hook.protocolFeeShareBps(), 2_000, "applied after the delay");
+    }
+
+    /// @dev The two Safe files `SafeSetPlatformFee` writes, sent as the Safe would send them.
+    function testFuzz_platformFeeFiles_changeItAfterTheDelay(uint16 spreadBps, uint16 feeBps) public {
+        spreadBps = uint16(bound(spreadBps, 0, 2_500));
+        feeBps = uint16(bound(feeBps, 0, 2_500));
+        (string memory schedule, string memory execute) =
+            new SafeSetPlatformFee().batches(hook, safe, spreadBps, feeBps, 1_800_000_000_000);
+
+        assertEq(vm.parseJsonAddress(schedule, ".meta.createdFromSafeAddress"), safe);
+        (bool early,) = _send(safe, execute);
+        assertFalse(early, "nothing to execute yet");
+        (bool byOther,) = _send(makeAddr("stranger"), schedule);
+        assertFalse(byOther, "only the Safe can schedule");
+        (bool ok,) = _send(safe, schedule);
+        assertTrue(ok, "scheduled");
+        (early,) = _send(safe, execute);
+        assertFalse(early, "the delay holds");
+        vm.warp(block.timestamp + DELAY);
+        (byOther,) = _send(makeAddr("stranger"), execute);
+        assertFalse(byOther, "only the Safe can execute");
+        (ok,) = _send(safe, execute);
+        assertTrue(ok, "applied");
+        assertEq(hook.protocolSpreadShareBps(), spreadBps);
+        assertEq(hook.protocolFeeShareBps(), feeBps);
+    }
+
+    function test_platformFeeFiles_refuseBadInputs() public {
+        SafeSetPlatformFee gen = new SafeSetPlatformFee();
+        vm.expectRevert(bytes("above the hook's 25% cap"));
+        gen.batches(hook, safe, 30, 2_501, 1);
+        vm.expectRevert(bytes("above the hook's 25% cap"));
+        gen.batches(hook, safe, 65_566, 0, 1); // would wrap to 30
+        address other = makeAddr("other safe");
+        vm.expectRevert(bytes("the Safe does not run the hook's timelock"));
+        gen.batches(hook, other, 30, 1_667, 1);
+    }
+
+    function _send(address from, string memory file) internal returns (bool, bytes memory) {
+        assertEq(vm.parseJsonAddress(file, ".transactions[0].to"), address(timelock));
+        bytes memory data = vm.parseJsonBytes(file, ".transactions[0].data");
+        vm.prank(from);
+        return address(timelock).call(data);
     }
 
     function test_handover_refusesAnEoaSafe() public {

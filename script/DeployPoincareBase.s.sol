@@ -80,7 +80,7 @@ contract PoolOpener {
 /// @notice One run, from DEPLOYER, on chain 8453 only:
 ///           1. PoincareHook, salt-mined (same flags and pinned config as the testnet,
 ///              `test/DeployedConfig.t.sol`), bound to the USDC/WETH dynamic-fee pool (tick spacing
-///              60) on the canonical Base PoolManager; protocol cut 0.3% of the spread, none of the fee
+///              60) on the canonical Base PoolManager; protocol cut 0.3% of the spread, one sixth of the fee
 ///           2. PoincareLens on it
 ///           3. open the pool through a PoolOpener: initialize and the SEED_USDC / SEED_WETH deposit in
 ///              one transaction, so nobody can deposit first and set the price
@@ -403,11 +403,14 @@ contract DeployPoincareBase is PoincareHookDeployer, PoincareLaunchFactoryDeploy
         require(address(r.dca.router()) == address(r.router), "DCA router");
         require(address(r.dca.router()) != BaseAddresses.HOOKMATE_V4_ROUTER_DO_NOT_USE, "DCA on hookmate router");
         require(address(r.dca.lens()) == address(r.lens), "DCA lens");
+        require(r.dca.fillFeeBps() == r.dca.MAX_FILL_FEE_BPS(), "DCA fill fee");
 
         require(r.hook.owner() == address(r.hookTimelock), "hook owner");
         require(r.hook.pendingOwner() == address(0), "hook pending owner");
         require(r.hook.guardian() == p.safe, "hook guardian");
         require(r.hook.protocolRecipient() == p.recipient, "hook recipient");
+        require(r.hook.protocolSpreadShareBps() == PROTOCOL_SPREAD_SHARE_BPS, "hook spread share");
+        require(r.hook.protocolFeeShareBps() == PROTOCOL_FEE_SHARE_BPS, "hook platform fee");
         require(r.hookTimelock.getMinDelay() == p.delay, "hook timelock delay");
         _checkTimelock(r.hookTimelock, p);
 
@@ -443,6 +446,7 @@ contract DeployPoincareBase is PoincareHookDeployer, PoincareLaunchFactoryDeploy
         console2.log("PoincareLens      ", address(r.lens));
         console2.log("PoincareRouter    ", address(r.router));
         console2.log("PoincareDCA       ", address(r.dca));
+        console2.log("DCA fill fee (bps)", r.dca.fillFeeBps());
         console2.log("hook timelock     ", address(r.hookTimelock));
         console2.log("launch factory    ", address(r.factory));
         console2.log("factory timelock  ", address(r.factoryTimelock));
@@ -488,6 +492,7 @@ contract DeployPoincareBase is PoincareHookDeployer, PoincareLaunchFactoryDeploy
         vm.serializeAddress(o, "keeper", p.keeper);
         vm.serializeUint(o, "minSlice0", r.minSlice0);
         vm.serializeUint(o, "minSlice1", r.minSlice1);
+        vm.serializeUint(o, "fillFeeBps", r.dca.fillFeeBps());
         vm.writeJson(vm.serializeUint(o, "deployBlock", r.deployBlock), "./deployments/base-dca.json");
 
         o = "base-governance";

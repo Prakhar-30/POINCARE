@@ -122,7 +122,7 @@ contract R6RouterTest is AttackBase {
         vm.prank(attacker);
         (bool ok,) = address(swapRouter).call(cd);
         assertFalse(ok, "DCA escrow pulled");
-        assertEq(_t0().balanceOf(address(dca)), 90_000e18);
+        assertEq(_t0().balanceOf(address(dca)), 90_000e18 + 10e18, "escrow and the 0.10% fee of one slice");
     }
 
     // ------------------------------------------------------------------ F-2 fix: PoincareRouter

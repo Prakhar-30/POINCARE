@@ -54,8 +54,9 @@ Every fill calls `canExecute` logic on chain against the hook's projection of th
 5. If `pauseOnTrend`: the trend does not run with the order's side.
 6. *(v2)* No swap earlier in this block has moved the pool's mid against the order by more than
    `maxSlippageBps` (otherwise status `PriceMoved`; the slice waits for a later block).
-7. Lens quote ≥ the limit price.
-8. Swap through the router with `amountOutMin = max(limit, quote × (1 − slippage))`; output goes straight to the recipient.
+7. Lens quote ≥ the limit price. *(v4)* The quote is for the slice less its fill fee, and the limit
+   counts the whole slice.
+8. Swap *(v4: the slice less its fill fee)* through the router with `amountOutMin = max(limit, quote × (1 − slippage))`; output goes straight to the recipient.
 
 **Slice size:** `scheduleBudget / slices` (the budget, or what was left at the latest edit); with
 `catchUp`, never less than `remaining / slotsLeft`; the final planned slice takes the rounding remainder. The SDK's `planSlice` / `sliceAmount` mirror this
@@ -81,8 +82,9 @@ returned) and `amountOut`, so what was swapped is `amountIn - remaining - refund
 
 ## Security model
 
-- **No admin access to funds.** The contract owner can only add or remove keepers. There is no
-  withdraw, sweep or upgrade path.
+- **No admin access to funds.** The contract owner can only add or remove keepers, pause new orders
+  and fills, and set the fill fee up to its fixed 0.10% cap. There is no withdraw, sweep or
+  upgrade path.
 - **Keepers can only trigger fills that pass every rule above**, and the output always goes to the
   order's recipient. A keeper key that leaks can, at worst, fill slices that were due anyway.
 - **Only the order's owner can cancel, pause, resume or edit.** An edit cannot change the side, the
@@ -175,9 +177,33 @@ SDK maps it to `"price-moved"`. The constructor gained two arguments
 (`(lens, router, owner, minSlice0, minSlice1)`). Set `dcaMinSlice` on the SDK deployment so the
 builders reject what the contract would.
 
-**Reviews:** neither the Olympix scan nor the SFS-Labs scoped review covered PoincareDCA, v1 or
-v2. The v2 DCA ships with the v2 hook, which changes two of the reviewed files; see
+**Reviews:** neither the Olympix scan nor the SFS-Labs scoped review covered PoincareDCA, in any
+version. The v2 DCA ships with the v2 hook, which changes two of the reviewed files; see
 [`SECURITY.md`](./SECURITY.md#changes-after-the-reviews-v2-hardening).
+
+## The fill fee (v4)
+
+Each fill pays the protocol 0.10% of its input (`fillFeeBps` = 10); the rest of the slice is swapped.
+The live testnet contract predates it and charges nothing.
+
+| Rule | How the contract keeps it |
+|---|---|
+| Never above 0.10% | `MAX_FILL_FEE_BPS` is a constant. The owner (the Safe) can lower the rate and put it back, for open orders too, but no one can exceed it |
+| Only fills pay | `cancel` and `closeExpired` return every unfilled unit; the fee rounds down |
+| A limit price is all-in | `minPriceWad` is checked against the whole slice, so a fill never lands worse than the limit after the fee |
+| Budgets are never touched | Fees are counted per token in `feesOwed`, apart from the orders. `collectFees(token)` pays out only that amount |
+| One destination | Anyone may call `collectFees`; it pays the hook's `protocolRecipient`, which only the hook's timelock can change (two days, public) |
+| A payment problem never stops a fill | Fees are booked in the fill and paid later, so a blacklisted recipient or a missing one delays only the payout |
+
+`SliceExecuted.amountIn` is still the whole slice, so an order's own numbers add up as before; each
+charge also emits `FillFeeCharged(id, token, amount)`. In the SDK the rate is `dcaFillFeeBps` on the
+deployment, and `afterFillFee` gives what a slice swaps.
+
+`test/dca/PoincareDCAFee.t.sol` attacks each row, plus nested calls from a callback token, tokens sent
+by mistake, order splitting, a fee change between a keeper's read and its fill, both pauses, and
+random sequences of every action with the contract's balance checked to the unit after each. Each
+check was confirmed by breaking the contract on purpose and seeing a test fail. The Monte Carlo
+families that use the DCA run with the fee on.
 
 The HTTP API and the MCP server never hold keys: writes come back as unsigned transactions. The MCP
 server only broadcasts when the user puts *their own* key in `POINCARE_PRIVATE_KEY` **and** the
@@ -297,7 +323,8 @@ overwritten with a fork address.
 
 ```sh
 forge test --match-path test/dca/PoincareDCA.t.sol                          # 32 unit + fuzz
-forge test --match-path test/dca/PoincareDCAV2.t.sol                        # 12, the v2 rules
+forge test --match-path test/dca/PoincareDCAV2.t.sol                        # the v2 rules
+forge test --match-path test/dca/PoincareDCAFee.t.sol                       # the fill fee
 FOUNDRY_PROFILE=fork forge test --match-path test/sim/ForkDCALive.t.sol     # live hook, fork
 pnpm --dir packages install && pnpm --dir packages check                    # SDK, API, MCP
 pnpm --dir packages/sdk test:live                                           # read-only, live chain

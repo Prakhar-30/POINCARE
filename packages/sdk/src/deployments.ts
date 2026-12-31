@@ -40,7 +40,12 @@ export type PoincareDeployment = {
   dcaMinSlice?: { usdc: bigint; weth: bigint };
   /** The DCA contract has `executeSliceMin` (every deployment after the testnet one). */
   dcaMinOut?: boolean;
+  /** What each DCA fill pays the protocol, bps of its input. Undefined for a contract with no fill fee. */
+  dcaFillFeeBps?: number;
 };
+
+/** PoincareDCA.MAX_FILL_FEE_BPS: the rate a new DCA contract starts at, and can never exceed. */
+export const DCA_FILL_FEE_BPS = 10;
 
 /** The contracts script/DeployPoincareBase.s.sol deploys, from deployments/base*.json. */
 export type BaseContracts = {
@@ -78,6 +83,7 @@ export function baseDeployment(c: BaseContracts): PoincareDeployment {
     dcaDeployBlock: c.dcaDeployBlock,
     dcaMinSlice: c.dcaMinSlice,
     dcaMinOut: true,
+    dcaFillFeeBps: DCA_FILL_FEE_BPS,
   };
 }
 

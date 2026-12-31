@@ -9,6 +9,7 @@ import {SwapParams} from "@uniswap/v4-core/src/types/PoolOperation.sol";
 import {BalanceDelta} from "@uniswap/v4-core/src/types/BalanceDelta.sol";
 import {TickMath} from "@uniswap/v4-core/src/libraries/TickMath.sol";
 import {BaseCustomAccounting} from "@openzeppelin/uniswap-hooks/src/base/BaseCustomAccounting.sol";
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {IUniswapV4Router04} from "hookmate/interfaces/router/IUniswapV4Router04.sol";
 
 import {PoincareHook} from "../../src/PoincareHook.sol";
@@ -185,6 +186,7 @@ contract McReenterer is IMcTokenHooks {
             try hook.collectProtocolRevenue() {
                 ok = true;
             } catch {}
+            if (address(dca) != address(0)) try dca.collectFees(IERC20(Currency.unwrap(inC))) {} catch {}
         } else if (t == 5) {
             bool locked = block.number < hook.lpUnlockBlock(address(this));
             try hook.transfer(address(0xBEEF), 1) {
@@ -482,6 +484,10 @@ contract McS8ReentrancyTest is McGroupC {
             try hook.collectProtocolRevenue() {
                 ok = true;
             } catch {}
+            if (address(dca) != address(0)) {
+                try dca.collectFees(IERC20(Currency.unwrap(key.currency0))) {} catch {}
+                try dca.collectFees(IERC20(Currency.unwrap(key.currency1))) {} catch {}
+            }
         } else if (op == 5) {
             _next(_u(1, 3));
             ok = true;
@@ -558,8 +564,8 @@ contract McS8ReentrancyTest is McGroupC {
                 else rem1 += o.remaining;
                 assertLe(o.scheduleFilled, o.slices, "I10: more fills than slices");
             }
-            assertLe(rem0, _bal(key.currency0, address(dca)), "I10: escrow0 short");
-            assertLe(rem1, _bal(key.currency1, address(dca)), "I10: escrow1 short");
+            assertLe(rem0 + _feesOwed(dca, key.currency0), _bal(key.currency0, address(dca)), "I10: escrow0 short");
+            assertLe(rem1 + _feesOwed(dca, key.currency1), _bal(key.currency1, address(dca)), "I10: escrow1 short");
         }
         // the factory holds nothing (I11)
         assertEq(address(factory).balance, 0, "I11: factory holds ETH");

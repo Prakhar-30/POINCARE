@@ -135,7 +135,7 @@ export const UNDERSTAND_PAGES: Page[] = [
 
         <H2>Limits you should know</H2>
         <Ul>
-          <li><B>We keep a few controls.</B> A multisig sets our share of what traders already pay: today 0.3% of the spread and none of the fee, never more than 25% of either. Changes wait through a public delay. The multisig can also pause swaps and new deposits at once in an emergency; turning them back on waits through the delay.</li>
+          <li><B>We keep a few controls.</B> A multisig sets our share of what traders already pay: on Base, one sixth of the trading fee and 0.3% of the spread, never more than 25% of either. It never adds to a trader's cost. Changes wait through a public delay. The multisig can also pause swaps and new deposits at once in an emergency; turning them back on waits through the delay. Orders over time also pay us 0.10% of each fill, a ceiling fixed in the contract.</li>
           <li><B>Liquidity is full-range.</B> It is simpler to hold, but less capital-efficient than a concentrated position.</li>
           <li><B>Back-tests are not promises.</B> Real markets can behave differently from history.</li>
         </Ul>

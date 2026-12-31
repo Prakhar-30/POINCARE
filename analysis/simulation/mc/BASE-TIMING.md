@@ -179,3 +179,35 @@ of the floor is volume, in the last row.
 
 Limits: how traders react is a model, not a measurement, and the prices are Binance's, not Base's. The
 fee floor and the detector cannot be changed after deployment.
+
+## 5. The platform fee and the DCA fill fee (2026-12-31)
+
+The main pool now keeps one sixth of the trading fee (`PROTOCOL_FEE_SHARE_BPS = 1667`), as Uniswap's own
+pools from 0.30% do, and PoincareDCA keeps 0.10% of each fill. Traders pay the same with the platform fee
+on or off; it comes out of what LPs earn.
+
+**On real prices:** the replay of section 4, same 245 days, with the share taken out of the pool. LP
+result in bps of the deposit per day:
+
+| Pool | 0.1, 10 bps | 0.5, 10 bps | 0.5, 3 bps | 2, 5 bps |
+|---|---|---|---|---|
+| Floor 9 bps, nothing taken | 0.34 | 4.02 | 2.36 | 16.24 |
+| Floor 9 bps, 10% taken | 0.18 | 3.50 | 2.00 | 14.51 |
+| **Floor 9 bps, one sixth taken (ships)** | **0.08** | **3.15** | **1.77** | **13.26** |
+| Floor 9 bps, 25% taken (the cap) | −0.05 | 2.73 | 1.49 | 12.03 |
+| Plain 5 bps, nothing taken | 0.09 | 3.07 | 2.24 | 13.32 |
+| Plain 5 bps with Uniswap's quarter taken | −0.24 | 1.99 | 1.37 | 9.67 |
+
+LPs stay ahead of a 5 bps Uniswap pool as it runs today, in every column. They are level with one that
+took nothing, and behind it (1.77 against 2.24) when ordinary traders are the most price-sensitive.
+
+**Under attack:** the campaign of section 3 with both fees on, same seeds: **66 tests, none failed.** The
+main pool runs at the shipped one sixth, a second one at the 25% cap. Attackers gain no more than before:
+
+| Main pool | No fees taken | Both fees on |
+|---|---|---|
+| Trading loops, attacker's result, bps TVL | mean −142.1, best 17.5 | mean −142.5, best 16.8 |
+| JIT, attacker's result in all, bps TVL | mean −1,768, best 697 | mean −1,774, best 687 |
+| Fee and spread dodging, net saving | mean −39.3, best 127.1 | mean −39.3, best 127.0 |
+| DCA fills against the quote, unprotected orders included, bps | mean 95.6, p95 477 | mean 95.4, p95 477 |
+| The same against the outside price | mean 129.0 | mean 132.9: the 0.10% fill fee |

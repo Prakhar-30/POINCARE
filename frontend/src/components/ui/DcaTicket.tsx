@@ -289,7 +289,8 @@ function Review({
   const sideSpread = side === "buy" ? s.spreadBuy : s.spreadSell;
   // The guarded presets wait the spread out; "Always fill" pays today's spread on every buy.
   const paysSpread = protection === "always" && sideSpread > 0;
-  const keep = (1 - s.fee) * (paysSpread ? 1 - sideSpread : 1);
+  const planFee = CONTRACTS.dcaFillFeeBps / 10_000;
+  const keep = (1 - planFee) * (1 - s.fee) * (paysSpread ? 1 - sideSpread : 1);
   const estOut = s.price > 0 ? (side === "buy" ? (totalNum / s.price) * keep : totalNum * s.price * keep) : 0;
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => heading.current?.focus(), []);
@@ -331,7 +332,8 @@ function Review({
           <Row label="Done by">{when(plan.deadline)}</Row>
           <Row label="If there is a trend fee">{PROTECTION_TEXT[protection].title}</Row>
           <Row label={side === "buy" ? "Never pay more than" : "Never sell for less than"}>{limit && Number(limit) > 0 ? `${fmtNum(Number(limit), 0)} USDC per WETH` : "No limit"}</Row>
-          <Row label={`Fee per ${one}`}>{s.known ? fmtPct(s.fee) : "—"} {protection === "always" ? " + a trend fee up to 1%" : ""}</Row>
+          {planFee > 0 && <Row label={`Plan fee per ${one}`}>{fmtPct(planFee)}</Row>}
+          <Row label={planFee > 0 ? "Pool trading fee" : `Fee per ${one}`}>{s.known ? fmtPct(s.fee) : "—"} {protection === "always" ? " + a trend fee up to 1%" : ""}</Row>
           <Row label={paysSpread ? `≈ ${getSym} at today's price and trend fee` : `≈ ${getSym} at today's price`}>{estOut > 0 ? `${fmtNum(estOut, dp(getSym))} ${getSym}` : "—"}</Row>
         </dl>
 

@@ -7,6 +7,7 @@ import {Currency, CurrencyLibrary} from "@uniswap/v4-core/src/types/Currency.sol
 import {Hooks} from "@uniswap/v4-core/src/libraries/Hooks.sol";
 import {FullMath} from "@uniswap/v4-core/src/libraries/FullMath.sol";
 import {BaseCustomAccounting} from "@openzeppelin/uniswap-hooks/src/base/BaseCustomAccounting.sol";
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {FixedPointMathLib} from "solady/utils/FixedPointMathLib.sol";
 
 import {PoincareHook, PoincareConfig} from "../../src/PoincareHook.sol";
@@ -138,7 +139,7 @@ abstract contract McBase is PoincareTestBase {
         (uint256 s0, uint256 s1) = usdcIs0 ? (uint256(3_000_000e6), uint256(1_000e18)) : (1_000e18, 3_000_000e6);
 
         // C1
-        _direct(c1, 0x4441, u0, u1, s0, s1, usdcIs0, 30, 0, true);
+        _direct(c1, 0x4441, u0, u1, s0, s1, usdcIs0, 30, 1_667, true);
         // C2: launch pool through the real factory, native ETH quote (always currency0). In a Base
         // timing run the factory builds it as on Base (PoincareLaunchConfig.forChain(8453)).
         if (BMS != 0) vm.chainId(vm.envOr("MC_LAUNCH_CHAIN", uint256(8453)));
@@ -146,7 +147,7 @@ abstract contract McBase is PoincareTestBase {
         // C3: C1 with protocol shares at the cap
         _direct(c1, 0x4443, u0, u1, s0, s1, usdcIs0, 2500, 2500, true);
         // C4: native ETH : token, quote token1
-        _direct(c1, 0x4444, CurrencyLibrary.ADDRESS_ZERO, Currency.wrap(address(cn)), 1_000e18, 3_000_000e18, false, 30, 0, false);
+        _direct(c1, 0x4444, CurrencyLibrary.ADDRESS_ZERO, Currency.wrap(address(cn)), 1_000e18, 3_000_000e18, false, 30, 1_667, false);
 
         vm.roll(block.number + 20);
         vm.warp(block.timestamp + 40);
@@ -210,6 +211,11 @@ abstract contract McBase is PoincareTestBase {
         idx = envs.length - 1;
         _fundAndApprove(k.currency0, address(h), address(d));
         _fundAndApprove(k.currency1, address(h), address(d));
+    }
+
+    /// @dev Fill fees waiting in `d` in currency `c`.
+    function _feesOwed(PoincareDCA d, Currency c) internal view returns (uint256) {
+        return d.feesOwed(IERC20(Currency.unwrap(c)));
     }
 
     /// @dev Mint FUND of `c` to every actor (and this) and approve the router, the hook and the DCA.

@@ -1,4 +1,4 @@
-import { toPair } from "@/lib/poincare-sdk";
+import { DCA_FILL_FEE_BPS, toPair } from "@/lib/poincare-sdk";
 
 // Poincaré's deployments. Each build serves ONE network, chosen by VITE_NETWORK (default "base"), so
 // mainnet and testnet are separate sites with their own backend and analytics and can never mix.
@@ -34,6 +34,8 @@ type Deployment = {
   /** PoincareDCA periphery. Empty until deployed: the DCA UI then shows itself as not live yet.
    *  VITE_POINCARE_DCA_ADDRESS overrides it for local testing. */
   dca: string;
+  /** What each fill of a plan pays us, in bps of its input. */
+  dcaFillFeeBps: number;
   /** The hook this one replaced after an emergency migration, or empty. LPs still in it are
    *  offered a withdraw-and-redeposit on the Pool screen; its withdrawals are never paused. */
   previousHook: string;
@@ -59,6 +61,7 @@ const DEPLOYMENTS = {
     decimals: { usdc: 6, weth: 18 },
     deployBlock: 0n,
     dca: "",
+    dcaFillFeeBps: DCA_FILL_FEE_BPS,
     previousHook: "",
     launchFactory: "", // PoincareLaunchFactory on Base, set at deploy
   },
@@ -79,6 +82,7 @@ const DEPLOYMENTS = {
     decimals: { usdc: 18, weth: 18 },
     deployBlock: 70529644n,
     dca: "0xd04B1e9aeF69ab0475309C1fd17E650dFdb02aF1",
+    dcaFillFeeBps: 0, // deployed before the fee
     previousHook: "",
     launchFactory: "",
   },

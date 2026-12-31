@@ -142,7 +142,10 @@ integrator. While `paused()` is true, swaps and `addLiquidity` revert with `paus
 protocol instead of being added to LP reserves. A trader's price is unchanged and the Lens still
 matches execution; `reserves()` is what LPs own, and `protocolRevenue()` is the rest of the
 hook's claims, paid out by `collectProtocolRevenue()`. The DCA has its own `paused()`: no new
-orders and no fills while it is set, cancels and refunds as usual. The v1 and v2 hooks have
+orders and no fills while it is set, cancels and refunds as usual. Each DCA fill keeps
+`fillFeeBps()` of its input for the protocol (at most `MAX_FILL_FEE_BPS()`, 0.10%) and swaps the
+rest: `canExecute`'s `amountIn` is the whole slice, its `quoteOut` and `minOut` are after the fee,
+and each charge emits `FillFeeCharged`. The v1 and v2 hooks have
 none of these views; treat a revert on `paused()` as "not paused".
 
 **DCA orders: set a limit or a spread cap.** A slice's `maxSlippageBps` bounds a move made

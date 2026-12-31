@@ -140,7 +140,7 @@ contract BaseDeployTest is Test {
         assertEq(k.tickSpacing, 60);
         assertEq(address(k.hooks), address(r.hook));
         assertEq(r.hook.protocolSpreadShareBps(), 30);
-        assertEq(r.hook.protocolFeeShareBps(), 0);
+        assertEq(r.hook.protocolFeeShareBps(), 1_667, "platform fee: one sixth of the trading fee");
 
         // seeded at 3000 USDC/WETH in sorted order; the opener holds the LP shares, no allowance left
         (uint256 r0, uint256 r1) = r.hook.reserves();
@@ -171,6 +171,7 @@ contract BaseDeployTest is Test {
         assertEq(r.dca.minSlice0(), 5e14);
         assertEq(r.dca.minSlice1(), 1e6, "1 USDC at 6 decimals");
         assertTrue(r.dca.isKeeper(keeper));
+        assertEq(r.dca.fillFeeBps(), 10, "0.10% of each fill");
 
         // governance
         assertEq(r.hook.owner(), address(r.hookTimelock));

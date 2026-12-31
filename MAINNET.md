@@ -54,14 +54,16 @@ and PoincareDCA trade through the PoincareRouter the deploy script creates.
    sample every 2 s, the slack that goes with it, a 25-block LP lock, and a base fee that never drops below 0.09% (testnet 0.05%). None of these can be
    changed later (`test/BaseDeploy.t.sol`). Pool: **USDC/WETH**, both ERC-20, dynamic fee, tick spacing 60.
    On Base WETH sorts first, so currency0 is WETH and currency1 USDC. Protocol cut: 0.3% of the
-   spread, none of the fee.
+   spread and one sixth of the trading fee (the platform fee, see below).
 2. **PoincareLens** on the hook.
 3. **PoolOpener**, the only address allowed to open the pool. It opens it and deposits `SEED_USDC` /
    `SEED_WETH` in one transaction, so nobody can deposit first and set the price. It holds the seed's
    LP shares and can only send them to the Safe: anyone calls `release(hook)` 25 blocks (5 s) later.
 4. **PoincareRouter** on the PoolManager.
 5. **PoincareDCA** on that Lens and router, minimum slice 1 USDC (6 decimals) and 0.0005 WETH;
-   `KEEPER` allowlisted if given.
+   `KEEPER` allowlisted if given. Each fill pays 0.10% of its input to the hook's revenue recipient;
+   the run fails if the contract reads any other rate. The Safe can lower it, never raise it above
+   0.10%. Anyone can pay out what has built up: `collectFees(USDC)` and `collectFees(WETH)`.
 6. **Governance**: the hook is handed to a `TimelockController` (2-day delay by default) whose only
    proposer, canceller and executor is the Safe; the timelock accepts in the same run. The Safe
    becomes guardian (pause at once) and revenue recipient. The DCA is **offered** to the Safe
@@ -141,6 +143,23 @@ Base also reports chain 8453. `set-base-addresses.mjs` refuses them unless forge
 every transaction mined; still check each address on Basescan (or `cast code <addr> --rpc-url $BASE_RPC`)
 before step 10. Never `--broadcast` a rehearsal to a fork from this checkout.
 
+### Changing the platform fee
+
+The pool keeps one sixth of its trading fee for `PROTOCOL_RECIPIENT` from the first swap: 0.015% of a
+trade at the 0.09% floor, $150 per $1M traded, out of the fee and never on top of it. One sixth is what
+Uniswap's v3 WETH/USDC pools on Base charge at 0.30% and 1%; at 0.01% and 0.05% they charge a quarter
+(read from the pools, block 77506043). To change it later, from 0 to 2,500 bps of the fee (25%):
+
+```bash
+FEE_BPS=1667 forge script script/SafeSetPlatformFee.s.sol --rpc-url $BASE_RPC
+```
+
+It checks the change on Base and writes two Safe Transaction Builder files, sent like step 6:
+`base-platform-fee-1-schedule.json` now, `base-platform-fee-2-execute.json` two days later. `SPREAD_BPS`
+changes our share of the trend spread in the same call. Collecting needs no signature: anyone can call
+`collectProtocolRevenue()` on the hook, and it pays only `PROTOCOL_RECIPIENT`. Launch pools keep their own
+setting (`setDefaultRevenue` for new pools, `setRevenue` for live ones, on the factory): 0 of the fee today.
+
 ### In an emergency
 
 Two Safe signatures stop trading at once, with no delay:
@@ -166,6 +185,7 @@ Local fork of Base with ETH at $1,643, a 2-of-3 Safe and a seed of 16,430 USDC a
 | `check()` on a drained pool, a price pushed off the market, an extra keeper, leftover shares | Fails on each |
 | Safe acceptance and `check()` | Every contract, owner and role matches |
 | App, production Base build (2026-12-30) | Swap both ways, deposit, withdraw, create and cancel a plan |
+| Platform fee and DCA fee (2026-12-31, ETH at $1,641) | A 0.1 WETH sale pays its Lens quote to the unit and leaves us 0.000015003 WETH, collected by a stranger and received by the Safe. The two Safe files change the rate: refused before two days, applied after; refused above 25% or straight from the Safe |
 | Pause (2026-12-30) | Swaps revert and withdrawals succeed |
 | Resume (2026-12-30) | Refused from the Safe directly, refused before the delay, works after two days |
 

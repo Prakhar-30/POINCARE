@@ -403,8 +403,12 @@ deployment (*Deployment*) carries v2.
 **Protocol revenue (a fee switch).** The owner sets two shares, each at most
 `MAX_PROTOCOL_SHARE_BPS = 2,500` (25%, the largest protocol cut Uniswap v3 allows):
 `protocolFeeShareBps` of the vol fee, taken in the input token, and `protocolSpreadShareBps` of
-the trend spread, taken in the output token. Both are 0 until set; the deploy scripts set 30
-on the spread (0.3%) and 0 on the fee.
+the trend spread, taken in the output token. Both are 0 until set. The main pool's deploy scripts
+set 30 on the spread (0.3%) and, since 2026-12-31, 1,667 on the fee: the platform fee, one sixth of
+the trading fee, as Uniswap v2 and its v3 pools from 0.30% charge. The live testnet pool was deployed
+before that with 0 on the fee, and launch pools still take 0 of it. Changing either share is a call
+through the timelock, prepared by `script/SafeSetPlatformFee.s.sol`. What was run at the shipped rate:
+[`BASE-TIMING.md`](./analysis/simulation/mc/BASE-TIMING.md#5-the-platform-fee-and-the-dca-fill-fee-2026-12-31).
 
 The cut is booked in `_settleReserves`. Pricing runs exactly as before and now also returns the
 spread amount it charged (`AsymmetricCurve.swapExactInPriced` / `swapExactOutPriced`). The LP
@@ -895,6 +899,32 @@ immutable). It is the same vulnerable router: its deployed runtime was compared 
 (`0x15c40591096E938FE2A62515A7f4B8f4349D1DEE`), so neither may be used for mainnet. The testnet DCA
 itself is not exposed (allowance reset to 0); a wallet's leftover approval to that router is, and
 should be revoked. Move the testnet to a PoincareRouter on the next redeploy.
+
+## DCA fill fee (v4, 2026-12-31)
+
+Written after both reviews. `src/periphery/PoincareDCA.sol` now keeps `fillFeeBps` of each fill's
+input for the protocol: 0.10%, which is also the constant ceiling `MAX_FILL_FEE_BPS`. The hook, the
+Lens and the router are unchanged. The rules and how each is kept: [`DCA.md`](./DCA.md#the-fill-fee-v4).
+
+What was attacked, all in `test/dca/PoincareDCAFee.t.sol` unless noted:
+
+| Attack | Result |
+|---|---|
+| Raise the fee above 0.10%, or change it without being the owner | Reverts, for a stranger, a keeper and the revenue recipient alike |
+| Collect more than was charged, twice, or in a token with only escrow or a mistaken transfer in it | Pays exactly `feesOwed`, then 0; escrow and donations stay put |
+| Send the fees elsewhere | The only destination is the hook's `protocolRecipient`, behind its timelock |
+| Block fills or refunds through the fee (blacklisted, missing or changed recipient; paused DCA or hook) | Only the payout waits; fills, cancels and the other token's payout go on |
+| Re-enter `collectFees`, `executeSlice`, `cancel` or `closeExpired` from a token callback, the token itself being a keeper | Every nested call is refused and the accounting is exact (also Monte Carlo family S8, with collection added to its targets) |
+| Fill below the user's limit once the fee is taken | Held as `BelowLimit`: the limit counts the whole slice |
+| Change the fee between a keeper's read and its fill | `executeSliceMin` reverts below what was read |
+| Avoid the fee by splitting or by dust | Rounding saves under one base unit per fill |
+| Any random sequence of creates, fills, refunds, fee changes and collections | After each step the balance equals open budgets plus fees owed, to the unit, in both tokens |
+
+Slither 0.11.6 over `src/` and `script/` with both fees in (2026-12-31): the fill fee adds no new
+kind of result; the DCA's hits are the ones triaged above. `feesOwed` is written before any external call.
+
+A change by the owner applies to open orders at once and has no timelock, since the DCA's owner is
+the Safe itself; the constant ceiling is what bounds it.
 
 ## Existing coverage
 

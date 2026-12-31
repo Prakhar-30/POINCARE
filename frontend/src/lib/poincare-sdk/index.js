@@ -797,6 +797,19 @@ var lensAbi = [
 var dcaAbi = [
   {
     "type": "function",
+    "name": "MAX_FILL_FEE_BPS",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint16",
+        "internalType": "uint16"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "MAX_SLICES",
     "inputs": [],
     "outputs": [
@@ -916,6 +929,25 @@ var dcaAbi = [
     "outputs": [
       {
         "name": "refunded",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
+    "name": "collectFees",
+    "inputs": [
+      {
+        "name": "token",
+        "type": "address",
+        "internalType": "contract IERC20"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "amount",
         "type": "uint256",
         "internalType": "uint256"
       }
@@ -1110,6 +1142,38 @@ var dcaAbi = [
       }
     ],
     "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
+    "name": "feesOwed",
+    "inputs": [
+      {
+        "name": "",
+        "type": "address",
+        "internalType": "contract IERC20"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "fillFeeBps",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint16",
+        "internalType": "uint16"
+      }
+    ],
+    "stateMutability": "view"
   },
   {
     "type": "function",
@@ -1514,6 +1578,19 @@ var dcaAbi = [
   },
   {
     "type": "function",
+    "name": "setFillFee",
+    "inputs": [
+      {
+        "name": "bps",
+        "type": "uint16",
+        "internalType": "uint16"
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
     "name": "setKeeper",
     "inputs": [
       {
@@ -1581,6 +1658,69 @@ var dcaAbi = [
     ],
     "outputs": [],
     "stateMutability": "nonpayable"
+  },
+  {
+    "type": "event",
+    "name": "FeesCollected",
+    "inputs": [
+      {
+        "name": "token",
+        "type": "address",
+        "indexed": true,
+        "internalType": "address"
+      },
+      {
+        "name": "recipient",
+        "type": "address",
+        "indexed": true,
+        "internalType": "address"
+      },
+      {
+        "name": "amount",
+        "type": "uint256",
+        "indexed": false,
+        "internalType": "uint256"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
+    "name": "FillFeeCharged",
+    "inputs": [
+      {
+        "name": "id",
+        "type": "uint256",
+        "indexed": true,
+        "internalType": "uint256"
+      },
+      {
+        "name": "token",
+        "type": "address",
+        "indexed": true,
+        "internalType": "address"
+      },
+      {
+        "name": "amount",
+        "type": "uint256",
+        "indexed": false,
+        "internalType": "uint256"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
+    "name": "FillFeeSet",
+    "inputs": [
+      {
+        "name": "bps",
+        "type": "uint16",
+        "indexed": false,
+        "internalType": "uint16"
+      }
+    ],
+    "anonymous": false
   },
   {
     "type": "event",
@@ -2080,6 +2220,7 @@ var liquidityAbi = [
 
 // src/deployments.ts
 import { getAddress } from "viem";
+var DCA_FILL_FEE_BPS = 10;
 var HOOKMATE_BASE_ROUTER = getAddress("0x15c40591096E938FE2A62515A7f4B8f4349D1DEE");
 function baseDeployment(c) {
   const router = getAddress(c.router);
@@ -2101,7 +2242,8 @@ function baseDeployment(c) {
     dca: c.dca && getAddress(c.dca),
     dcaDeployBlock: c.dcaDeployBlock,
     dcaMinSlice: c.dcaMinSlice,
-    dcaMinOut: true
+    dcaMinOut: true,
+    dcaFillFeeBps: DCA_FILL_FEE_BPS
   };
 }
 var BASE = void 0;
@@ -3010,12 +3152,13 @@ function planSlice(o, ctx) {
   plan.minOut = limitOut > slipOut ? limitOut : slipOut;
   return plan;
 }
+var afterFillFee = (amountIn, feeBps = 0) => amountIn - amountIn * BigInt(feeBps) / BPS;
 async function planSliceQuoted(o, ctx, quoteOut) {
   const first = planSlice(o, ctx);
   if (first.status !== "ready" || first.amountIn === 0n) return first;
   let out;
   try {
-    out = await quoteOut(first.amountIn);
+    out = await quoteOut(afterFillFee(first.amountIn, ctx.fillFeeBps));
   } catch (e) {
     return { ...first, quoteError: safeErrorText(e) };
   }
@@ -3416,6 +3559,7 @@ export {
   ALERT_EVENTS,
   BASE,
   BPS,
+  DCA_FILL_FEE_BPS,
   DCA_GAS,
   DCA_STATUS,
   DCA_STATUS_TEXT,
@@ -3445,6 +3589,7 @@ export {
   UNICHAIN_SEPOLIA,
   WAD,
   WrongChainError,
+  afterFillFee,
   alertPayload,
   alertsBetween,
   allowanceFor,

@@ -104,7 +104,8 @@ at its cap (`kappa` at `kappaMax` in `get_regime`) for about 20 blocks.
 
 1. Translate the request into an order (table below), then call **`dca_plan_order`** first. It
    validates exactly like the contract and says what the first fill would do right now.
-2. Present the plan: total, number of fills, interval, end time, protection, first-fill verdict.
+2. Present the plan: total, number of fills, interval, end time, protection, `fillFee`, first-fill
+   verdict.
 3. On the user's go-ahead, call **`dca_create_order`** with the same fields plus `owner`
    (their address; omit only if a key is configured). It returns `[approve, createOrder]`
    (exact-amount approval, never unlimited).

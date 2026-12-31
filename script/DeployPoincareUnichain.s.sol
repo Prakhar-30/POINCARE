@@ -167,10 +167,12 @@ abstract contract PoincareHookDeployer is Script {
     // came before.
     uint256 constant RUN_GATE = 4;
 
-    // v3 protocol revenue (extensively tested): 0.3% of the spread and none of the vol
-    // fee. The hook caps both at 25%.
+    // Protocol revenue (extensively tested): 0.3% of the spread, and the platform fee, one sixth of
+    // the trading fee, as on Uniswap v2 and its v3 pools from 0.30%. Both come out of what traders
+    // already pay. The timelock can change them (script/SafeSetPlatformFee.s.sol); the hook caps
+    // each at 25%.
     uint16 constant PROTOCOL_SPREAD_SHARE_BPS = 30;
-    uint16 constant PROTOCOL_FEE_SHARE_BPS = 0;
+    uint16 constant PROTOCOL_FEE_SHARE_BPS = 1_667;
 
     /// @dev The same config the deploy uses, readable from tests so the on-chain parameter
     ///      set can be pinned rather than restated. See `test/DeployedConfig.t.sol`.

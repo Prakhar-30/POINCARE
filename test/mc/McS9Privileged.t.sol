@@ -407,7 +407,7 @@ contract McS9PrivilegedTest is McGroupC {
     }
 
     function _rDcaOwner(Ep memory e) internal {
-        uint256 w = _u(0, 2);
+        uint256 w = _u(0, 3);
         vm.startPrank(safe);
         if (w == 0) {
             d1.setKeeper(keeper, false);
@@ -415,8 +415,13 @@ contract McS9PrivilegedTest is McGroupC {
             e.hostileKeeper = true;
         } else if (w == 1) {
             d1.setPaused(true);
-        } else {
+        } else if (w == 2) {
             d1.setPaused(false);
+        } else {
+            d1.setFillFee(uint16(_u(0, 10)));
+            try d1.setFillFee(uint16(_u(11, 65_535))) {
+                revert("fill fee above its cap");
+            } catch {}
         }
         vm.stopPrank();
     }
@@ -500,6 +505,9 @@ contract McS9PrivilegedTest is McGroupC {
         } catch {}
         try d1.setPaused(true) {
             revert("stranger DCA setPaused");
+        } catch {}
+        try d1.setFillFee(0) {
+            revert("stranger DCA setFillFee");
         } catch {}
         try factory.setListed(address(wF), true) {
             revert("stranger setListed");

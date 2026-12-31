@@ -3,6 +3,7 @@ pragma solidity ^0.8.26;
 
 import {Script, console2} from "forge-std/Script.sol";
 import {Ownable2Step} from "@openzeppelin/contracts/access/Ownable2Step.sol";
+import {SafeBatch} from "./SafeBatch.sol";
 
 /// @title SafeAcceptOwnershipBatch: a Safe Transaction Builder file for PoincareDCA.acceptOwnership()
 /// @notice The governance handover (SetupPoincareGovernance / DeployPoincareBase) offers the DCA to
@@ -61,35 +62,21 @@ contract SafeAcceptOwnershipBatch is Script {
         pure
         returns (string memory)
     {
-        string memory data = vm.toString(abi.encodeCall(Ownable2Step.acceptOwnership, ()));
-        string memory safeStr = safe == address(0) ? "" : vm.toString(safe);
-        string memory meta = string.concat(
-            '{"name":"Poincare: accept PoincareDCA ownership",',
-            '"description":"PoincareDCA.acceptOwnership() on ',
-            vm.toString(dca),
-            '. Completes the Ownable2Step handover started by the deployer (transferOwnership to this Safe). Value 0. Only the pending owner can execute it.",',
-            '"txBuilderVersion":"1.18.0",',
-            '"createdFromSafeAddress":"',
-            safeStr,
-            '","createdFromOwnerAddress":""}'
-        );
-        string memory tx0 = string.concat(
-            '{"to":"',
-            vm.toString(dca),
-            '","value":"0","data":"',
-            data,
-            '","contractMethod":{"inputs":[],"name":"acceptOwnership","payable":false},"contractInputsValues":{}}'
-        );
-        return string.concat(
-            '{"version":"1.0","chainId":"',
-            vm.toString(chainId),
-            '","createdAt":',
-            vm.toString(createdAtMs),
-            ',"meta":',
-            meta,
-            ',"transactions":[',
-            tx0,
-            "]}\n"
+        return SafeBatch.json(
+            chainId,
+            safe,
+            createdAtMs,
+            SafeBatch.Call({
+                name: "Poincare: accept PoincareDCA ownership",
+                description: string.concat(
+                    "PoincareDCA.acceptOwnership() on ",
+                    vm.toString(dca),
+                    ". Completes the Ownable2Step handover started by the deployer (transferOwnership to this Safe). Value 0. Only the pending owner can execute it."
+                ),
+                to: dca,
+                data: abi.encodeCall(Ownable2Step.acceptOwnership, ()),
+                method: '{"inputs":[],"name":"acceptOwnership","payable":false}'
+            })
         );
     }
 }

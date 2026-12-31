@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { UNICHAIN_SEPOLIA } from "../src/deployments.js";
+import { DCA_FILL_FEE_BPS, UNICHAIN_SEPOLIA } from "../src/deployments.js";
 import {
   DCA_STATUS,
   DEFAULT_MAX_SPREAD_BPS,
@@ -12,6 +12,7 @@ import {
   limitToMinPriceWad,
   minPriceWadToLimit,
   planSlice,
+  afterFillFee,
   planSliceQuoted,
   progressOf,
   sliceAmount,
@@ -308,6 +309,26 @@ describe("buildEditParams (mirrors PoincareDCA.editOrder)", () => {
     expect(reason(() => buildEditParams(UNICHAIN_SEPOLIA, live, { interval: 30 }, NOW))).toBe("interval");
     expect(reason(() => buildEditParams(UNICHAIN_SEPOLIA, live, { slices: 4, deadline: NOW + 60n }, NOW))).toBe("deadline");
     expect(reason(() => buildEditParams(UNICHAIN_SEPOLIA, order({ cancelled: true }), {}, NOW))).toBe("closed");
+  });
+});
+
+describe("fill fee", () => {
+  it("rounds down like the contract and defaults to none", () => {
+    expect(afterFillFee(1_000_000n, DCA_FILL_FEE_BPS)).toBe(999_000n);
+    expect(afterFillFee(999n, DCA_FILL_FEE_BPS)).toBe(999n);
+    expect(afterFillFee(1_000_000n)).toBe(1_000_000n);
+  });
+
+  it("the quote is for what is swapped; the limit is on the whole slice", async () => {
+    const o = order({ side: "sell", zeroForOne: false, minPriceWad: 2_300n * E });
+    const quoted: bigint[] = [];
+    const quote = async (amountIn: bigint) => { quoted.push(amountIn); return amountIn * 2_300n; };
+    const ctx = { now: NOW, spreadBps: 0, trendWithSide: false };
+    const free = await planSliceQuoted(o, ctx, quote);
+    const paid = await planSliceQuoted(o, { ...ctx, fillFeeBps: DCA_FILL_FEE_BPS }, quote);
+    expect(free.status).toBe("ready");
+    expect(paid.status).toBe("below-limit");
+    expect(quoted[1]).toBe(afterFillFee(quoted[0], DCA_FILL_FEE_BPS));
   });
 });
 

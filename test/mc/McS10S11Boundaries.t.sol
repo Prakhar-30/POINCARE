@@ -385,8 +385,8 @@ contract McS10S11BoundariesTest is McBase {
             if (o.zeroForOne) need0 += o.remaining;
             else need1 += o.remaining;
         }
-        assertLe(need0, _bal(key.currency0, address(dca)), "I10: open orders exceed the DCA's token0");
-        assertLe(need1, _bal(key.currency1, address(dca)), "I10: open orders exceed the DCA's token1");
+        assertLe(need0 + _feesOwed(dca, key.currency0), _bal(key.currency0, address(dca)), "I10: open orders exceed the DCA's token0");
+        assertLe(need1 + _feesOwed(dca, key.currency1), _bal(key.currency1, address(dca)), "I10: open orders exceed the DCA's token1");
     }
 
     /// @dev Pages of random size concatenate to the whole list with no duplicates; offsets at or

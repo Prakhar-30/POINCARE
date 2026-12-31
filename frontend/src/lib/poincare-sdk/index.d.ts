@@ -622,6 +622,16 @@ declare const lensAbi: readonly [{
 
 declare const dcaAbi: readonly [{
     readonly type: "function";
+    readonly name: "MAX_FILL_FEE_BPS";
+    readonly inputs: readonly [];
+    readonly outputs: readonly [{
+        readonly name: "";
+        readonly type: "uint16";
+        readonly internalType: "uint16";
+    }];
+    readonly stateMutability: "view";
+}, {
+    readonly type: "function";
     readonly name: "MAX_SLICES";
     readonly inputs: readonly [];
     readonly outputs: readonly [{
@@ -713,6 +723,20 @@ declare const dcaAbi: readonly [{
     }];
     readonly outputs: readonly [{
         readonly name: "refunded";
+        readonly type: "uint256";
+        readonly internalType: "uint256";
+    }];
+    readonly stateMutability: "nonpayable";
+}, {
+    readonly type: "function";
+    readonly name: "collectFees";
+    readonly inputs: readonly [{
+        readonly name: "token";
+        readonly type: "address";
+        readonly internalType: "contract IERC20";
+    }];
+    readonly outputs: readonly [{
+        readonly name: "amount";
         readonly type: "uint256";
         readonly internalType: "uint256";
     }];
@@ -863,6 +887,30 @@ declare const dcaAbi: readonly [{
         readonly internalType: "uint256";
     }];
     readonly stateMutability: "nonpayable";
+}, {
+    readonly type: "function";
+    readonly name: "feesOwed";
+    readonly inputs: readonly [{
+        readonly name: "";
+        readonly type: "address";
+        readonly internalType: "contract IERC20";
+    }];
+    readonly outputs: readonly [{
+        readonly name: "";
+        readonly type: "uint256";
+        readonly internalType: "uint256";
+    }];
+    readonly stateMutability: "view";
+}, {
+    readonly type: "function";
+    readonly name: "fillFeeBps";
+    readonly inputs: readonly [];
+    readonly outputs: readonly [{
+        readonly name: "";
+        readonly type: "uint16";
+        readonly internalType: "uint16";
+    }];
+    readonly stateMutability: "view";
 }, {
     readonly type: "function";
     readonly name: "getOrder";
@@ -1174,6 +1222,16 @@ declare const dcaAbi: readonly [{
     readonly stateMutability: "view";
 }, {
     readonly type: "function";
+    readonly name: "setFillFee";
+    readonly inputs: readonly [{
+        readonly name: "bps";
+        readonly type: "uint16";
+        readonly internalType: "uint16";
+    }];
+    readonly outputs: readonly [];
+    readonly stateMutability: "nonpayable";
+}, {
+    readonly type: "function";
     readonly name: "setKeeper";
     readonly inputs: readonly [{
         readonly name: "keeper";
@@ -1226,6 +1284,56 @@ declare const dcaAbi: readonly [{
     }];
     readonly outputs: readonly [];
     readonly stateMutability: "nonpayable";
+}, {
+    readonly type: "event";
+    readonly name: "FeesCollected";
+    readonly inputs: readonly [{
+        readonly name: "token";
+        readonly type: "address";
+        readonly indexed: true;
+        readonly internalType: "address";
+    }, {
+        readonly name: "recipient";
+        readonly type: "address";
+        readonly indexed: true;
+        readonly internalType: "address";
+    }, {
+        readonly name: "amount";
+        readonly type: "uint256";
+        readonly indexed: false;
+        readonly internalType: "uint256";
+    }];
+    readonly anonymous: false;
+}, {
+    readonly type: "event";
+    readonly name: "FillFeeCharged";
+    readonly inputs: readonly [{
+        readonly name: "id";
+        readonly type: "uint256";
+        readonly indexed: true;
+        readonly internalType: "uint256";
+    }, {
+        readonly name: "token";
+        readonly type: "address";
+        readonly indexed: true;
+        readonly internalType: "address";
+    }, {
+        readonly name: "amount";
+        readonly type: "uint256";
+        readonly indexed: false;
+        readonly internalType: "uint256";
+    }];
+    readonly anonymous: false;
+}, {
+    readonly type: "event";
+    readonly name: "FillFeeSet";
+    readonly inputs: readonly [{
+        readonly name: "bps";
+        readonly type: "uint16";
+        readonly indexed: false;
+        readonly internalType: "uint16";
+    }];
+    readonly anonymous: false;
 }, {
     readonly type: "event";
     readonly name: "KeeperSet";
@@ -1808,7 +1916,11 @@ type PoincareDeployment = {
     };
     /** The DCA contract has `executeSliceMin` (every deployment after the testnet one). */
     dcaMinOut?: boolean;
+    /** What each DCA fill pays the protocol, bps of its input. Undefined for a contract with no fill fee. */
+    dcaFillFeeBps?: number;
 };
+/** PoincareDCA.MAX_FILL_FEE_BPS: the rate a new DCA contract starts at, and can never exceed. */
+declare const DCA_FILL_FEE_BPS = 10;
 /** The contracts script/DeployPoincareBase.s.sol deploys, from deployments/base*.json. */
 type BaseContracts = {
     hook: Address;
@@ -2313,12 +2425,16 @@ declare function planSlice(o: DcaOrder, ctx: {
     lastFillAt?: bigint;
     priceMoved?: boolean;
 }): SlicePlan;
+/** What a slice of `amountIn` swaps: its input less the fill fee, rounded as the contract does. */
+declare const afterFillFee: (amountIn: bigint, feeBps?: number) => bigint;
 /**
- * planSlice with the quote filled in: when the slice would otherwise be ready, quote its exact input
- * and re-plan, so a limit price above the market reports "below-limit" (as the contract would)
+ * planSlice with the quote filled in: when the slice would otherwise be ready, quote what it swaps
+ * (its input less `fillFeeBps`, the deployment's `dcaFillFeeBps`) and re-plan, so a limit price above the market reports "below-limit" (as the contract would)
  * instead of "ready", and minOut is the real floor.
  */
-declare function planSliceQuoted(o: DcaOrder, ctx: Omit<Parameters<typeof planSlice>[1], "quoteOut">, quoteOut: (amountIn: bigint) => Promise<bigint>): Promise<SlicePlan & {
+declare function planSliceQuoted(o: DcaOrder, ctx: Omit<Parameters<typeof planSlice>[1], "quoteOut"> & {
+    fillFeeBps?: number;
+}, quoteOut: (amountIn: bigint) => Promise<bigint>): Promise<SlicePlan & {
     quoteError?: string;
 }>;
 /** Input actually swapped so far: the budget minus what is left and what was refunded. */
@@ -4623,4 +4739,4 @@ declare function createPoincareClient(opts?: PoincareClientOptions): {
 };
 type PoincareClient = ReturnType<typeof createPoincareClient>;
 
-export { ALERT_EVENTS, type AddLiquidityPlan, type Alert, type AlertEvent, type AlertPayload, type AlertRules, type AlertType, BASE, BPS, type BaseContracts, DCA_GAS, DCA_STATUS, DCA_STATUS_TEXT, DEFAULT_ALERT_EVENTS, DEFAULT_LIMIT_TOLERANCE_BPS, DEFAULT_MAX_SPREAD_BPS, DEFAULT_SWAP_DEADLINE_SEC, DEFAULT_SWAP_SLIPPAGE_BPS, type DcaEditInput, type DcaEditParams, DcaNotDeployedError, type DcaOrder, type DcaOrderInput, type DcaOrderParams, DcaParamError, type DcaStatus, type DetectorSample, FREQUENCIES, FREQUENCY_LABEL, type Frequency, type HookTrend, LEG_SYMBOL, LP_GAS, type Leg, type Legs, type LpOptions, LpParamError, MAX_MIN_PRICE_WAD, MAX_SLICES, MAX_SWAP_DEADLINE_SEC, MAX_SWAP_SLIPPAGE_BPS, MIN_INTERVAL, type MarketTrend, type NetworkName, PROTECTIONS, PROTECTION_TEXT, type PoincareClient, type PoincareClientOptions, type PoincareDeployment, type PoolKey, type PoolTokens, type Position, type Protection, type Quote, type Regime, type RegimeDiffInput, type RegimeEvent, type RegimeLevel, type RegimeSnapshot, type RemoveLiquidityPlan, SHARE_DECIMALS, SWAP_GAS, type Side, type SlicePlan, type SlicePreview, type SwapOptions, SwapParamError, type SwapPlan, type TrendOnset, type TxRequest, TxRevertedError, UNICHAIN_SEPOLIA, WAD, WrongChainError, alertPayload, alertsBetween, allowanceFor, assertChain, autoLimitPrice, baseDeployment, buildApproveTx, buildCancelTx, buildCloseExpiredTx, buildCreateOrderTx, buildEditParams, buildEditTx, buildExecuteSliceTx, buildOrderParams, buildPauseTx, buildResumeTx, buildSwapApproveTx, buildSwapTx, chainOf, classify, createPoincareClient, currentAlerts, dcaAbi, decimalToWad, deploymentOf, depositTaken, describeLeg, diffRegime, erc20Abi, formatAmount, formatLeg, fromPair, fromWad, getOpenOrderIds, getOrder, getOrderIdsOf, getOrdersOf, hookAbi, inputLeg, isUnprotectedAcrossBlocks, lensAbi, limitToMinPriceWad, liquidityAbi, marketPrice, marketTrend, minOutFor, minPriceWadToLimit, orderIdFromReceipt, outputLeg, parseLeg, parseSnapshot, planAddLiquidity, planCreateOrder, planRemoveLiquidity, planSlice, planSliceQuoted, planSwap, previewSlice, progressOf, quoteExactInput, readPoolKey, readPosition, readRegime, recurringOrder, regimeHistory, requireDca, routerAbi, safeErrorText, sendTx, serializeSnapshot, sideToZeroForOne, sliceAmount, slotInfo, spentOf, statusOf, swapTokens, toAmount, toDcaOrder, toPair, toRegime, toSnapshot, trendOnsets, twapOrder, twapSlices, unitsOf, usdcIsToken0, usdcPerWeth, validateOrderParams, wadToBpsUp, wadToDecimal, watchRegime, wethInUsdc, withDca, withReferencePrice, withTrendSide, withdrawalOut, zeroForOneToSide };
+export { ALERT_EVENTS, type AddLiquidityPlan, type Alert, type AlertEvent, type AlertPayload, type AlertRules, type AlertType, BASE, BPS, type BaseContracts, DCA_FILL_FEE_BPS, DCA_GAS, DCA_STATUS, DCA_STATUS_TEXT, DEFAULT_ALERT_EVENTS, DEFAULT_LIMIT_TOLERANCE_BPS, DEFAULT_MAX_SPREAD_BPS, DEFAULT_SWAP_DEADLINE_SEC, DEFAULT_SWAP_SLIPPAGE_BPS, type DcaEditInput, type DcaEditParams, DcaNotDeployedError, type DcaOrder, type DcaOrderInput, type DcaOrderParams, DcaParamError, type DcaStatus, type DetectorSample, FREQUENCIES, FREQUENCY_LABEL, type Frequency, type HookTrend, LEG_SYMBOL, LP_GAS, type Leg, type Legs, type LpOptions, LpParamError, MAX_MIN_PRICE_WAD, MAX_SLICES, MAX_SWAP_DEADLINE_SEC, MAX_SWAP_SLIPPAGE_BPS, MIN_INTERVAL, type MarketTrend, type NetworkName, PROTECTIONS, PROTECTION_TEXT, type PoincareClient, type PoincareClientOptions, type PoincareDeployment, type PoolKey, type PoolTokens, type Position, type Protection, type Quote, type Regime, type RegimeDiffInput, type RegimeEvent, type RegimeLevel, type RegimeSnapshot, type RemoveLiquidityPlan, SHARE_DECIMALS, SWAP_GAS, type Side, type SlicePlan, type SlicePreview, type SwapOptions, SwapParamError, type SwapPlan, type TrendOnset, type TxRequest, TxRevertedError, UNICHAIN_SEPOLIA, WAD, WrongChainError, afterFillFee, alertPayload, alertsBetween, allowanceFor, assertChain, autoLimitPrice, baseDeployment, buildApproveTx, buildCancelTx, buildCloseExpiredTx, buildCreateOrderTx, buildEditParams, buildEditTx, buildExecuteSliceTx, buildOrderParams, buildPauseTx, buildResumeTx, buildSwapApproveTx, buildSwapTx, chainOf, classify, createPoincareClient, currentAlerts, dcaAbi, decimalToWad, deploymentOf, depositTaken, describeLeg, diffRegime, erc20Abi, formatAmount, formatLeg, fromPair, fromWad, getOpenOrderIds, getOrder, getOrderIdsOf, getOrdersOf, hookAbi, inputLeg, isUnprotectedAcrossBlocks, lensAbi, limitToMinPriceWad, liquidityAbi, marketPrice, marketTrend, minOutFor, minPriceWadToLimit, orderIdFromReceipt, outputLeg, parseLeg, parseSnapshot, planAddLiquidity, planCreateOrder, planRemoveLiquidity, planSlice, planSliceQuoted, planSwap, previewSlice, progressOf, quoteExactInput, readPoolKey, readPosition, readRegime, recurringOrder, regimeHistory, requireDca, routerAbi, safeErrorText, sendTx, serializeSnapshot, sideToZeroForOne, sliceAmount, slotInfo, spentOf, statusOf, swapTokens, toAmount, toDcaOrder, toPair, toRegime, toSnapshot, trendOnsets, twapOrder, twapSlices, unitsOf, usdcIsToken0, usdcPerWeth, validateOrderParams, wadToBpsUp, wadToDecimal, watchRegime, wethInUsdc, withDca, withReferencePrice, withTrendSide, withdrawalOut, zeroForOneToSide };

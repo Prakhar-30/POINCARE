@@ -261,7 +261,7 @@ contract R1R7CrossBlockDCATest is AttackBase {
         PoincareDCA.Preview memory pv = dca.canExecute(id);
         if (pv.status != PoincareDCA.Status.Ready) return;
         (uint256 spreadWad, uint256 feeWad) = hook.previewSpread(true);
-        uint256 fairNow = slice * (1e18 - feeWad) / 1e18 * _curMid() / 1e36 * (1e18 - spreadWad) / 1e18;
+        uint256 fairNow = slice * 999 / 1000 * (1e18 - feeWad) / 1e18 * _curMid() / 1e36 * (1e18 - spreadWad) / 1e18;
         uint256 b = _t1().balanceOf(user);
         vm.prank(keeper);
         dca.executeSlice(id);

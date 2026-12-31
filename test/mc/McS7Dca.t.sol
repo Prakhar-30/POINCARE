@@ -2,6 +2,7 @@
 pragma solidity ^0.8.26;
 
 import {FullMath} from "@uniswap/v4-core/src/libraries/FullMath.sol";
+import {Currency} from "@uniswap/v4-core/src/types/Currency.sol";
 import {PoincareDCA} from "../../src/periphery/PoincareDCA.sol";
 import {McEcon} from "./McEcon.sol";
 
@@ -262,8 +263,8 @@ contract McS7DcaTest is McEcon {
 
     function _escrow(O memory o) internal view {
         PoincareDCA.Order memory ord = dca.getOrder(o.id);
-        uint256 bal = _bal(o.zf1 ? key.currency0 : key.currency1, address(dca));
-        assertGe(bal, ord.remaining, "I10: DCA escrow below remaining");
+        Currency inC = o.zf1 ? key.currency0 : key.currency1;
+        assertGe(_bal(inC, address(dca)), ord.remaining + _feesOwed(dca, inC), "I10: DCA escrow below remaining + fees");
     }
 
     function _closeOut(O memory o) internal {

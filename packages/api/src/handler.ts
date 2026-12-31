@@ -158,12 +158,13 @@ export function createApiHandler(opts: { poincare: PoincareClient; now?: () => n
           filled: 0, startTime: start, deadline: p.deadline, lastSlotPlusOne: 0n, amountIn: p.amountIn,
           remaining: p.amountIn, amountOut: 0n, minPriceWad: p.minPriceWad, scheduleBudget: p.amountIn, scheduleFilled: 0, refunded: 0n,
         },
-        { now: BigInt(t), spreadBps: wadToBpsUp(input.side === "buy" ? r.raw.spreadBuy : r.raw.spreadSell), trendWithSide: r.withTrendSide === input.side },
+        { now: BigInt(t), spreadBps: wadToBpsUp(input.side === "buy" ? r.raw.spreadBuy : r.raw.spreadSell), trendWithSide: r.withTrendSide === input.side, fillFeeBps: poincare.deployment.dcaFillFeeBps },
         async (amountIn) => (await poincare.quote(input.side, amountIn)).amountOut,
       );
       return {
         params: p,
         deadline: p.deadline,
+        fillFeeBps: poincare.deployment.dcaFillFeeBps ?? 0,
         firstFillNow: { status: first.status, meaning: DCA_STATUS_TEXT[first.status], ...(first.quoteError ? { quoteError: first.quoteError } : {}) },
         regime: summarize(r),
       };

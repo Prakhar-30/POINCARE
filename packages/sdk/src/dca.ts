@@ -470,21 +470,24 @@ export function planSlice(
   return plan;
 }
 
+/** What a slice of `amountIn` swaps: its input less the fill fee, rounded as the contract does. */
+export const afterFillFee = (amountIn: bigint, feeBps = 0): bigint => amountIn - (amountIn * BigInt(feeBps)) / BPS;
+
 /**
- * planSlice with the quote filled in: when the slice would otherwise be ready, quote its exact input
- * and re-plan, so a limit price above the market reports "below-limit" (as the contract would)
+ * planSlice with the quote filled in: when the slice would otherwise be ready, quote what it swaps
+ * (its input less `fillFeeBps`, the deployment's `dcaFillFeeBps`) and re-plan, so a limit price above the market reports "below-limit" (as the contract would)
  * instead of "ready", and minOut is the real floor.
  */
 export async function planSliceQuoted(
   o: DcaOrder,
-  ctx: Omit<Parameters<typeof planSlice>[1], "quoteOut">,
+  ctx: Omit<Parameters<typeof planSlice>[1], "quoteOut"> & { fillFeeBps?: number },
   quoteOut: (amountIn: bigint) => Promise<bigint>,
 ): Promise<SlicePlan & { quoteError?: string }> {
   const first = planSlice(o, ctx);
   if (first.status !== "ready" || first.amountIn === 0n) return first;
   let out: bigint;
   try {
-    out = await quoteOut(first.amountIn);
+    out = await quoteOut(afterFillFee(first.amountIn, ctx.fillFeeBps));
   } catch (e) {
     // A failed quote (e.g. a slice larger than the pool can fill) must not sink the whole plan.
     return { ...first, quoteError: safeErrorText(e) };

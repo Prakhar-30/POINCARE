@@ -115,6 +115,7 @@ swapped that block (`test/PoincareLens.t.sol`).
 | The canonical `V4Quoter` also prices this pool correctly | `test/sim/ForkRouterLens.t.sol::test_canonicalQuoterAgreesWithLens`. We previously claimed it could not; that was wrong and is retracted (README §8) |
 | Detector overhead is affordable | `test/Gas.t.sol` — ~96k gas on the first swap of a block, 0 after |
 | Reported findings were fixed | `test/regression/OlympixFindings.t.sol` and `test/regression/SfsLabsFindings.t.sol` — one test per code finding, each fails pre-fix |
+| The DCA fill fee is capped at 0.10% and cannot reach an order's budget | `test/dca/PoincareDCAFee.t.sol` (cap and access, whole refunds, all-in limit price, blacklisted recipient, reentrancy, balance equals budgets plus fees after every random step) |
 | v2 hardening is off-by-default and closes what the attack simulation found | `test/V2Hardening.t.sol` (v1 equivalence fuzz against the reviewed code, fall rate, one κ per side, fee floor, LP lock, spread dodge, Lens fidelity), `test/dca/PoincareDCAV2.t.sol` (same-block sandwich guard, minimum slice, limit cap, edit spacing), `PoincareInvariantV2Test` |
 
 ---

@@ -653,12 +653,12 @@ contract PoincareRouterTest is AttackBase {
         vm.prank(keeper);
         uint256 out2 = dca2.executeSlice(id);
         assertGt(out2, 0, "second slice filled");
-        assertEq(_t0().balanceOf(address(dca2)), 80_000e18, "escrow = 8 slices");
+        assertEq(_t0().balanceOf(address(dca2)), 80_000e18 + 20e18, "escrow = 8 slices, and two fees");
 
         vm.prank(user);
         uint256 refunded = dca2.cancel(id);
         assertEq(refunded, 80_000e18);
-        assertEq(_t0().balanceOf(address(dca2)), 0);
+        assertEq(_t0().balanceOf(address(dca2)), 20e18, "only the fees are left");
         _assertRouterEmpty();
     }
 }

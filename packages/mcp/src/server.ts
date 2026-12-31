@@ -459,7 +459,7 @@ export function createServer(opts: ServerOptions): McpServer {
             filled: 0, startTime: start, deadline: p.deadline, lastSlotPlusOne: 0n, amountIn: p.amountIn,
             remaining: p.amountIn, amountOut: 0n, minPriceWad: p.minPriceWad, scheduleBudget: p.amountIn, scheduleFilled: 0, refunded: 0n,
           },
-          { now: BigInt(t), spreadBps: wadToBpsUp(sideSpread), trendWithSide: r.withTrendSide === args.side },
+          { now: BigInt(t), spreadBps: wadToBpsUp(sideSpread), trendWithSide: r.withTrendSide === args.side, fillFeeBps: dep.dcaFillFeeBps },
           async (amountIn) => (await poincare.quote(args.side, amountIn)).amountOut,
         );
         const schedule = Array.from({ length: Math.min(p.slices, 12) }, (_, i) => ({
@@ -469,6 +469,7 @@ export function createServer(opts: ServerOptions): McpServer {
         return ok({
           params: p,
           perSlice: describeLeg(dep, inputLeg(args.side), p.amountIn / BigInt(p.slices)),
+          fillFee: `${(dep.dcaFillFeeBps ?? 0) / 100}% of each fill, taken from its input; nothing on what is refunded`,
           schedule,
           deadlineAt: new Date(Number(p.deadline) * 1000).toISOString(),
           firstFillNow: {

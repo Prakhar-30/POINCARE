@@ -109,14 +109,15 @@ finding reproduced in a regression test:
   same-block liquidity sniping, and a DCA fill will not land right after someone moves the price
   against it in the same block. [Details](./SECURITY.md#changes-after-the-reviews-v2-hardening).
 - **Protocol revenue and emergency pause (v3).** The protocol can take a share of the fee and
-  spread that traders already pay, capped at 25%; the deploy takes 0.3% of the spread and none of
-  the fee; LPs keep the rest, and no trader pays more for it. An owner (a timelock behind a
+  spread that traders already pay, capped at 25%; the deploy takes 0.3% of the spread and
+  one sixth of the fee; LPs keep the rest, and no trader pays more for it. An owner (a timelock behind a
   multisig) or a guardian can pause swaps and deposits in an emergency; resuming takes the
   timelock, so it is public in advance. Withdrawals are never paused. There is no upgrade path:
   in an incident the pool is paused, LPs withdraw, and a fixed version launches at a new address.
   [Details](./SECURITY.md#v3-protocol-revenue-and-emergency-pause).
 - **DCA.** Spread-aware recurring buys and sells that hold only each order's own budget, with no
-  admin withdrawal.
+  admin withdrawal. Each fill pays the protocol 0.10%, a ceiling fixed in the contract; refunds pay
+  nothing. [Details](./DCA.md#the-fill-fee-v4).
 - **Launch pools.** Teams launching a token can open a Poincaré pool for it next to the ones they
   already run, once the token is listed: same hook, tuned for a token's first days. The factory
   holds no funds and cannot touch pricing or withdrawals.

@@ -60,6 +60,7 @@ contract DeployPoincareDCA is PoincareRouterLookup {
         console2.log("keeper     :", keeper);
         console2.log("minSlice0  :", min0);
         console2.log("minSlice1  :", min1);
+        console2.log("fill fee   :", dca.fillFeeBps(), "bps, paid to the hook's revenue recipient");
 
         string memory o = "dca";
         vm.serializeUint(o, "chainId", block.chainid);
@@ -71,6 +72,7 @@ contract DeployPoincareDCA is PoincareRouterLookup {
         vm.serializeAddress(o, "keeper", keeper);
         vm.serializeUint(o, "minSlice0", min0);
         vm.serializeUint(o, "minSlice1", min1);
+        vm.serializeUint(o, "fillFeeBps", dca.fillFeeBps());
         string memory out = vm.serializeUint(o, "deployBlock", block.number);
         vm.writeJson(out, string.concat("./deployments/", network, "-dca.json"));
     }
