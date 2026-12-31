@@ -9,8 +9,10 @@ import { useLiquidity } from "@/hooks/useLiquidity";
 import { useMarketPrice } from "@/hooks/useMarketPrice";
 import { MAX_OFF_MARKET } from "@/lib/marketCheck";
 import { usePoolTotals, useWalletActivity } from "@/hooks/useBackend";
+import { usePair } from "@/hooks/usePair";
 import { useParam } from "@/hooks/useParam";
-import { CHAIN_NAME, CONTRACTS, EXPLORER } from "@/config/contracts";
+import { CHAIN_NAME, CONTRACTS, EXPLORER, hasLaunchFactory } from "@/config/contracts";
+import { LaunchEarn } from "@/components/launch/LaunchEarn";
 import { AmountBox } from "@/components/ui/AmountBox";
 import { ConnectCta } from "@/components/ui/ConnectCta";
 import { Disclosure } from "@/components/ui/Disclosure";
@@ -23,18 +25,32 @@ import { MigrateNotice } from "@/components/ui/MigrateNotice";
 import { Unread } from "@/components/ui/OfflineBanner";
 import { PausedNotice } from "@/components/ui/PausedNotice";
 import { ReviewSheet } from "@/components/ui/ReviewSheet";
+import { TokenPicker } from "@/components/ui/TokenPicker";
 import { TxLink } from "@/components/ui/TxLink";
 import { TxSteps } from "@/components/ui/TxSteps";
 import { fmtBig, fmtNum, fmtPct, fmtUsd, fmtWhen, shorten } from "@/lib/format";
 
 /**
  * Earn: deposit into the pool or take your money out, in one card. What it has earned, how the
- * pool is doing and past deposits are below it, closed until opened.
+ * pool is doing and past deposits are below it, closed until opened. A launched token is deposited
+ * in the same card (`&token=0x…&quote=0x…`), into its own pool.
  */
 
 const usd = (n: number) => fmtUsd(n, { dp: 2, compact: n >= 1e6 });
 
 export function Pool() {
+  const [pair, setPair] = usePair();
+  const [picking, setPicking] = useState(false);
+  const pick = () => setPicking(true);
+  return (
+    <>
+      {pair ? <div className="screen"><div className="screen-main"><LaunchEarn key={pair.token + pair.quote} pair={pair} onToken={pick} /></div></div> : <MainPool onToken={hasLaunchFactory ? pick : undefined} />}
+      <TokenPicker open={picking} onClose={() => setPicking(false)} onPick={(p) => setPair(p, { panel: "" })} />
+    </>
+  );
+}
+
+function MainPool({ onToken }: { onToken?: () => void }) {
   const s = usePoolState();
   const pos = usePosition();
   const bal = useBalances();
@@ -65,7 +81,7 @@ export function Pool() {
             <button type="button" aria-pressed={mode === "add"} onClick={() => { setMode("add"); lp.reset(); }}>Deposit</button>
             <button type="button" aria-pressed={mode === "remove"} onClick={() => { setMode("remove"); lp.reset(); }}>Withdraw</button>
           </div>
-          {mode === "add" ? <Deposit price={price} size={size} bal={bal} lp={lp} paused={s.paused} /> : <Withdraw pos={pos} lp={lp} />}
+          {mode === "add" ? <Deposit price={price} size={size} bal={bal} lp={lp} paused={s.paused} onToken={onToken} /> : <Withdraw pos={pos} lp={lp} />}
         </section>
 
         <section className="card overflow-hidden" aria-label="About this pool">
@@ -107,7 +123,7 @@ export function Pool() {
 
 type Lp = ReturnType<typeof useLiquidity>;
 
-function Deposit({ price, size, bal, lp, paused }: { price: number; size: number; bal: ReturnType<typeof useBalances>; lp: Lp; paused: boolean }) {
+function Deposit({ price, size, bal, lp, paused, onToken }: { price: number; size: number; bal: ReturnType<typeof useBalances>; lp: Lp; paused: boolean; onToken?: () => void }) {
   const { isConnected } = useAccount();
   const offline = useChainOffline();
   const { market, unknown } = useMarketPrice();
@@ -164,7 +180,7 @@ function Deposit({ price, size, bal, lp, paused }: { price: number; size: number
         confirmLabel="Confirm deposit" confirmDisabled={disabled} onConfirm={() => void onConfirm()} onClose={() => setReviewOpen(false)}
       />
       <AmountBox id="liq-weth" label="You deposit" sym="WETH" value={weth} onChange={onWeth} balance={isConnected && bal.known ? fmtBig(bal.weth, 4) : undefined}
-        max={bal.weth > 0 && bal.usdc > 0 ? max : undefined} error={shortWeth ? `You have ${fmtBig(bal.weth, 4)} WETH` : null} />
+        max={bal.weth > 0 && bal.usdc > 0 ? max : undefined} error={shortWeth ? `You have ${fmtBig(bal.weth, 4)} WETH` : null} onToken={onToken} />
       <AmountBox id="liq-usdc" label="And" sym="USDC" value={usdc} onChange={onUsdc} balance={isConnected && bal.known ? fmtBig(bal.usdc, 2) : undefined}
         error={shortUsdc ? `You have ${fmtBig(bal.usdc, 2)} USDC` : null} />
       {value > 0 && <Facts><Fact label="Worth">{usd(value)}</Fact><Fact label="Your share of the pool">{fmtPct(shareAfter, shareAfter < 0.0001 ? 4 : 2)}</Fact></Facts>}

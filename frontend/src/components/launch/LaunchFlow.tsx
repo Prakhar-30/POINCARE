@@ -15,7 +15,7 @@ import { X_PROFILE } from "@/config/links";
 import { useLaunchLiquidity } from "@/hooks/useLaunchLiquidity";
 import { cleanSymbol, type LaunchToken, type useLaunchPools } from "@/hooks/useLaunchPools";
 import { useParam, useUrlParams } from "@/hooks/useParam";
-import { sameAddress, tokenPath } from "@/lib/launch";
+import { pairPath, sameAddress } from "@/lib/launch";
 
 /**
  * Launch a token, for its team. Poincaré lists a token before a pool can open, and the page says so:
@@ -170,7 +170,7 @@ function OpenPool({ data, token }: { data: ReturnType<typeof useLaunchPools>; to
       {open ? (
         <>
           <p>{token.symbol} / {quote.symbol} is open. Share its page with your community.</p>
-          <Link to={tokenPath(pool)} className="btn btn-primary btn-block">Go to {token.symbol}'s page</Link>
+          <Link to={pairPath("launch", { token: token.address, quote: quote.address })} className="btn btn-primary btn-block">Go to {token.symbol}'s page</Link>
         </>
       ) : <DepositTicket key={quote.address} token={token} quote={quote} pool={pool} lp={lp} />}
     </>

@@ -86,6 +86,9 @@ export function useLaunchStats(pools: LaunchPool[]): (p: LaunchPool) => LaunchSt
   };
 }
 
+/** The connected wallet's part of a pool, 0 to 1. */
+export const shareOf = (p: LaunchPool) => (p.supply > 0n ? Number((p.shares * 1_000_000_000n) / p.supply) / 1e9 : 0);
+
 /** An amount of the quote token in dollars, or in the token itself when its price is not known. */
 export function quoteValue(v: number, s: LaunchStats, symbol: string) {
   if (s.usd === null) return `${fmtNum(v, v >= 1 ? 2 : 5)} ${symbol}`;

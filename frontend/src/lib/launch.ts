@@ -10,8 +10,9 @@ export function typedAmount(v: bigint, decimals: number): string {
   return formatUnits(v - (v % unit), decimals);
 }
 
-/** A launched token's own page, and the page where a team launches one. */
-export const tokenPath = (p: { token: { address: string }; quote: { address: string } }) => `/app?tab=launch&token=${p.token.address}&quote=${p.quote.address}`;
+/** Where a launched token is shown (Launch), traded (Swap) or deposited (Earn): each job has one screen. */
+export const pairPath = (tab: "launch" | "trade" | "pool", p: { token: string; quote: string }) => `/app?tab=${tab}&token=${p.token}&quote=${p.quote}`;
+/** The page where a team launches a token. */
 export const launchPath = (token?: string) => `/app?tab=launch&view=new${token ? `&token=${token}` : ""}`;
 
 export const sameAddress = (a?: string | null, b?: string | null) => !!a && !!b && a.toLowerCase() === b.toLowerCase();

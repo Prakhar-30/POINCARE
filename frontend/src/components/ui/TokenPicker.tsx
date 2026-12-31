@@ -1,18 +1,15 @@
 import { useState } from "react";
-import type { Address } from "viem";
 import { Sheet } from "@/components/ui/Sheet";
 import { Skel } from "@/components/ui/Skeleton";
 import { TokenIcon } from "@/components/ui/TokenIcon";
 import { useLaunchPools } from "@/hooks/useLaunchPools";
+import type { Pair } from "@/hooks/usePair";
 import { sameAddress } from "@/lib/launch";
 import { shorten } from "@/lib/format";
 import { CONTRACTS } from "@/config/contracts";
 
-/** What Swap trades: WETH in the main pool, or a launched token with what it is paired with. */
-export type TradePair = { token: Address; quote: Address } | null;
-
-/** Pick what to trade. Only listed tokens whose pool holds liquidity are offered. */
-export function TokenPicker({ open, onClose, onPick }: { open: boolean; onClose: () => void; onPick: (pair: TradePair) => void }) {
+/** Pick what to trade or deposit. Only listed tokens whose pool holds liquidity are offered. */
+export function TokenPicker({ open, onClose, onPick }: { open: boolean; onClose: () => void; onPick: (pair: Pair) => void }) {
   return (
     <Sheet open={open} title="Choose a token" closeLabel="Close" onClose={onClose}>
       <Tokens onPick={(p) => { onPick(p); onClose(); }} />
@@ -20,7 +17,7 @@ export function TokenPicker({ open, onClose, onPick }: { open: boolean; onClose:
   );
 }
 
-function Tokens({ onPick }: { onPick: (pair: TradePair) => void }) {
+function Tokens({ onPick }: { onPick: (pair: Pair) => void }) {
   const { pools, tokens, loading, error } = useLaunchPools();
   const [query, setQuery] = useState("");
   const q = query.trim().toLowerCase();
@@ -46,7 +43,7 @@ function Tokens({ onPick }: { onPick: (pair: TradePair) => void }) {
       {loading && <div className="flex flex-col gap-3 px-2 py-3"><Skel /><Skel /></div>}
       {error && <p className="px-2 py-3" style={{ fontSize: 14, color: "var(--text-2)" }}>Could not read the launched tokens. They reload on their own.</p>}
       {!loading && !error && !weth && launched.length === 0 && (
-        <p className="px-2 py-3" style={{ fontSize: 14, lineHeight: 1.5, color: "var(--text-2)" }}>No listed token matches. Only tokens listed on Poincaré can be traded here.</p>
+        <p className="px-2 py-3" style={{ fontSize: 14, lineHeight: 1.5, color: "var(--text-2)" }}>No listed token matches. Only tokens listed on Poincaré are shown.</p>
       )}
     </div>
   );

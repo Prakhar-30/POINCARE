@@ -5,7 +5,7 @@ import { TokenIcon } from "@/components/ui/TokenIcon";
 import type { LaunchPool, useLaunchPools } from "@/hooks/useLaunchPools";
 import { quoteValue, tokenPrice, useLaunchStats } from "@/hooks/useLaunchStats";
 import { shorten } from "@/lib/format";
-import { launchPath, sameAddress, tokenPath } from "@/lib/launch";
+import { launchPath, pairPath, sameAddress } from "@/lib/launch";
 
 /** Every launched token that can be traded, the largest pool first. A row opens the token's page. */
 export function TokenList({ data }: { data: ReturnType<typeof useLaunchPools> }) {
@@ -19,7 +19,7 @@ export function TokenList({ data }: { data: ReturnType<typeof useLaunchPools> })
       <header className="screen-head launch-head">
         <div>
           <h2>Launched tokens</h2>
-          <p>Trade tokens that opened their pool here, or add liquidity and earn from every swap.</p>
+          <p>See how tokens launched here are doing. Open one to trade it or add liquidity.</p>
         </div>
         <Link to={launchPath()} className="btn btn-primary">Launch a token</Link>
       </header>
@@ -42,7 +42,7 @@ function Row({ p, s }: { p: LaunchPool; s: ReturnType<ReturnType<typeof useLaunc
   return (
     <tr>
       <th scope="row">
-        <Link to={tokenPath(p)} className="launch-token">
+        <Link to={pairPath("launch", { token: p.token.address, quote: p.quote.address })} className="launch-token">
           <TokenIcon sym={p.token.symbol} address={p.token.address} size={36} />
           <span className="min-w-0">
             <span className="block truncate">{p.token.symbol}<small> / {p.quote.symbol}</small></span>

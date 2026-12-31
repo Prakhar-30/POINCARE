@@ -10,12 +10,12 @@ import { PausedNotice } from "@/components/ui/PausedNotice";
 import { ReviewSheet } from "@/components/ui/ReviewSheet";
 import { Skel } from "@/components/ui/Skeleton";
 import { TokenIcon } from "@/components/ui/TokenIcon";
-import type { TradePair } from "@/components/ui/TokenPicker";
 import { TxSteps } from "@/components/ui/TxSteps";
 import { CHAIN_NAME, EXPLORER } from "@/config/contracts";
 import { useChainOffline } from "@/hooks/useChainHealth";
 import { useFrozen } from "@/hooks/useFrozen";
 import { useLaunchPools, useTokenBalance, type LaunchPool } from "@/hooks/useLaunchPools";
+import type { Pair } from "@/hooks/usePair";
 import { tradePrice, useLaunchQuote, useLaunchSwap } from "@/hooks/useLaunchSwap";
 import { fmtPct, shorten } from "@/lib/format";
 import { human, NATIVE, priceText, sameAddress, toUnits } from "@/lib/launch";
@@ -27,26 +27,32 @@ const IMPACT_WARN = 0.03;
 /** ETH that Max leaves behind for network fees. */
 const GAS_RESERVE = 500_000_000_000_000n; // 0.0005 ETH
 
-type Props = { side: Side; setSide: (s: Side) => void; amt: string; setAmt: (v: string) => void; /** Opens the token list. */ onToken?: () => void };
+type Props = { side: Side; setSide: (s: Side) => void; amt: string; setAmt: (v: string) => void; onToken: () => void };
 
 /** Swap for a launched token: the same card as the main pool, against the token's own pool. */
-export function LaunchSwap({ pair, ...props }: Props & { pair: NonNullable<TradePair> }) {
+export function LaunchSwap({ pair, ...props }: Props & { pair: NonNullable<Pair> }) {
   const { pools, tokens, loading, refetch } = useLaunchPools();
   const pool = pools.find((p) => sameAddress(p.token.address, pair.token) && sameAddress(p.quote.address, pair.quote));
   if (!pool && loading) return <div className="ticket"><Skel /><Skel /><Skel /></div>;
   if (!pool) {
     return (
       <div className="ticket">
-        <p className="empty-line">This token has no pool here. Check the link with whoever sent it.</p>
-        <button type="button" className="btn btn-secondary btn-sm" onClick={props.onToken}>Choose a token</button>
+        <NoPool onToken={props.onToken} />
       </div>
     );
   }
-  return <LaunchTicket pool={pool} listed={tokens.some((t) => sameAddress(t.address, pool.token.address))} onDone={refetch} {...props} />;
+  return <Ticket pool={pool} listed={tokens.some((t) => sameAddress(t.address, pool.token.address))} onDone={refetch} {...props} />;
 }
 
+export const NoPool = ({ onToken }: { onToken: () => void }) => (
+  <>
+    <p className="empty-line">This token has no pool here. Check the link with whoever sent it.</p>
+    <button type="button" className="btn btn-secondary btn-sm" onClick={onToken}>Choose a token</button>
+  </>
+);
+
 /** Buy or sell in one pool. A token no longer listed can only be sold. */
-export function LaunchTicket({ pool, listed, onDone, side, setSide, amt, setAmt, onToken }: Props & { pool: LaunchPool; listed: boolean; onDone: () => void }) {
+function Ticket({ pool, listed, onDone, side, setSide, amt, setAmt, onToken }: Props & { pool: LaunchPool; listed: boolean; onDone: () => void }) {
   const { isConnected } = useAccount();
   const offline = useChainOffline();
   const [slip, setSlip] = useState<number>(1);

@@ -16,7 +16,7 @@ import { human, NATIVE, priceText, toUnits, typedAmount } from "@/lib/launch";
 type Liquidity = ReturnType<typeof useLaunchLiquidity>;
 
 /** Add to a token's pool, or open it when there is none: then these amounts set its first price. */
-export function DepositTicket({ token, quote, pool, lp }: { token: LaunchToken; quote: LaunchToken; pool?: LaunchPool; lp: Liquidity }) {
+export function DepositTicket({ token, quote, pool, lp, onPick }: { token: LaunchToken; quote: LaunchToken; pool?: LaunchPool; lp: Liquidity; /** Opens the token list. */ onPick?: () => void }) {
   const { isConnected } = useAccount();
   const [amtToken, setAmtToken] = useState("");
   const [amtQuote, setAmtQuote] = useState("");
@@ -61,16 +61,16 @@ export function DepositTicket({ token, quote, pool, lp }: { token: LaunchToken; 
     });
     setReviewOpen(true);
   };
-  const amount = (t: LaunchToken, value: string, onChange: (v: string) => void, balance: bigint | undefined, short: boolean) => (
+  const amount = (t: LaunchToken, value: string, onChange: (v: string) => void, balance: bigint | undefined, short: boolean, pick?: () => void) => (
     <AmountBox id={`launch-amt-${t.address}`} label="You deposit" sym={t.symbol} icon={<TokenIcon sym={t.symbol} address={t.address} size={22} />}
-      value={value} onChange={onChange} balance={balance === undefined ? undefined : human(balance, t.decimals)} error={short ? "More than your balance" : null} />
+      value={value} onChange={onChange} balance={balance === undefined ? undefined : human(balance, t.decimals)} error={short ? "More than your balance" : null} onToken={pick} />
   );
 
   return (
     <form noValidate className="ticket" onSubmit={(e) => { e.preventDefault(); if (!disabled) openReview(); }}>
       <ReviewSheet
         open={reviewOpen} title={pool ? "Review deposit" : "Review new pool"} legs={review?.legs ?? []} rows={review?.rows ?? []}
-        note="Anyone can copy a token's name. Check that the full address above is the token you mean."
+        note="Anyone can copy a token's name, so check the full address above. When the price moves you get back a different mix of the two tokens, which can be worth less than holding them."
         confirmLabel={pool ? "Confirm deposit" : "Open pool and deposit"} confirmDisabled={disabled} onClose={() => setReviewOpen(false)}
         onConfirm={() => {
           if (disabled || !review) return;
@@ -78,7 +78,7 @@ export function DepositTicket({ token, quote, pool, lp }: { token: LaunchToken; 
           void lp.deposit(review.order).then(() => { balToken.refetch(); balQuote.refetch(); });
         }}
       />
-      {amount(token, amtToken, onToken, balToken.value, shortToken)}
+      {amount(token, amtToken, onToken, balToken.value, shortToken, onPick)}
       {amount(quote, amtQuote, onQuote, balQuote.value, shortQuote)}
       <Facts>
         <Fact label={priced ? "Pool price" : "Starting price"}>{priceText(price, token.symbol, quote.symbol)}</Fact>
@@ -96,7 +96,7 @@ export function DepositTicket({ token, quote, pool, lp }: { token: LaunchToken; 
             : lp.busy ? "Confirming…"
             : shortToken || shortQuote ? `Not enough ${shortToken ? token.symbol : quote.symbol}`
             : a === 0n || b === 0n ? (priced ? "Enter an amount" : "Enter both amounts")
-            : pool ? "Add liquidity" : "Open pool and deposit"}
+            : pool ? "Deposit" : "Open pool and deposit"}
         </button>
       )}
     </form>

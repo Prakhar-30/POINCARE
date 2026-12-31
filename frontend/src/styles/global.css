@@ -1273,7 +1273,7 @@ a.lx-card:hover {
 }
 @media (min-width: 1024px) {
   .token-page {
-    grid-template: "head head" auto "chart actions" auto "facts actions" 1fr / minmax(0, 640px) minmax(0, 440px);
+    grid-template: "head head" auto "chart facts" auto "chart actions" 1fr / minmax(0, 640px) minmax(0, 440px);
     align-items: start;
     padding: 32px 24px 48px;
   }
@@ -1288,6 +1288,12 @@ a.lx-card:hover {
 }
 .token-actions {
   grid-area: actions;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 10px;
+}
+.token-actions .btn {
+  padding-inline: 10px;
 }
 .token-facts {
   grid-area: facts;

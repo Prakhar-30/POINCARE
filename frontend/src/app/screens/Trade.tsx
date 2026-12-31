@@ -1,19 +1,19 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { isAddress } from "viem";
 import { useAccount } from "wagmi";
 import { usePoolState } from "@/hooks/usePoolState";
 import { useBalances } from "@/hooks/useBalances";
+import { usePair, type Pair } from "@/hooks/usePair";
 import { useParam, useUrlParams } from "@/hooks/useParam";
 import { DcaOrders } from "@/components/ui/DcaOrders";
 import { DcaTicket, type DcaPrefill } from "@/components/ui/DcaTicket";
 import { MarketView, type MarketPanel } from "@/components/ui/MarketView";
 import { Icon } from "@/components/ui/Icon";
-import { tokenPath } from "@/lib/launch";
+import { pairPath } from "@/lib/launch";
 import { LaunchSwap } from "@/components/ui/LaunchSwapTicket";
 import { SwapTicket } from "@/components/ui/SwapTicket";
-import { TokenPicker, type TradePair } from "@/components/ui/TokenPicker";
-import { CONTRACTS, hasLaunchFactory } from "@/config/contracts";
+import { TokenPicker } from "@/components/ui/TokenPicker";
+import { hasLaunchFactory } from "@/config/contracts";
 import { track } from "@/lib/telemetry";
 import type { Side } from "@/lib/poincare-sdk";
 
@@ -39,10 +39,8 @@ function useTradeParams() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [amt]);
 
-  const token = params.get("token") ?? "";
-  const quote = params.get("quote") ?? CONTRACTS.weth;
-  const pair: TradePair = hasLaunchFactory && isAddress(token, { strict: false }) && isAddress(quote, { strict: false }) ? { token, quote } : null;
-  const setPair = (p: TradePair) => { setAmt(""); write({ token: p?.token ?? "", quote: p?.quote ?? "", side: "", amt: "", mode: "", panel: "" }); };
+  const [pair, writePair] = usePair();
+  const setPair = (p: Pair) => { setAmt(""); writePair(p, { side: "", amt: "", mode: "", panel: "" }); };
 
   return { side, setSide: (v: Side) => write({ side: v === "sell" ? v : "" }), amt, setAmt, pair, setPair };
 }
@@ -68,7 +66,7 @@ export function Trade() {
           <LaunchSwap key={pair.token + pair.quote} pair={pair} side={side} setSide={setSide} amt={amt} setAmt={setAmt} onToken={pickToken} />
         </section>
         {picker}
-        <Link className="quiet-toggle" to={tokenPath({ token: { address: pair.token }, quote: { address: pair.quote } })}><Icon name="chart" size={15} aria-hidden="true" /> Chart and pool details</Link>
+        <Link className="quiet-toggle" to={pairPath("launch", pair)}><Icon name="chart" size={15} aria-hidden="true" /> Chart and pool details</Link>
       </div></div>
     );
   }

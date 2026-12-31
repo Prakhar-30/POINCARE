@@ -10,7 +10,7 @@ import { useUrlParams } from "@/hooks/useParam";
 import { launchPath, sameAddress } from "@/lib/launch";
 
 /**
- * Launch: every token launched here (`?tab=launch`), one token's page (`&token=…&quote=…`), and the
+ * Launch: every token launched here (`?tab=launch`), how one is doing (`&token=…&quote=…`), and the
  * page where a team launches its own (`&view=new`). Before the factory is deployed only the last exists.
  */
 export function Launch() {
@@ -24,7 +24,7 @@ export function Launch() {
 
   const pools = data.pools.filter((p) => sameAddress(p.token.address, token));
   const pool = quote ? pools.find((p) => sameAddress(p.quote.address, quote)) : pools.find((p) => p.rToken > 0n) ?? pools[0];
-  if (pool) return <TokenPage key={pool.hook} pool={pool} data={data} />;
+  if (pool) return <TokenPage key={pool.hook} pool={pool} listed={data.tokens.some((t) => sameAddress(t.address, token))} />;
   return (
     <div className="screen"><div className="screen-main">
       {data.loading ? <div className="card ticket"><Skel /><Skel /><Skel /></div> : (
