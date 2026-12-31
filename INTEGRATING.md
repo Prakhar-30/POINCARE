@@ -133,7 +133,7 @@ and `transferFrom` from that address revert with `lp locked`. The lock covers th
 whole balance, receiving shares never locks, and mints are never blocked. A zap or vault that
 deposits and moves shares in one transaction has to wait out the lock. The live hook has none of
 these views; treat a revert on `lpLockBlocks()` as "no lock". v2 also floors the volatility fee
-(`feeFloor()`, 5 bps; the cap is unchanged) and adds one DCA status, `PriceMoved` (code 11).
+(`feeFloor()`, 5 bps on Unichain Sepolia, 9 bps on Base; the cap is unchanged) and adds one DCA status, `PriceMoved` (code 11).
 
 **v3 (in the source, not deployed, not covered by either review).** Two things change for an
 integrator. While `paused()` is true, swaps and `addLiquidity` revert with `paused`;

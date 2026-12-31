@@ -132,6 +132,7 @@ abstract contract McBase is PoincareTestBase {
         c1.sampleInterval = vm.envOr("MC_SAMPLE_INTERVAL", c1.sampleInterval);
         c1.lpLockBlocks = vm.envOr("MC_LP_LOCK", c1.lpLockBlocks);
         c1.k = int256(vm.envOr("MC_K", uint256(c1.k)));
+        c1.feeFloor = vm.envOr("MC_FEE_FLOOR", c1.feeFloor);
         (Currency u0, Currency u1) = _sorted(address(usdc), address(weth));
         bool usdcIs0 = Currency.unwrap(u0) == address(usdc);
         (uint256 s0, uint256 s1) = usdcIs0 ? (uint256(3_000_000e6), uint256(1_000e18)) : (1_000e18, 3_000_000e6);

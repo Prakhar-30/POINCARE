@@ -17,11 +17,11 @@ suite runs at 0.
 
 ## What ships
 
-| Pool | sampleInterval | k (slack) | LP lock | Where |
-|---|---|---|---|---|
-| Base ETH/USDC | 2 s | 1.4e-3 (was 1e-3) | 25 blocks = 5 s | `script/DeployPoincareBase.s.sol` `_config()` |
-| Base launch pools | 1 s | unchanged (in units of the pool's own volatility) | 25 blocks = 5 s | `PoincareLaunchConfig.forChain(8453)`, used by the factory |
-| Unichain (testnet) | 0 (every block) | 1e-3 | 10 blocks | unchanged |
+| Pool | sampleInterval | k (slack) | LP lock | Fee floor | Where |
+|---|---|---|---|---|---|
+| Base ETH/USDC | 2 s | 1.4e-3 (was 1e-3) | 25 blocks = 5 s | 9 bps (section 4) | `script/DeployPoincareBase.s.sol` `_config()` |
+| Base launch pools | 1 s | unchanged (in units of the pool's own volatility) | 25 blocks = 5 s | flat 1% | `PoincareLaunchConfig.forChain(8453)`, used by the factory |
+| Unichain (testnet) | 0 (every block) | 1e-3 | 10 blocks | 5 bps | unchanged |
 
 ## 1. Sample interval and slack (`test/mc/McBaseTiming.t.sol`, `T1.csv`)
 
@@ -82,7 +82,7 @@ The lock cannot be changed after deployment, so settle it in the outside review.
 
 ## 3. Attack families on the Base configuration
 
-All 24 Monte Carlo families (S1–S15, N1–N10) on the shipped Base configuration: 0.2 s blocks,
+All 24 Monte Carlo families (S1–S15, N1–N10) on the Base timing with the old 5 bps floor: 0.2 s blocks,
 C1/C3/C4 with the 2 s interval, slack 1.4e-3 and 25-block lock, C2 built by the launch factory
 as on Base (1 s interval, 25-block lock). Fuzz seeds 1 and 2, 300 runs each: **16,800 fuzz
 episodes plus 8 invariant suites of 256 runs at depth 300 (614,400 handler calls). No hard
@@ -104,9 +104,9 @@ Three harness fixes were needed, none in the contracts: seconds-to-blocks conver
 1 s blocks (S1, S7, S8, S9, S15), N8 tried a paused withdrawal inside the new 25-block lock,
 and the smoke test's 12% bound was below its own fee-plus-spread arithmetic (12.23%).
 
-Economic results against the Unichain campaign (Round 3, 1 s and 2 s blocks):
+Economic results at 5 bps against the Unichain campaign (Round 3, 1 s and 2 s blocks):
 
-| Family | Base (0.2 s, shipped config) | Unichain campaign |
+| Family | Base (0.2 s, 5 bps floor) | Unichain campaign |
 |---|---|---|
 | S3 spread dodge, premium bps TVL | mean −34.3, p95 +4.3, 13% positive | mean −32 / −28, p95 +7.1 / +7.5 |
 | S3 pre-arm | both checks pass | collected-share check failed |
@@ -126,6 +126,26 @@ mean −21.7 bps, 31% positive, p95 +84, LPs +20.2 bps (Unichain: −20.8, 26%, 
 the 1 s interval (every 0.2 s block) it was −24.5, 29%, p95 +56, LPs +18.8, so the interval is
 kept for its detection, not for this family.
 
+### The same campaign with the 9 bps floor (2026-12-31)
+
+Same command with `MC_FEE_FLOOR=900000000000000`, same seeds and runs: **66 tests (33 per seed), none
+failed, no hard invariant broken.** CSVs and aggregate in `base200ms/fee9/`. A higher fee shifts which
+random episodes are valid, so compare the distributions, not single episodes:
+
+| Family | 9 bps (ships) | 5 bps |
+|---|---|---|
+| S3 spread dodge, premium bps TVL | mean −30.7, p95 +4.3, 14% positive | mean −34.3, p95 +4.3, 13% |
+| S3 fake-trend farm, gain vs passive LP | mean −7.1, p95 +54, 38% positive | mean −2.1, p95 +55, 43% |
+| S3 dust clock, premium bps TVL | mean 14.2, p95 73; spread collected p50 0.90 | mean 12.3, p95 59; p50 0.90 |
+| S4 inflation, C1 net saving | mean −78.4, p95 +1.1, 7% positive | mean −75.9, p95 +2.8, 9% |
+| S6 JIT | same-block JIT blocked in all 600 | blocked in all 600 |
+| S6 incumbent LPs, bps TVL | mean −17.9, p95 +0.02 | mean −17.7, p95 +0.05 |
+| S7 DCA, SDK defaults, cross-block shortfall | 226 / 163 bps mean | 197 / 199 bps mean |
+| S7 DCA grief | 27% of slots stalled; attacker pays 3,118 USDC a stall (mean) | 25%; 2,567 USDC |
+
+The fee does not close or open any family: it makes each push dearer. S7 fills through the contract
+alone, without the keeper's own price check, which refuses these cross-block pushes.
+
 ## 4. The same settings on real ETH prices (2026-12-31)
 
 Sections 1 to 3 use made-up markets. This check replays the shipped Base settings on real one-second
@@ -135,24 +155,27 @@ About 800 combinations of settings were searched on three months; the best few w
 
 - **Made-up markets, 4,000 paths:** the shipped settings charge 37.9% of trend flow and 10.1% of
   flat-market flow. The 7% of section 1 came from 150 paths.
-- **Real prices:** the spread is on at most 0.11% of the time. A real two-second move is about 1.5 to
-  2 bps; the slack is 14 bps. In practice the pool earns like a plain 5 bps pool.
+- **Real prices:** a real two-second move is usually 1.5 to 2 bps and the slack is 14 bps, so in calm
+  months the spread is on well under 1% of the time, often never. It comes on in turbulent months: 4.7%
+  of October 2025 and 3.0% of September 2026.
 
-LP result in bps of the deposit per day, by how much trades (turnover a day) and how much extra cost
-ordinary traders accept before they go elsewhere:
+**Decision (2026-12-31): Base ships with a fee floor of 9 bps** (`BASE_FEE_FLOOR`), the detector as in
+section 1. LP result in bps of the deposit per day, by how much trades (turnover a day) and how much extra
+cost ordinary traders accept before they go elsewhere:
 
 | Pool | 0.1, 10 bps | 0.5, 10 bps | 0.5, 3 bps | 2, 5 bps |
 |---|---|---|---|---|
-| Plain 5 bps, and the shipped settings | 0.09 | 3.07 | 2.24 | 13.32 |
-| Flat 9 bps | 0.32 | 4.05 | 2.37 | 16.43 |
-| Flat 10 bps | 0.35 | 4.14 | 2.28 | 16.78 |
+| Plain 5 bps | 0.09 | 3.07 | 2.24 | 13.32 |
+| Floor 5 bps (the testnet's) | 0.12 | 3.07 | 2.24 | 13.16 |
+| **Floor 9 bps (Base)** | **0.34** | **4.02** | **2.36** | **16.24** |
+| Floor 10 bps | 0.36 | 4.11 | 2.28 | 16.70 |
 | Best detector found (floor and slack both changed) | 0.38 | 4.21 | 2.36 | 16.73 |
+| Floor 9 bps, months ahead of plain 5 bps | 8/8 | 8/8 | 7/8 | 8/8 |
+| Ordinary trades lost, floor 5 / 9 bps | 15% / 33% | 16% / 34% | 33% / 56% | 27% / 48% |
 
-The gain comes from a higher fee floor, about 8 to 10 bps in place of 5. A tuned detector adds at most
-about 0.07 bps a day to a well-chosen flat fee. The price of a higher floor is volume: about a third of
-price-sensitive ordinary trades go elsewhere, against 15% at 5 bps, and more when traders accept only
-3 bps.
+9 bps rather than 10: at 10 the gain with the most price-sensitive traders is no longer clear (5 of 8
+months). A tuned detector adds little to a well-chosen floor, so the detector stays as tested. The price
+of the floor is volume, in the last row.
 
 Limits: how traders react is a model, not a measurement, and the prices are Binance's, not Base's. The
-shipped configuration is unchanged. The fee floor and the detector cannot be changed after deployment,
-so settle this before it, and rerun section 3 on whatever is chosen.
+fee floor and the detector cannot be changed after deployment.

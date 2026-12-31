@@ -51,7 +51,8 @@ and PoincareDCA trade through the PoincareRouter the deploy script creates.
 
 1. **PoincareHook**, salt-mined through the canonical CREATE2 deployer so its address carries the
    five permission flags. Same configuration as the testnet except for Base's timing: a price
-   sample every 2 s, the slack that goes with it, and a 25-block LP lock (`test/BaseDeploy.t.sol`). Pool: **USDC/WETH**, both ERC-20, dynamic fee, tick spacing 60.
+   sample every 2 s, the slack that goes with it, a 25-block LP lock, and a base fee that never drops below 0.09% (testnet 0.05%). None of these can be
+   changed later (`test/BaseDeploy.t.sol`). Pool: **USDC/WETH**, both ERC-20, dynamic fee, tick spacing 60.
    On Base WETH sorts first, so currency0 is WETH and currency1 USDC. Protocol cut: 0.3% of the
    spread, none of the fee.
 2. **PoincareLens** on the hook.

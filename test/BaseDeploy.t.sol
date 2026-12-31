@@ -367,7 +367,7 @@ contract BaseDeployTest is Test {
     // ------------------------------------------------------------------ Unichain Sepolia unchanged
 
     /// @dev The testnet script keeps its config (also pinned value by value in DeployedConfig.t.sol),
-    ///      Base deploys that same config with Base's timing (sample interval, slack, LP lock), and
+    ///      Base deploys that same config with Base's timing (sample interval, slack, LP lock) and fee floor, and
     ///      the testnet script refuses Base mainnet (it mints free demo tokens).
     function test_unichainScript_unchangedAndRefusesBase() public {
         DeployPoincareUnichain uni = new DeployPoincareUnichain();
@@ -377,7 +377,8 @@ contract BaseDeployTest is Test {
         b.sampleInterval = u.sampleInterval;
         b.k = u.k;
         b.lpLockBlocks = u.lpLockBlocks;
-        assertEq(keccak256(abi.encode(u)), keccak256(abi.encode(b)), "only the timing differs");
+        b.feeFloor = u.feeFloor;
+        assertEq(keccak256(abi.encode(u)), keccak256(abi.encode(b)), "only the timing and the fee floor differ");
         vm.expectRevert(bytes("Base mainnet: use script/DeployPoincareBase.s.sol"));
         uni.run();
         // On 1301 it still resolves the canonical Unichain Sepolia PoolManager its run() uses.
@@ -438,6 +439,7 @@ contract BaseDeployTest is Test {
         assertEq(h.alphaWad(), c.alphaWad);
         assertEq(h.dMaxDown(), c.dMaxDown);
         assertEq(h.feeFloor(), c.feeFloor);
+        assertEq(h.feeFloor(), 9e14); // 0.09%, and no way to change it later
         assertEq(h.lpLockBlocks(), c.lpLockBlocks);
         assertEq(h.flipGuard(), c.flipGuard);
         assertEq(h.runGate(), c.runGate);

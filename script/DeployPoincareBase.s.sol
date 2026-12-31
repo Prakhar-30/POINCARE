@@ -141,19 +141,24 @@ contract DeployPoincareBase is PoincareHookDeployer, PoincareLaunchFactoryDeploy
     //                        leaned into 57% of trend flow but also into 25% of flat-market
     //                        flow; scaled, 7%. Longer intervals with the same false-alarm
     //                        rate captured less (3 s: 31%, 5 s: 27%). On real ETH prices the spread
-    //                        rarely switches on at these values: BASE-TIMING.md section 4.
+    //                        comes on only in turbulent months: BASE-TIMING.md section 4.
     //   LP_LOCK 25 blocks    5 s on Base, the 5 s band at which the swept JIT attacker was
     //                        profitable in the fewest episodes (37%; 47% at 10 blocks = 2 s).
     uint256 internal constant BASE_SAMPLE_INTERVAL = 2;
     int256 internal constant BASE_K = 14e14;
     uint256 internal constant BASE_LP_LOCK_BLOCKS = 25;
+    /// @dev The fee never drops below 0.09% (testnet: 0.05%). On real ETH prices it earned LPs
+    ///      more in every month tested, except one of eight when traders were very price-sensitive:
+    ///      analysis/simulation/mc/BASE-TIMING.md section 4.
+    uint256 internal constant BASE_FEE_FLOOR = 9e14;
 
-    /// @dev The Unichain configuration with Base's timing. Everything else stays as deployed.
+    /// @dev The Unichain configuration with Base's timing and fee floor. Everything else stays as deployed.
     function _config() internal pure override returns (PoincareConfig memory cfg) {
         cfg = super._config();
         cfg.sampleInterval = BASE_SAMPLE_INTERVAL;
         cfg.k = BASE_K;
         cfg.lpLockBlocks = BASE_LP_LOCK_BLOCKS;
+        cfg.feeFloor = BASE_FEE_FLOOR;
     }
 
     struct Params {
