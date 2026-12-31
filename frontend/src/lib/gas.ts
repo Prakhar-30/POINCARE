@@ -1,14 +1,17 @@
 import {
-  BaseError, ContractFunctionRevertedError,
+  BaseError, ContractFunctionRevertedError, isAddressEqual,
   type Abi, type Chain, type ContractFunctionArgs, type ContractFunctionName, type EstimateContractGasParameters, type Hash, type PublicClient, type TransactionReceipt, type WriteContractParameters,
 } from "viem";
+import { wasRefused } from "@/lib/errors";
 import type { Signer } from "@/hooks/useSigner";
 
-/** Sent, but the network has not told us the result. Never shown as a failure: sending again could do it twice. */
+/** Sent, or maybe sent (no hash), with no proof of the result. Never shown as a failure: sending again could do it twice. */
 export class UnconfirmedTx extends Error {
-  readonly hash: Hash;
-  constructor(hash: Hash) {
-    super("Sent, but not confirmed yet. Check it on the explorer before trying again.");
+  readonly hash?: Hash;
+  constructor(hash?: Hash, message = hash
+    ? "Sent, but not confirmed yet. Check it on the explorer before trying again."
+    : "Your wallet may have sent this. Check its activity before trying again, or it could happen twice.") {
+    super(message);
     this.hash = hash;
     this.name = "UnconfirmedTx";
   }
@@ -28,6 +31,21 @@ export async function waitForSuccess(publicClient: PublicClient, hash: Hash): Pr
   if (receipt.status !== "success") {
     throw new Error("Transaction reverted on chain. Nothing was executed; you were only charged gas.");
   }
+  return receipt;
+}
+
+/** Ask the wallet to send. It can broadcast and still answer with an error, so only a clear refusal counts as one. */
+export async function submit(send: () => Promise<Hash>): Promise<Hash> {
+  try {
+    return await send();
+  } catch (e) {
+    throw wasRefused(e) ? e : new UnconfirmedTx();
+  }
+}
+
+/** A receipt can say "success" while the call inside a smart wallet's bundle failed, so ask for a trace of it. */
+export function requireTrace(receipt: TransactionReceipt, contract: `0x${string}`): TransactionReceipt {
+  if (!receipt.logs.some((l) => isAddressEqual(l.address, contract))) throw new UnconfirmedTx(receipt.transactionHash, "The transaction went through, but nothing seems to have changed. Check it on the explorer before trying again.");
   return receipt;
 }
 
@@ -71,9 +89,13 @@ export const GAS = {
   createPool: 6_000_000n, // ~4.6M measured: the hook is deployed fresh
 } as const;
 
-/** Unix time after which a transaction must no longer execute: ten minutes from now. */
-/** Ten minutes after the chain's latest block, not the device clock (which can be days off). */
-export const txDeadline = async (pc: PublicClient) => (await pc.getBlock({ blockTag: "latest" })).timestamp + 600n;
+/** Unix time after which a transaction must no longer execute: ten minutes after the chain's latest block.
+ *  Not the device clock, which can be hours off, but never more than a day past it, whatever the RPC says. */
+export async function txDeadline(pc: PublicClient): Promise<bigint> {
+  const { timestamp } = await pc.getBlock({ blockTag: "latest" });
+  const cap = BigInt(Math.floor(Date.now() / 1000) + 86_400);
+  return (timestamp < cap ? timestamp : cap) + 600n;
+}
 
 /**
  * The account's next nonce from the node, passed explicitly to every write: MetaMask's own nonce
@@ -83,7 +105,8 @@ export async function nextNonce(publicClient: PublicClient, address: `0x${string
   return publicClient.getTransactionCount({ address, blockTag: "pending" });
 }
 
-/** The one path every contract call takes: checked gas, fresh nonce, the right chain, and a receipt that succeeded. */
+/** The one path every contract call takes: checked gas, fresh nonce, the right chain, and a receipt that succeeded
+ *  and holds an event of `trace` (by default the called contract). */
 export async function sendCall<
   const abi extends Abi | readonly unknown[],
   functionName extends ContractFunctionName<abi, "nonpayable" | "payable">,
@@ -94,10 +117,11 @@ export async function sendCall<
   account: `0x${string}`,
   call: { address: `0x${string}`; abi: abi; functionName: functionName; args: args; value?: bigint },
   fallbackGas: bigint,
+  trace = call.address,
 ): Promise<TransactionReceipt> {
   const gas = await resolveGas(publicClient, { ...call, account } as unknown as EstimateContractGasParameters<abi, functionName, args, Chain>, fallbackGas);
   const nonce = await nextNonce(publicClient, account);
   // `chain` makes viem refuse if the wallet is on any other network
-  const hash = await wallet.writeContract({ ...call, gas, nonce, chain: publicClient.chain } as unknown as WriteContractParameters);
-  return waitForSuccess(publicClient, hash);
+  const hash = await submit(() => wallet.writeContract({ ...call, gas, nonce, chain: publicClient.chain } as unknown as WriteContractParameters));
+  return requireTrace(await waitForSuccess(publicClient, hash), trace);
 }

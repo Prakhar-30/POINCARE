@@ -50,7 +50,7 @@ export function PoolChart({ height = 220 }: { height?: number }) {
   const [wrapRef, W] = useWidth<HTMLDivElement>();
   const [win, setWin] = useState<PriceWindowKey>("30D");
   const [hoverX, setHoverX] = useState<number | null>(null);
-  const { series, loading, fetching } = usePriceSeries(win);
+  const { series, loading, failed, fetching } = usePriceSeries(win);
 
   const H = height;
   const innerW = Math.max(0, W - PAD.l - PAD.r);
@@ -167,7 +167,7 @@ export function PoolChart({ height = 220 }: { height?: number }) {
         </span>
         {!model ? (
           <div className="flex items-center justify-center gap-2" style={{ height: H, fontSize: 13, color: "var(--muted)" }}>
-            {loading ? "Loading price history…" : "No trades yet."}
+            {failed ? "The price history could not be loaded." : loading ? "Loading price history…" : "No trades yet."}
           </div>
         ) : (
           <svg

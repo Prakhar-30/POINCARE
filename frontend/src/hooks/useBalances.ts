@@ -15,6 +15,8 @@ export function useBalances() {
   return {
     usdc: fromWei((data?.[0]?.result as bigint) ?? 0n, "USDC"),
     weth: fromWei((data?.[1]?.result as bigint) ?? 0n, "WETH"),
+    /** False until both were read: a zero is then unknown, not an empty wallet. */
+    known: data?.[0]?.result !== undefined && data[1]?.result !== undefined,
     refetch,
     isLoading,
   };

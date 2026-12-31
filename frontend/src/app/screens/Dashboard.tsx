@@ -9,6 +9,7 @@ import { useParam } from "@/hooks/useParam";
 import { DcaOrders } from "@/components/ui/DcaOrders";
 import { GetTokens } from "@/components/ui/GetTokens";
 import { Icon, type IconName } from "@/components/ui/Icon";
+import { Unread } from "@/components/ui/OfflineBanner";
 import { TokenIcon } from "@/components/ui/TokenIcon";
 import { TxLink } from "@/components/ui/TxLink";
 import { fmtBig, fmtNum, fmtPct, fmtUsd, fmtWhen } from "@/lib/format";
@@ -73,6 +74,7 @@ function Account({ me }: { me: ReturnType<typeof useWalletActivity> }) {
   const show = (v: string) => (hide ? "••••" : v);
   const usd = (n: number) => show(fmtUsd(n, { dp: 2, compact: n >= 1e6 }));
   const total = bal.usdc + bal.weth * s.price + pos.valueUsdc;
+  const known = s.known && bal.known && pos.known;
   const empty = total < 0.01;
 
   return (
@@ -85,7 +87,7 @@ function Account({ me }: { me: ReturnType<typeof useWalletActivity> }) {
               <Icon name={hide ? "eye-off" : "eye"} size={16} aria-hidden="true" />
             </button>
           </h2>
-          <p><b className="screen-figure">{s.loading ? "—" : usd(total)}</b></p>
+          <p><b className="screen-figure">{known ? usd(total) : "—"}</b></p>
         </header>
         <nav className="actions" aria-label="Actions">
           {ACTIONS.map((a) => (
@@ -95,7 +97,7 @@ function Account({ me }: { me: ReturnType<typeof useWalletActivity> }) {
 
         <section className="card overflow-hidden" aria-labelledby="assets-title">
           <h2 id="assets-title" className="card-title">What you have</h2>
-          {empty ? (
+          {!known ? <div style={{ padding: "0 20px 20px" }}><Unread /></div> : empty ? (
             <div className="get-tokens" style={{ padding: "0 20px 20px" }}>
               <p>Your wallet has no WETH or USDC on {CHAIN_NAME} yet.</p>
               <GetTokens className="btn btn-secondary btn-sm" />
@@ -169,7 +171,7 @@ function Activity({ me }: { me: ReturnType<typeof useWalletActivity> }) {
         )}
       </div>
       {view === "dca" ? <DcaOrders startLink /> : entries.length === 0 ? (
-        <p className="empty-line" style={{ padding: "0 20px 20px" }}>{me.loading ? "Loading…" : "Your swaps and deposits will show here."}</p>
+        <p className="empty-line" style={{ padding: "0 20px 20px" }}>{me.failed ? "Your history could not be loaded. Your funds are not affected." : me.loading ? "Loading…" : "Your swaps and deposits will show here."}</p>
       ) : (
         <>
           <ul className="rows">

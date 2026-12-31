@@ -23,6 +23,8 @@ export type Position = {
   usdc: number; // USDC reserve
   weth: number; // WETH reserve
   loading: boolean;
+  /** False until pool and shares were read: zero shares are then unknown, not "no deposit". */
+  known: boolean;
   refetch: () => void;
 };
 
@@ -54,5 +56,5 @@ export function usePosition(hookAddress: string = CONTRACTS.hook): Position {
   const valueUsdc = redeemsUsdc + redeemsWeth * price;
   const poolValueUsdc = usdc + weth * price;
 
-  return { shares, sharesWei, supply, sharePct, redeemsUsdc, redeemsWeth, valueUsdc, poolValueUsdc, price, usdc, weth, loading: isLoading, refetch };
+  return { shares, sharesWei, supply, sharePct, redeemsUsdc, redeemsWeth, valueUsdc, poolValueUsdc, price, usdc, weth, loading: isLoading, known: data !== undefined && data.every((r) => r.result !== undefined), refetch };
 }

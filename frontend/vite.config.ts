@@ -9,5 +9,7 @@ export default defineConfig({
   resolve: {
     alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) },
   },
+  // the page's security policy refuses fonts from data: URLs, so small ones stay files too
+  build: { assetsInlineLimit: (file) => (file.endsWith(".woff2") ? false : undefined) },
   server: { port: 5173 },
 });

@@ -3,9 +3,11 @@ import { useAccount } from "wagmi";
 import { usePoolState } from "@/hooks/usePoolState";
 import { usePosition } from "@/hooks/usePosition";
 import { useBalances } from "@/hooks/useBalances";
+import { useFrozen } from "@/hooks/useFrozen";
 import { useChainOffline } from "@/hooks/useChainHealth";
 import { useLiquidity } from "@/hooks/useLiquidity";
 import { useMarketPrice } from "@/hooks/useMarketPrice";
+import { MAX_OFF_MARKET } from "@/lib/marketCheck";
 import { usePoolTotals, useWalletActivity } from "@/hooks/useBackend";
 import { useParam } from "@/hooks/useParam";
 import { CHAIN_NAME, CONTRACTS, EXPLORER } from "@/config/contracts";
@@ -18,6 +20,7 @@ import { Icon } from "@/components/ui/Icon";
 import { DepthLegend, LiquidityDepth } from "@/components/ui/LiquidityDepth";
 import { LpEarnings } from "@/components/ui/LpEarnings";
 import { MigrateNotice } from "@/components/ui/MigrateNotice";
+import { Unread } from "@/components/ui/OfflineBanner";
 import { PausedNotice } from "@/components/ui/PausedNotice";
 import { ReviewSheet } from "@/components/ui/ReviewSheet";
 import { TxLink } from "@/components/ui/TxLink";
@@ -29,7 +32,6 @@ import { fmtBig, fmtNum, fmtPct, fmtUsd, fmtWhen, shorten } from "@/lib/format";
  * pool is doing and past deposits are below it, closed until opened.
  */
 
-const OFF_MARKET_WARN = 0.05;
 const usd = (n: number) => fmtUsd(n, { dp: 2, compact: n >= 1e6 });
 
 export function Pool() {
@@ -108,7 +110,7 @@ type Lp = ReturnType<typeof useLiquidity>;
 function Deposit({ price, size, bal, lp, paused }: { price: number; size: number; bal: ReturnType<typeof useBalances>; lp: Lp; paused: boolean }) {
   const { isConnected } = useAccount();
   const offline = useChainOffline();
-  const market = useMarketPrice();
+  const { market, unknown } = useMarketPrice();
   const [usdc, setUsdc] = useState("");
   const [weth, setWeth] = useState("");
   const [accepted, setAccepted] = useState(false);
@@ -123,13 +125,13 @@ function Deposit({ price, size, bal, lp, paused }: { price: number; size: number
   const w = Number(weth) || 0;
   const value = u + w * price;
   const shareAfter = value > 0 ? value / (size + value) : 0;
-  const shortUsdc = isConnected && u > bal.usdc + 1e-6;
-  const shortWeth = isConnected && w > bal.weth + 1e-9;
+  const shortUsdc = isConnected && bal.known && u > bal.usdc + 1e-6;
+  const shortWeth = isConnected && bal.known && w > bal.weth + 1e-9;
   const short = shortUsdc || shortWeth;
   const off = market && price > 0 ? Math.abs(price / market - 1) : 0;
-  const offMarket = off > OFF_MARKET_WARN;
+  const offMarket = off > MAX_OFF_MARKET || (unknown && value > 0);
   const busy = lp.status === "busy";
-  const disabled = paused || offline || busy || u <= 0 || w <= 0 || short || (offMarket && !accepted);
+  const disabled = paused || offline || busy || !bal.known || u <= 0 || w <= 0 || short || (offMarket && !accepted);
   const cta = paused ? "Deposits paused"
     : offline ? `Can't reach ${CHAIN_NAME}, retrying…`
     : busy ? "Confirming…"
@@ -138,10 +140,18 @@ function Deposit({ price, size, bal, lp, paused }: { price: number; size: number
     : short ? `Not enough ${shortUsdc ? "USDC" : "WETH"}`
     : offMarket && !accepted ? "Accept the price first" : "Deposit";
 
+  const review = useFrozen(reviewOpen, {
+    order: { usdc, weth, valueUsdc: value, reviewedPrice: price, offMarketOk: accepted },
+    legs: [{ label: "You deposit", amount: <>{fmtNum(w, 6)} WETH + {fmtNum(u, 2)} USDC</>, sub: `≈ ${usd(value)}` }],
+    rows: [
+      { label: "Your share of the pool", value: fmtPct(shareAfter, shareAfter < 0.0001 ? 4 : 2) },
+      { label: "Price used", value: `1 WETH = ${fmtNum(price, 2)} USDC` },
+    ],
+  });
   const onConfirm = async () => {
     if (disabled) return;
     setReviewOpen(false);
-    await lp.add({ usdc, weth, valueUsdc: value, reviewedPrice: price });
+    await lp.add(review.order);
     setTimeout(lp.reset, 2500);
   };
 
@@ -149,23 +159,19 @@ function Deposit({ price, size, bal, lp, paused }: { price: number; size: number
     <form noValidate className="ticket" onSubmit={(e: FormEvent) => { e.preventDefault(); if (!disabled) setReviewOpen(true); }}>
       <ReviewSheet
         open={reviewOpen} title="Review deposit"
-        legs={[{ label: "You deposit", amount: <>{fmtNum(w, 6)} WETH + {fmtNum(u, 2)} USDC</>, sub: `≈ ${usd(value)}` }]}
-        rows={[
-          { label: "Your share of the pool", value: fmtPct(shareAfter, shareAfter < 0.0001 ? 4 : 2) },
-          { label: "Price used", value: `1 WETH = ${fmtNum(price, 2)} USDC` },
-        ]}
+        legs={review.legs} rows={review.rows}
         note="When the price of WETH moves, you get back a different mix of the two tokens. That mix can be worth less than if you had just held them; the fees you earn work against that."
         confirmLabel="Confirm deposit" confirmDisabled={disabled} onConfirm={() => void onConfirm()} onClose={() => setReviewOpen(false)}
       />
-      <AmountBox id="liq-weth" label="You deposit" sym="WETH" value={weth} onChange={onWeth} balance={isConnected ? fmtBig(bal.weth, 4) : undefined}
+      <AmountBox id="liq-weth" label="You deposit" sym="WETH" value={weth} onChange={onWeth} balance={isConnected && bal.known ? fmtBig(bal.weth, 4) : undefined}
         max={bal.weth > 0 && bal.usdc > 0 ? max : undefined} error={shortWeth ? `You have ${fmtBig(bal.weth, 4)} WETH` : null} />
-      <AmountBox id="liq-usdc" label="And" sym="USDC" value={usdc} onChange={onUsdc} balance={isConnected ? fmtBig(bal.usdc, 2) : undefined}
+      <AmountBox id="liq-usdc" label="And" sym="USDC" value={usdc} onChange={onUsdc} balance={isConnected && bal.known ? fmtBig(bal.usdc, 2) : undefined}
         error={shortUsdc ? `You have ${fmtBig(bal.usdc, 2)} USDC` : null} />
       {value > 0 && <Facts><Fact label="Worth">{usd(value)}</Fact><Fact label="Your share of the pool">{fmtPct(shareAfter, shareAfter < 0.0001 ? 4 : 2)}</Fact></Facts>}
       {offMarket && (
         <label className="consent">
           <input type="checkbox" checked={accepted} onChange={(e) => setAccepted(e.target.checked)} />
-          <span>The pool price is {fmtPct(off)} away from the market price, so depositing now can lose money. <b>Deposit anyway</b></span>
+          <span>{unknown ? "The market price can't be checked right now, so compare the pool's price yourself." : `The pool price is ${fmtPct(off)} away from the market price, so depositing now can lose money.`} <b>Deposit anyway</b></span>
         </label>
       )}
       {paused && <PausedNotice what="Deposits" />}
@@ -189,14 +195,19 @@ function Withdraw({ pos, lp }: { pos: ReturnType<typeof usePosition>; lp: Lp }) 
   const weth = pos.redeemsWeth * (pct / 100);
   const value = usdc + weth * pos.price;
   const busy = lp.status === "busy";
+  const review = useFrozen(reviewOpen, {
+    // from the exact on-chain balance: a value rebuilt from decimals can land above it and fail
+    order: { shares: (pos.sharesWei * BigInt(pct)) / 100n, usdc, weth, valueUsdc: value },
+    legs: [{ label: "You receive", amount: <>{fmtNum(weth, 6)} WETH + {fmtNum(usdc, 2)} USDC</>, sub: `≈ ${usd(value)}` }],
+  });
 
   if (!isConnected) return <div className="ticket"><p className="empty-line">Connect your wallet to see what you deposited.</p><ConnectCta /></div>;
+  if (!pos.known) return <div className="ticket"><Unread /></div>;
   if (pos.sharesWei === 0n) return <div className="ticket"><p className="empty-line">You have nothing in this pool yet.</p></div>;
 
   const onConfirm = async () => {
     setReviewOpen(false);
-    // from the exact on-chain balance: a value rebuilt from decimals can land above it and fail
-    await lp.remove({ shares: (pos.sharesWei * BigInt(pct)) / 100n, valueUsdc: value });
+    await lp.remove(review.order);
     setTimeout(lp.reset, 2500);
   };
 
@@ -204,7 +215,7 @@ function Withdraw({ pos, lp }: { pos: ReturnType<typeof usePosition>; lp: Lp }) 
     <div className="ticket">
       <ReviewSheet
         open={reviewOpen} title="Review withdrawal"
-        legs={[{ label: "You receive", amount: <>{fmtNum(weth, 6)} WETH + {fmtNum(usdc, 2)} USDC</>, sub: `≈ ${usd(value)}` }]}
+        legs={review.legs}
         rows={[{ label: "Withdrawing", value: `${pct}% of your deposit` }]}
         note="Your earned fees are already included. If the amounts change by more than 0.5% first, the withdrawal cancels itself."
         confirmLabel="Confirm withdrawal" confirmDisabled={busy} onConfirm={() => void onConfirm()} onClose={() => setReviewOpen(false)}

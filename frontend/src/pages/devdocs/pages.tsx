@@ -719,6 +719,7 @@ curl -s "${API_BASE}/lp/remove/build?owner=0xYourWallet&percent=50"`} />
           [mono("cancel"), "Owner", "Refund what is left at once"],
           [mono("closeExpired"), "Anyone", "After the deadline, refund what is left to the owner, never to the caller"],
           [mono("executeSlice"), "Keeper or owner", "Fill the current slot's slice if the verdict is ready"],
+          [mono("executeSliceMin"), "Keeper or owner", "The same, and it reverts if the slice would get less than the minimum you pass"],
         ]} />
         <H2>The refund record</H2>
         <P>
@@ -963,7 +964,7 @@ const edit = await poincare.dca.build.edit(id, { slices: 8 });`} />
       <>
         <H2>What a keeper can do</H2>
         <P>
-          Any allowlisted address may call {mono("executeSlice")} when the verdict is ready, and {mono("closeExpired")} after a
+          Any allowlisted address may call {mono("executeSliceMin")} when the verdict is ready, passing the minimum output it read from {mono("canExecute")}, and {mono("closeExpired")} after a
           deadline. Nothing else: no withdrawals, no edits, and the contract re-checks every rule in the fill. Orders never
           depend on one keeper, because owners can fill their own slices.
         </P>

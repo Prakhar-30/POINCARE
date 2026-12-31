@@ -7,7 +7,7 @@ import { ThemeProvider } from "./ThemeProvider";
 import { ToastProvider } from "@/components/ui/Toast";
 
 const queryClient = new QueryClient({
-  defaultOptions: { queries: { refetchOnWindowFocus: false, staleTime: 5_000 } },
+  defaultOptions: { queries: { refetchOnWindowFocus: false, staleTime: 5_000, retry: 1 } },
 });
 
 /**

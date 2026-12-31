@@ -14,7 +14,7 @@ import { Icon } from "@/components/ui/Icon";
 import { Skel } from "@/components/ui/Skeleton";
 import { ConnectCta } from "@/components/ui/ConnectCta";
 import { PausedNotice } from "@/components/ui/PausedNotice";
-import { ReviewSheet } from "@/components/ui/ReviewSheet";
+import { ReviewSheet, type ReviewRow } from "@/components/ui/ReviewSheet";
 import { NATIVE } from "@/lib/launch";
 import { fmtNum, fmtPct, shorten } from "@/lib/format";
 
@@ -153,6 +153,8 @@ function DepositTicket({ data, token, quote, pick, lp, unlisted }: {
   const [amtToken, setAmtToken] = useState("");
   const [amtQuote, setAmtQuote] = useState("");
   const [reviewOpen, setReviewOpen] = useState(false);
+  // what the review shows and sends: taken once, when it opens (see useFrozen)
+  const [review, setReview] = useState<{ order: Parameters<typeof lp.deposit>[0]; legs: { label: string; amount: ReactNode }[]; rows: ReviewRow[] }>();
   const balToken = useTokenBalance(token);
   const balQuote = useTokenBalance(quote);
 
@@ -203,22 +205,28 @@ function DepositTicket({ data, token, quote, pick, lp, unlisted }: {
   return (
     <form noValidate className="flex flex-col" onSubmit={(e) => {
       e.preventDefault();
-      if (!disabled) setReviewOpen(true);
+      if (disabled) return;
+      setReview({
+        order: { token, quote, amountToken: a, amountQuote: b, hook: pool?.hook, firstDeposit: !priced, reviewed: priced ? { token: rToken, quote: rQuote } : undefined },
+        legs: [{ label: "You deposit", amount: <>{amtToken} {token.symbol} + {amtQuote} {quote.symbol}</> }],
+        rows: [
+          { label: priced ? "Pool price" : "Starting price", value: price > 0 ? `1 ${token.symbol} = ${fmtNum(price, price >= 1 ? 4 : 8)} ${quote.symbol}` : "—", tone: priced ? undefined : "warn" },
+          { label: token.symbol, value: <Address value={token.address} /> },
+          ...(pool ? [{ label: "Pool", value: <Address value={pool.hook} /> }] : []),
+          ...(quote.address === NATIVE ? [] : [{ label: quote.symbol, value: <Address value={quote.address} /> }]),
+        ],
+      });
+      setReviewOpen(true);
     }}>
       <ReviewSheet
         open={reviewOpen} title={pool ? "Review deposit" : "Review new pool"}
-        legs={[{ label: "You deposit", amount: <>{amtToken} {token.symbol} + {amtQuote} {quote.symbol}</> }]}
-        rows={[
-          { label: priced ? "Pool price" : "Starting price", value: price > 0 ? `1 ${token.symbol} = ${fmtNum(price, price >= 1 ? 4 : 8)} ${quote.symbol}` : "—", tone: priced ? undefined : "warn" },
-          { label: token.symbol, value: <Address value={token.address} /> },
-          ...(quote.address === NATIVE ? [] : [{ label: quote.symbol, value: <Address value={quote.address} /> }]),
-        ]}
+        legs={review?.legs ?? []} rows={review?.rows ?? []}
         note="Anyone can copy a token's name. Check that the full address above is the token you mean."
         confirmLabel={pool ? "Confirm deposit" : "Open pool and deposit"} confirmDisabled={disabled} onClose={() => setReviewOpen(false)}
         onConfirm={() => {
-          if (disabled) return;
+          if (disabled || !review) return;
           setReviewOpen(false);
-          void lp.deposit({ token, quote, amountToken: a, amountQuote: b, hook: pool?.hook, firstDeposit: !priced, reviewed: priced ? { token: rToken, quote: rQuote } : undefined }).then(() => { balToken.refetch(); balQuote.refetch(); });
+          void lp.deposit(review.order).then(() => { balToken.refetch(); balQuote.refetch(); });
         }}
       />
       <div style={{ padding: "14px 16px 10px" }} className="flex flex-col gap-3">
@@ -333,7 +341,7 @@ function WithdrawTicket({ pools, lp }: { pools: LaunchPool[]; lp: ReturnType<typ
         </dl>
       </div>
       <div style={{ padding: "10px 16px 14px", borderTop: "1px solid var(--divider)" }}>
-        <button type="button" onClick={() => void lp.withdraw(pool.hook, shares)} disabled={lp.busy || shares === 0n} aria-busy={lp.busy} className="btn btn-primary btn-lg btn-block">
+        <button type="button" onClick={() => void lp.withdraw({ hook: pool.hook, token: pool.token.address, quote: pool.quote.address, shares, outToken, outQuote })} disabled={lp.busy || shares === 0n} aria-busy={lp.busy} className="btn btn-primary btn-lg btn-block">
           {lp.busy && <Icon name="spinner" size={17} className="animate-spin" aria-hidden="true" />}
           {lp.busy ? "Confirming…" : `Withdraw ${pct}%`}
         </button>

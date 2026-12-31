@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useAccount } from "wagmi";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { fetchDailyEarnings, fetchLpEvents, fetchPoolTotals, fetchTape, fetchWalletProfile, fetchWalletSwaps, fetchWalletTotals, subscribeSwaps, touchWallet } from "@/lib/db";
+import { queryFailed } from "@/lib/queryFailed";
 
 /** Register the connected wallet once per browser session; first sight counts it as
  *  a new user, every later session as a returning one (see v_wallet_totals). */
@@ -45,6 +46,8 @@ export function useWalletActivity() {
     profile: profile.data ?? null,
     swaps: swaps.data ?? [],
     lpEvents: lp.data ?? [],
+    /** The history could not be read: an empty list is then unknown, not "no trades". */
+    failed: queryFailed(swaps) || queryFailed(lp),
     loading: profile.isLoading || swaps.isLoading || lp.isLoading,
   };
 }

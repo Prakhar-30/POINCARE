@@ -1,6 +1,9 @@
 import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { Icon, type IconName } from "@/components/ui/Icon";
+import { EXPLORER } from "@/config/contracts";
+import { humanizeError } from "@/lib/errors";
+import { UnconfirmedTx } from "@/lib/gas";
 
 type ToastKind = "success" | "error" | "info";
 type Toast = { id: number; kind: ToastKind; title: string; message?: string; href?: string };
@@ -9,8 +12,8 @@ type ToastApi = {
   success: (title: string, message?: string, href?: string) => void;
   error: (title: string, message?: string) => void;
   info: (title: string, message?: string) => void;
-  /** Sent but not confirmed yet: neither a success nor a failure. */
-  pending: (message: string, href: string) => void;
+  /** A failed transaction, or one that may still go through, which is not called a failure. */
+  failed: (title: string, e: unknown) => void;
 };
 
 const ToastContext = createContext<ToastApi | null>(null);
@@ -47,7 +50,9 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       success: (title, message, href) => push("success", title, message, href),
       error: (title, message) => push("error", title, message),
       info: (title, message) => push("info", title, message),
-      pending: (message, href) => push("info", "Waiting for the network", message, href),
+      failed: (title, e) => (e instanceof UnconfirmedTx
+        ? push("info", "Check before trying again", humanizeError(e), e.hash && `${EXPLORER}/tx/${e.hash}`)
+        : push("error", title, humanizeError(e))),
     }),
     [push],
   );

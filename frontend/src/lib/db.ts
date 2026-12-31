@@ -94,11 +94,11 @@ function withOwn<T extends { tx_hash: string }>(mine: T[], rows: T[]): T[] {
 }
 
 /** The `explain` function's written summary, or why there is none. It works from its own figures. */
-export async function fetchReport(): Promise<{ body: string }> {
-  const res = await fetch(`${FUNCTIONS_BASE}/explain`, { method: "POST", signal: AbortSignal.timeout(30_000) });
-  const out = (await res.json().catch(() => null)) as { body?: string; error?: string } | null;
-  if (!res.ok || !out?.body) throw new Error(out?.error ?? `HTTP ${res.status}`);
-  return { body: out.body };
+export async function fetchReport(): Promise<{ body: string; createdAt: string }> {
+  const res = await fetch(`${FUNCTIONS_BASE}/explain`, { method: "POST", signal: AbortSignal.timeout(60_000) });
+  const out = (await res.json().catch(() => null)) as { body?: string; createdAt?: string; error?: string } | null;
+  if (!res.ok || typeof out?.body !== "string" || !out.createdAt) throw new Error(out?.error ?? `HTTP ${res.status}`);
+  return { body: out.body, createdAt: out.createdAt };
 }
 
 /** The pool's latest swaps, newest first. */
@@ -126,20 +126,22 @@ export async function fetchPriceSeries(sinceIso: string | null, limit = 2000): P
     .order("ts", { ascending: false })
     .limit(limit);
   if (sinceIso) q = q.gte("ts", sinceIso);
-  const { data } = await q;
+  const { data, error } = await q;
+  if (error) throw new Error(error.message);
   return ((data as PricePoint[]) ?? []).reverse();
 }
 
 /** The last trade strictly before `sinceIso`: the price a chart window opens at. */
 export async function fetchPriceBefore(sinceIso: string): Promise<PricePoint | null> {
   if (!supabaseReady) return null;
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from("swaps")
     .select("ts,side,amount_in,amount_out,price,notional_usdc")
     .eq("hook", HOOK)
     .lt("ts", sinceIso)
     .order("ts", { ascending: false })
     .limit(1);
+  if (error) throw new Error(error.message);
   return ((data as PricePoint[]) ?? [])[0] ?? null;
 }
 
@@ -151,7 +153,7 @@ export async function fetchDailyEarnings(): Promise<EarningsDay[]> {
   if (!supabaseReady) throw new Error("no backend configured");
   const { data, error } = await supabase.from("pool_daily").select("day,volume,kept,swaps,paid_volume").eq("hook", HOOK).order("day", { ascending: true });
   if (error) throw new Error(error.message);
-  return (data ?? []).map((r) => ({ day: String(r.day), volume: Number(r.volume), kept: Number(r.kept), swaps: Number(r.swaps), paidVolume: Number(r.paid_volume) }));
+  return (data ?? []).filter((r) => !Number.isNaN(Date.parse(r.day))).map((r) => ({ day: String(r.day), volume: Number(r.volume), kept: Number(r.kept), swaps: Number(r.swaps), paidVolume: Number(r.paid_volume) }));
 }
 
 /** Totals for this hook. Zeros before the first swap; throws when the backend cannot be read, so the
@@ -177,13 +179,14 @@ export async function fetchWalletProfile(address: string): Promise<WalletProfile
 export async function fetchWalletSwaps(address: string, limit = 500): Promise<SwapRow[]> {
   const mine = own.swaps.filter((r) => r.trader === lc(address));
   if (!supabaseReady) return mine;
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from("swaps")
     .select("*")
     .eq("hook", HOOK)
     .eq("trader", lc(address))
     .order("ts", { ascending: false })
     .limit(limit);
+  if (error) throw new Error(error.message);
   return withOwn(mine, (data as SwapRow[]) ?? []);
 }
 
@@ -192,7 +195,8 @@ export async function fetchLpEvents(address: string): Promise<LpEvent[]> {
   if (!supabaseReady) return mine;
   // Hook-scoped like every other query: without it, deposits into an earlier deployment show up
   // as history (and as "deposited") for the current pool.
-  const { data } = await supabase.from("lp_events").select("*").eq("hook", HOOK).eq("wallet", lc(address)).order("ts", { ascending: false });
+  const { data, error } = await supabase.from("lp_events").select("*").eq("hook", HOOK).eq("wallet", lc(address)).order("ts", { ascending: false });
+  if (error) throw new Error(error.message);
   return withOwn(mine, (data as LpEvent[]) ?? []);
 }
 

@@ -104,7 +104,7 @@ const REPLAY_TRADERS = new Set([
   "0x49abe186a9b24f73e34ccae3d179299440c352ac",
   "0x8717f01291eb1be00a2371314eb02d5424cc8dc2",
 ]);
-export const isReplayTrader = (addr?: string | null) => !!addr && REPLAY_TRADERS.has(addr.toLowerCase());
+export const isReplayTrader = (addr?: string | null) => !!addr && REPLAY_TRADERS.has(String(addr).toLowerCase());
 
 export const ACTIVE_CHAIN_ID = DEPLOYMENT.chainId;
 /** False until the hook is deployed: screens then show a "Launching on Base" state and no

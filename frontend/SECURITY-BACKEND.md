@@ -94,6 +94,32 @@ only plain-prose notes stored; `touch_wallet` flood fix, sequences closed, 2 s t
 roles, whole-day wallet profiles; swap check against Chainlink through a second RPC, deposits refused
 if the pool moved since review, deadlines from the chain clock, hookmate's router refused.
 
+### Second run, 2026-12-31
+
+The same twelve simulations were run again on the merged code, against forks of the live testnet pool,
+a Base-configured pool and a fresh Base deployment. What got through, and the fix:
+
+- **Swaps and deposits (one lying RPC, fake success, pool pushed during review).** The review screen
+  freezes what was shown; a swap over 5% worse than the market has no override; a launch pool's address
+  is confirmed by a second RPC before anything is approved; withdrawals carry minimums; a wallet error
+  after sending says the transaction may have gone out.
+- **DCA fills pushed one block early.** `executeSliceMin`: the keeper passes the minimum it read, so a
+  push after the read reverts the fill.
+- **Keeper and indexer.** Failed runs answer 502 and send no heartbeat; leases record their holder, so an
+  overrun job cannot release another's; missed ranges are found again; replays cannot rewrite history.
+- **API and AI report.** Limits per IPv6 /64, history capped at 1,000 rows, one report attempt per 10
+  minutes and 200 a day, and a strict text filter.
+- **AI agents (MCP).** A confirmation sends exactly the previewed transactions, once; unknown arguments
+  are refused; the gas price is capped.
+- **Outages.** With the RPC or database down the app says so and shows no zeros as facts; fonts are
+  served by the site.
+- **Deployment.** The pool is opened and seeded in one transaction by a contract only the deployer can
+  call, at a price within 3% of Chainlink; the final check fails until every role is handed over.
+- **Build.** Refuses keys pasted into public variables, and lockfiles that point outside the registry.
+
+Not covered by simulation: real wallet apps, a hardware wallet, Basescan verification and the hosted
+Supabase projects themselves.
+
 Run `migration_011_network.sql` then `migration_012_hardening.sql` on the testnet project before
 deploying the functions; the Base project gets both from `baseline.sql`.
 

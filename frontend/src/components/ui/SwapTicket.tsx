@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useAccount } from "wagmi";
 import type { PoolState } from "@/hooks/usePoolState";
+import { useFrozen } from "@/hooks/useFrozen";
 import { useBalances } from "@/hooks/useBalances";
 import { useChainOffline } from "@/hooks/useChainHealth";
 import { useMarketPrice } from "@/hooks/useMarketPrice";
+import { MAX_OFF_MARKET } from "@/lib/marketCheck";
 import { useSwap } from "@/hooks/useSwap";
 import { useTradeQuote } from "@/hooks/useQuote";
 import { AmountBox } from "@/components/ui/AmountBox";
@@ -23,9 +25,8 @@ import { fromWei, legsOf } from "@/lib/units";
 import type { Side } from "@/lib/poincare-sdk";
 
 const SLIPPAGE = [0.1, 0.5, 1] as const; // %
-/** Above either of these the visitor has to accept the price explicitly. */
+/** Above this the visitor has to accept the price explicitly. */
 const IMPACT_WARN = 0.01;
-const OFF_MARKET_WARN = 0.05;
 
 const dpOf = (sym: string) => (sym === "WETH" ? 5 : 2);
 const floorTo = (v: number, sym: string) => {
@@ -39,7 +40,7 @@ export function SwapTicket({ s, side, setSide, amt, setAmt, onOverTime }: {
 }) {
   const { isConnected } = useAccount();
   const bal = useBalances();
-  const market = useMarketPrice();
+  const { market, unknown } = useMarketPrice();
   const offline = useChainOffline();
   const { swap, status, stepper, reset } = useSwap();
   const q = useTradeQuote(s, amt, side);
@@ -66,14 +67,16 @@ export function SwapTicket({ s, side, setSide, amt, setAmt, onOverTime }: {
   const impact = s.price > 0 && curvePrice > 0 ? Math.abs(curvePrice - s.price) / s.price : 0;
   // how much worse than the wider market the price is, when that is known
   const offMarket = market && q.execPrice > 0 ? (buying ? q.execPrice / market - 1 : 1 - q.execPrice / market) : 0;
-  const costly = offMarket > OFF_MARKET_WARN
-    ? `This price is ${fmtPct(offMarket)} worse than the market price.`
-    : impact > IMPACT_WARN ? `This trade is large for the pool and moves the price by ${impact > 1 ? "more than 100%" : fmtPct(impact)}.` : null;
+  // useSwap refuses this far off the market, so it is not offered as a choice
+  const tooFar = offMarket > MAX_OFF_MARKET;
+  const costly = tooFar ? null
+    : impact > IMPACT_WARN ? `This trade is large for the pool and moves the price by ${impact > 1 ? "more than 100%" : fmtPct(impact)}.`
+    : unknown && amount > 0 ? "The market price can't be checked right now, so compare this price yourself." : null;
 
   const busy = status === "busy";
-  const short = isConnected && amount > have + 1e-9;
-  const nothingToSpend = isConnected && have <= 0 && amount > 0;
-  const disabled = s.paused || offline || busy || amount <= 0 || !q.fresh || q.out <= 0 || short || (costly !== null && !accepted);
+  const short = isConnected && bal.known && amount > have + 1e-9;
+  const nothingToSpend = isConnected && bal.known && have <= 0 && amount > 0;
+  const disabled = s.paused || offline || busy || (isConnected && !bal.known) || amount <= 0 || !q.fresh || q.out <= 0 || short || tooFar || (costly !== null && !accepted);
   const cta = s.paused ? "Swaps paused"
     : offline ? `Can't reach ${CHAIN_NAME}, retrying…`
     : busy ? "Confirming…"
@@ -81,6 +84,7 @@ export function SwapTicket({ s, side, setSide, amt, setAmt, onOverTime }: {
     : amount <= 0 ? "Enter an amount"
     : short ? `Not enough ${inSym}`
     : !q.fresh || q.out <= 0 ? "Getting the price…"
+    : tooFar ? "Too far from the market price"
     : costly && !accepted ? "Accept the price first"
     : `${verb} WETH`;
 
@@ -104,10 +108,22 @@ export function SwapTicket({ s, side, setSide, amt, setAmt, onOverTime }: {
     e.preventDefault();
     if (!disabled) setReviewOpen(true);
   };
+  const review = useFrozen(reviewOpen, {
+    order: { amountIn: amt, side, minOutWei, slippageBps, quote: q, uncheckedOk: unknown && accepted },
+    legs: [
+      { label: "You pay", amount: <>{fmtNum(amount, 6)} {inSym}</>, sub: `≈ ${fmtUsd(usd, { dp: 2 })}` },
+      { label: "You receive", amount: <>{outText} {outSym}</>, sub: `At least ${atLeast}` },
+    ],
+    rows: [
+      { label: "Price", value: q.execPrice > 0 ? `1 WETH = ${fmtNum(q.execPrice, 2)} USDC` : "—" },
+      { label: "Fees", value: fee, tone: spread > 0 ? "warn" as const : undefined },
+    ],
+    note: `If you would get less than ${atLeast}, the swap cancels itself and you only pay the network fee.`,
+  });
   const onConfirm = async () => {
     if (disabled) return;
     setReviewOpen(false);
-    await swap({ amountIn: amt, side, minOutWei, slippageBps, quote: q });
+    await swap(review.order);
     bal.refetch();
     setTimeout(reset, 2500);
   };
@@ -117,21 +133,13 @@ export function SwapTicket({ s, side, setSide, amt, setAmt, onOverTime }: {
       <TxSteps stepper={stepper} title={`${verb}ing WETH`} />
       <ReviewSheet
         open={reviewOpen} title={`Review ${verb.toLowerCase()}`}
-        legs={[
-          { label: "You pay", amount: <>{fmtNum(amount, 6)} {inSym}</>, sub: `≈ ${fmtUsd(usd, { dp: 2 })}` },
-          { label: "You receive", amount: <>{outText} {outSym}</>, sub: `At least ${atLeast}` },
-        ]}
-        rows={[
-          { label: "Price", value: q.execPrice > 0 ? `1 WETH = ${fmtNum(q.execPrice, 2)} USDC` : "—" },
-          { label: "Fees", value: fee, tone: spread > 0 ? "warn" : undefined },
-        ]}
-        note={`If you would get less than ${atLeast}, the swap cancels itself and you only pay the network fee.`}
+        legs={review.legs} rows={review.rows} note={review.note}
         confirmLabel={`Confirm ${verb.toLowerCase()}`} confirmDisabled={disabled} onConfirm={() => void onConfirm()} onClose={() => setReviewOpen(false)}
       />
       <form onSubmit={onSubmit} noValidate className="ticket">
         <div className="swap-pair">
           <AmountBox id="ticket-amount" label="You pay" sym={inSym} value={amt} onChange={setAmt}
-            balance={isConnected ? fmtBig(have, dpOf(inSym)) : undefined} max={have > 0 ? () => setAmt(floorTo(have, inSym)) : undefined}
+            balance={isConnected && bal.known ? fmtBig(have, dpOf(inSym)) : undefined} max={have > 0 ? () => setAmt(floorTo(have, inSym)) : undefined}
             sub={amount > 0 ? `≈ ${fmtUsd(usd, { dp: 2 })}` : " "} />
           <button type="button" className="swap-flip" onClick={flip} aria-label={`Switch to ${buying ? "selling" : "buying"} WETH`}>
             <Icon name="swap" size={17} aria-hidden="true" />
@@ -142,6 +150,7 @@ export function SwapTicket({ s, side, setSide, amt, setAmt, onOverTime }: {
         <span className="sr-only" aria-live="polite">{spoken && `You receive about ${spoken} ${outSym}`}</span>
 
         <TrendFeeNote side={side} spread={spread} known={s.known} loading={s.loading} onOverTime={onOverTime} />
+        {tooFar && !short && <p className="consent"><span>This price is {fmtPct(offMarket)} worse than the market price. Try a smaller amount, or wait for the pool's price to come back.</span></p>}
         {costly && !short && (
           <label className="consent">
             <input type="checkbox" checked={accepted} onChange={(e) => setAccepted(e.target.checked)} />

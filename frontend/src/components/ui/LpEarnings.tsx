@@ -4,6 +4,7 @@ import { EarningsChart } from "@/components/ui/EarningsChart";
 import { Skel } from "@/components/ui/Skeleton";
 import { fmtPct, fmtUsd } from "@/lib/format";
 import type { LpEvent, PoolTotals } from "@/lib/db";
+import { queryFailed } from "@/lib/queryFailed";
 
 const EXAMPLE_DEPOSIT = 10_000;
 const longDay = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
@@ -29,6 +30,7 @@ export function LpEarnings({ price, tvl, sharePct, shares, positionValue, totals
   lpEvents: LpEvent[];
 }) {
   const earnings = useDailyEarnings();
+  const failed = queryFailed(earnings);
   const days = earnings.data ?? [];
 
   // Held instead: the tokens this wallet put in (less what it took out), valued at today's price.
@@ -64,11 +66,11 @@ export function LpEarnings({ price, tvl, sharePct, shares, positionValue, totals
       <div className="flex flex-col gap-4">
         {/* pool-wide history */}
         <div className="min-w-0" >
-          {earnings.isLoading ? (
+          {earnings.isLoading && !failed ? (
             <div style={{ height: 220 }}><Skel /></div>
-          ) : earnings.isError || days.length === 0 ? (
+          ) : failed || days.length === 0 ? (
             <p className="lg:min-h-[120px]" style={{ fontSize: 13, color: "var(--text-3)", margin: 0 }}>
-              {earnings.isError ? "Could not load the earnings history. It retries every minute." : "No swaps recorded yet."}
+              {failed ? "Could not load the earnings history. It retries every minute." : "No swaps recorded yet."}
             </p>
           ) : (
             <EarningsChart days={days} range="all" asTable={false} height={150}
@@ -100,7 +102,7 @@ export function LpEarnings({ price, tvl, sharePct, shares, positionValue, totals
               <Box>
                 <div style={{ fontSize: 12, fontWeight: 600, color: "var(--green-label)" }}>Trend fees since your first deposit</div>
                 <div className="font-display" style={{ fontSize: 20, fontWeight: 650, color: "var(--green-label)", lineHeight: 1.25 }}>
-                  {earnings.isLoading ? <Skel w="6ch" /> : fmtUsd(mine.keptSince * sharePct, { dp: 2 })}
+                  {failed ? "—" : earnings.isLoading ? <Skel w="6ch" /> : fmtUsd(mine.keptSince * sharePct, { dp: 2 })}
                 </div>
                 <div style={{ fontSize: 12, color: "var(--green-sub)", lineHeight: 1.5 }}>
                   Your {fmtPct(sharePct, sharePct < 0.0001 ? 4 : 2)} share of {fmtUsd(mine.keptSince, { dp: 2 })} kept since {mine.since ? longDay.format(new Date(`${mine.since}T00:00:00Z`)) : "you joined"}, at your current share.
@@ -114,7 +116,7 @@ export function LpEarnings({ price, tvl, sharePct, shares, positionValue, totals
             <>
               <div style={{ fontSize: 12, fontWeight: 600, color: "var(--text-3)" }}>Per $1M traded</div>
               <div className="font-display" style={{ fontSize: 26, fontWeight: 650, color: "var(--text)", lineHeight: 1.2 }}>
-                {perMillion === null ? (totals ? "—" : <Skel w="7ch" />) : fmtUsd(perMillion, { dp: 0 })}
+                {perMillion === null ? (totals || failed ? "—" : <Skel w="7ch" />) : fmtUsd(perMillion, { dp: 0 })}
                 <span style={{ fontSize: 13, fontWeight: 600, color: "var(--text-3)", fontFamily: "var(--font-sans)" }}> in trend fees</span>
               </div>
               <Box>

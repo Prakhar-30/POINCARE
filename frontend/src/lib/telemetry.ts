@@ -56,8 +56,9 @@ export async function initAnalytics(): Promise<void> {
       advanced_disable_flags: true, // no feature flags in use: skip that request
       respect_dnt: true,
       before_send: (event) => {
-        if (event) event.properties = { ...(scrub(event.properties) as object), network: NETWORK };
-        return event;
+        if (!event) return event;
+        // $set and $set_once repeat the first URL and referrer outside the properties
+        return { ...(scrub({ ...event }) as typeof event), timestamp: event.timestamp, properties: { ...(scrub(event.properties) as object), network: NETWORK } };
       },
     });
     ph = posthog;
@@ -81,14 +82,14 @@ const PRIVATE_PARAMS = ["amt"];
 /** The query string without the private parameters ("?tab=trade&amt=5" → "?tab=trade"). */
 export function publicSearch(search: string): string {
   const p = new URLSearchParams(search);
-  for (const k of PRIVATE_PARAMS) p.delete(k);
+  for (const k of [...p.keys()]) if (PRIVATE_PARAMS.includes(k.toLowerCase())) p.delete(k);
   const s = p.toString();
   return s ? `?${s}` : "";
 }
 
 /** Addresses and hashes out of every string, and private parameters out of every URL, at any depth. */
 export function scrub(v: unknown): unknown {
-  if (typeof v === "string") return (/^https?:/.test(v) ? publicUrl(v) : v).replace(/0x[0-9a-fA-F]{40,}/g, "0x…");
+  if (typeof v === "string") return (/^https?:/.test(v) ? publicUrl(v) : v).replace(/(0x)?[0-9a-f]{40,}/gi, "0x…");
   if (Array.isArray(v)) return v.map(scrub);
   if (v && typeof v === "object" && Object.getPrototypeOf(v) === Object.prototype) return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, scrub(x)]));
   return v;

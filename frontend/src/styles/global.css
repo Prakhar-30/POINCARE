@@ -1,3 +1,5 @@
+@import "@fontsource-variable/inter";
+@import "@fontsource-variable/jetbrains-mono";
 @import "tailwindcss";
 @import "./tokens.css";
 
@@ -7,9 +9,9 @@
   /* One grotesque for everything, as on the landing page and the docs (after about.uniswap.org):
      Inter, with headings and figures set tighter and at a medium weight rather than a second face.
      JetBrains Mono stays for addresses, hashes and small metadata. */
-  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
-  --font-display: "Inter", ui-sans-serif, system-ui, sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --font-sans: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, SFMono-Regular, Menlo, monospace;
 
   --color-page: var(--page);
   --color-surface: var(--surface);

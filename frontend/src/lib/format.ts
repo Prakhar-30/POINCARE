@@ -28,4 +28,8 @@ const compactNum = new Intl.NumberFormat("en-US", { notation: "compact", maximum
 export const fmtBig = (n: number, dp: number) => (Math.abs(n) >= 1e6 ? compactNum.format(n) : fmtNum(n, dp));
 
 const stamp = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
-export const fmtWhen = (ts?: string | number) => (ts ? stamp.format(new Date(ts)) : "Just now");
+export const fmtWhen = (ts?: string | number) => {
+  if (!ts) return "Just now";
+  const d = new Date(ts);
+  return Number.isNaN(d.getTime()) ? "—" : stamp.format(d); // formatting an invalid date throws
+};

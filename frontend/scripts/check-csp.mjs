@@ -14,19 +14,34 @@ const csp = vercel.headers.flatMap((h) => h.headers).find((h) => h.key === "Cont
 const connect = (csp.split(";").map((d) => d.trim()).find((d) => d.startsWith("connect-src")) ?? "").split(/\s+/).slice(1);
 
 // a VITE_ value ships to every visitor: refuse anything that looks like a secret
-for (const [k, v] of Object.entries(env)) {
-  const role = /^eyJ/.test(v ?? "") ? (() => { try { return JSON.parse(Buffer.from(v.split(".")[1], "base64url")).role; } catch { return ""; } })() : "";
-  if (/SERVICE|SECRET|PRIVATE/i.test(k) || /^sb_secret_|^phx_|^(0x)?[0-9a-fA-F]{64}$/.test(v ?? "") || role === "service_role") {
+for (const [k, raw] of Object.entries(env)) {
+  const v = (raw ?? "").trim();
+  const role = /^eyJ/.test(v) ? (() => { try { return JSON.parse(Buffer.from(v.split(".")[1], "base64url")).role; } catch { return ""; } })() : "";
+  if (/SERVICE|SECRET|PRIVATE/i.test(k) || /^sb_secret_|^sbp_|^phx_|^sk-|^AIza|^gh[a-z]_|^(\w+\s+){11,}\w+$|^(0x)?[0-9a-fA-F]{64}$/.test(v) || role === "service_role") {
     console.error(`check-csp: ${k} looks like a secret; VITE_ values ship to every visitor`);
     process.exit(1);
   }
 }
 
+const TESTNET_BACKEND = "https://gogjpdgluflntcgsarhn.supabase.co";
 const network = env.VITE_NETWORK || "base";
-const supabase = env.VITE_SUPABASE_URL?.trim() || (network === "unichain-sepolia" ? "https://gogjpdgluflntcgsarhn.supabase.co" : "");
+if (!["base", "unichain-sepolia"].includes(network)) {
+  console.error(`check-csp: VITE_NETWORK must be base or unichain-sepolia, not "${network}"`);
+  process.exit(1);
+}
+const supabase = env.VITE_SUPABASE_URL?.trim() || (network === "unichain-sepolia" ? TESTNET_BACKEND : "");
+if (network !== "unichain-sepolia" && supabase.startsWith(TESTNET_BACKEND)) {
+  console.error(`check-csp: VITE_SUPABASE_URL is the testnet project, but this is a ${network} build`);
+  process.exit(1);
+}
 // a mainnet site without its own backend shows empty history and zero users as if real
 if (network !== "unichain-sepolia" && (!supabase || !env.VITE_SUPABASE_PUBLISHABLE_KEY?.trim()) && process.env.ALLOW_NO_BACKEND !== "1") {
   console.error(`check-csp: a ${network} build needs VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY of its own project (ALLOW_NO_BACKEND=1 builds without one)`);
+  process.exit(1);
+}
+// the app checks prices and pool addresses against the public Base RPC, which proves nothing if it is also the first one
+if (network === "base" && (!env.VITE_RPC_URL?.trim() || /\/\/mainnet\.base\.org/.test(env.VITE_RPC_URL))) {
+  console.error("check-csp: a base build needs VITE_RPC_URL, your own endpoint and not mainnet.base.org (that one is the independent check)");
   process.exit(1);
 }
 const need = [];
@@ -36,7 +51,12 @@ if (supabase) {
   if (!o) { console.error(`check-csp: VITE_SUPABASE_URL is not a URL: ${supabase}`); process.exit(1); }
   need.push(o, o.replace(/^https:/, "wss:"));
 }
-for (const v of ["VITE_RPC_URL", "VITE_POSTHOG_HOST"]) if (env[v]?.trim()) need.push(origin(env[v].trim()));
+for (const v of ["VITE_RPC_URL", "VITE_POSTHOG_HOST"]) {
+  if (!env[v]?.trim()) continue;
+  const o = origin(env[v].trim());
+  if (!o) { console.error(`check-csp: ${v} is not a URL`); process.exit(1); }
+  need.push(o);
+}
 if (env.VITE_POSTHOG_KEY && !env.VITE_POSTHOG_HOST) need.push("https://eu.i.posthog.com");
 
 const missing = need.filter((o) => o && !connect.includes(o));

@@ -13,10 +13,12 @@ import { useDetectorConfig } from "@/hooks/useDetectorConfig";
 import { usePoolTotals } from "@/hooks/useBackend";
 import { fromWei } from "@/lib/units";
 import { fmtNum, fmtPct, fmtUsd, shorten } from "@/lib/format";
-import { CONTRACTS, EXPLORER, IS_LIVE } from "@/config/contracts";
+import { CHAIN_NAME, CONTRACTS, EXPLORER, IS_LIVE } from "@/config/contracts";
+import { useChainOffline } from "@/hooks/useChainHealth";
 import { loadAppRoute } from "@/app/preload";
 import { scrollBehavior } from "@/lib/platform";
 import { liveRegimeOf } from "@/lib/regime";
+import { queryFailed } from "@/lib/queryFailed";
 import { X_PROFILE } from "@/config/links";
 
 // start fetching the app chunk the moment a visitor shows intent, so the click lands instantly
@@ -160,7 +162,8 @@ function Hero() {
   const preview = mode === "trend";
   // three facts, each a reading of the book in the middle: what is charged, what trades free, and
   // what a spread-aware DCA plan (the default "skip the spread" protection) does with it
-  const wait = (w: string) => (IS_LIVE ? <Skel w={w} /> : "—");
+  const offline = useChainOffline();
+  const wait = (w: string) => (IS_LIVE && !offline ? <Skel w={w} /> : "—");
   const spreadV = !ready ? wait("8ch") : charged ? `+${fmtPct(Math.max(buy, sell))} on ${chargedSide}` : "None";
   const freeV = !ready ? wait("7ch") : !charged ? "Every swap" : buy > 0 ? "Every sell" : "Every buy";
   const dcaV = !ready ? wait("9ch") : !charged ? "Every slice fills" : buy > 0 ? "Buys wait, sells fill" : "Sells wait, buys fill";
@@ -263,12 +266,15 @@ function Fact({ k, v, tone }: { k: string; v: ReactNode; tone: "green" | "honey"
 /** The product itself, live: the pool's real book, with a switch that shows what the hook does. */
 function LivePanel({ mode, setMode }: { mode: "live" | "trend"; setMode: (m: "live" | "trend") => void }) {
   const { s, buy, sell } = useHeroBook(mode);
-  const totals = usePoolTotals().data;
+  const offline = useChainOffline();
+  const q = usePoolTotals();
+  const totals = q.data;
+  const noTotals = queryFailed(q);
   const x = fromWei(s.usdc, "USDC");
   const y = fromWei(s.weth, "WETH");
   // always the live pool (the "Trend fires" switch only previews the book below)
   const regime = liveRegimeOf(s.spreadBuy, s.spreadSell).label;
-  const sideV = (sp: number) => (sp > 0 ? `+${fmtPct(sp)}` : "Free");
+  const sideV = (sp: number) => (mode === "live" && !s.known ? "—" : sp > 0 ? `+${fmtPct(sp)}` : "Free");
 
   return (
     <section aria-label="Live pool preview" className="lx-card overflow-hidden" style={{ boxShadow: "var(--lx-card-shadow)" }}>
@@ -283,7 +289,7 @@ function LivePanel({ mode, setMode }: { mode: "live" | "trend"; setMode: (m: "li
         </div>
         <span className="inline-flex items-center gap-1.5" style={{ fontSize: 12, fontWeight: 600, color: "var(--lx-sub)" }}>
           <span className="anim-pulse-dot" aria-hidden="true" style={{ width: 6, height: 6, borderRadius: 99, background: "var(--up)" }} />
-          {IS_LIVE ? `Live · ${regime.toLowerCase()}` : "Launching on Base"}
+          {!IS_LIVE ? "Launching on Base" : offline ? `Can't reach ${CHAIN_NAME}` : s.known ? `Live · ${regime.toLowerCase()}` : "Loading…"}
         </span>
       </div>
       <div className="px-4 pt-3 pb-2">
@@ -300,7 +306,7 @@ function LivePanel({ mode, setMode }: { mode: "live" | "trend"; setMode: (m: "li
         {[
           { l: "Buy side", v: sideV(buy), c: buy > 0 ? "var(--honey-ink)" : "var(--up-ink)" },
           { l: "Sell side", v: sideV(sell), c: sell > 0 ? "var(--honey-ink)" : "var(--up-ink)" },
-          { l: "Kept for LPs", v: !totals ? <Skel /> : totals.swap_count > 0 ? fmtUsd(totals.lvr_avoided, { compact: true }) : "—", c: "var(--green-label)" },
+          { l: "Kept for LPs", v: !totals ? (noTotals ? "—" : <Skel />) : totals.swap_count > 0 ? fmtUsd(totals.lvr_avoided, { compact: true }) : "—", c: "var(--green-label)" },
         ].map((c, i) => (
           <div key={c.l} className="px-4 py-3" style={{ borderLeft: i ? "1px solid var(--lx-line)" : undefined }}>
             <dt style={{ fontSize: 12, fontWeight: 600, color: "var(--lx-sub)" }}>{c.l}</dt>
@@ -323,13 +329,16 @@ function LivePanel({ mode, setMode }: { mode: "live" | "trend"; setMode: (m: "li
  */
 function LiveFigures() {
   const s = usePoolState();
-  const totals = usePoolTotals().data;
+  const q = usePoolTotals();
+  const totals = q.data;
+  const noTotals = queryFailed(q);
+  const wait = noTotals ? "—" : <Skel />;
   const tvl = fromWei(s.usdc, "USDC") + fromWei(s.weth, "WETH") * s.price;
-  const kept = !totals ? <Skel w="6ch" h="0.8em" r={16} /> : totals.swap_count > 0 ? fmtUsd(totals.lvr_avoided, { dp: 0 }) : "—";
+  const kept = !totals ? noTotals ? "—" : <Skel w="6ch" h="0.8em" r={16} /> : totals.swap_count > 0 ? fmtUsd(totals.lvr_avoided, { dp: 0 }) : "—";
   const supporting = [
     { l: "Total value locked", v: s.loading ? <Skel /> : tvl > 0 ? fmtUsd(tvl, { compact: true }) : "—" },
-    { l: "Volume traded", v: totals ? fmtUsd(totals.volume_usdc, { compact: true }) : <Skel /> },
-    { l: "Swaps settled", v: totals ? fmtNum(totals.swap_count, 0) : <Skel /> },
+    { l: "Volume traded", v: totals ? fmtUsd(totals.volume_usdc, { compact: true }) : wait },
+    { l: "Swaps settled", v: totals ? fmtNum(totals.swap_count, 0) : wait },
   ];
   return (
     <section aria-labelledby="live-title" className="relative mx-auto w-full text-center"

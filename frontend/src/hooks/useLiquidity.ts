@@ -3,16 +3,17 @@ import { useAccount, usePublicClient } from "wagmi";
 import { useQueryClient } from "@tanstack/react-query";
 import { useSigner } from "@/hooks/useSigner";
 import { erc20Abi, isAddressEqual, parseEventLogs, zeroHash, type TransactionReceipt } from "viem";
-import { CONTRACTS, EXPLORER, HOOK_ABI, HOOK_LP_ABI } from "@/config/contracts";
+import { CONTRACTS, EXPLORER, HOOK_ABI, HOOK_LP_ABI, IS_MAINNET } from "@/config/contracts";
 import { allowanceOf, approveExact } from "@/lib/approve";
 import { fromWei, toWei } from "@/lib/units";
 import { noteLp } from "@/lib/db";
-import { GAS, sendCall, txDeadline, UnconfirmedTx } from "@/lib/gas";
+import { GAS, sendCall, txDeadline } from "@/lib/gas";
 import { trackFlow } from "@/lib/telemetry";
 import { humanizeError } from "@/lib/errors";
 import { useStepper } from "@/hooks/useStepper";
 import { useToast } from "@/components/ui/Toast";
 import { fmtNum } from "@/lib/format";
+import { MAX_OFF_MARKET, independentMarketPrice } from "@/lib/marketCheck";
 import { DEFAULT_SWAP_SLIPPAGE_BPS, depositTaken, fromPair, minOutFor, toPair, usdcPerWeth, withdrawalOut } from "@/lib/poincare-sdk";
 
 export type LiquidityStatus = "idle" | "busy" | "success" | "error";
@@ -52,7 +53,8 @@ export function useLiquidity(onDone?: () => void, hookAddress: string = CONTRACT
 
   const add = once(runAdd);
   const remove = once(runRemove);
-  async function runAdd(params: { usdc: string; weth: string; valueUsdc: number; reviewedPrice: number }) {
+  /** `offMarketOk`: the visitor was told the pool is off the market, or that the market is unknown, and chose to go on. */
+  async function runAdd(params: { usdc: string; weth: string; valueUsdc: number; reviewedPrice: number; offMarketOk: boolean }) {
     if (!address || !publicClient) return;
     const wallet = await getSigner();
     if (!wallet) return;
@@ -73,6 +75,8 @@ export function useLiquidity(onDone?: () => void, hookAddress: string = CONTRACT
       if (!(params.reviewedPrice > 0) || Math.abs(now / params.reviewedPrice - 1) > DEFAULT_SWAP_SLIPPAGE_BPS / 10_000) {
         throw new Error("The pool's price moved since you reviewed this deposit. Check the new amounts and try again.");
       }
+      const market = IS_MAINNET && !params.offMarketOk ? await independentMarketPrice() : now;
+      if (market === null || Math.abs(now / market - 1) > MAX_OFF_MARKET) throw new Error("The pool's price could not be matched with the market. Nothing was sent. Review the deposit again.");
       const taken = depositTaken(r0, r1, a0, a1);
       if (taken.amount0 === 0n || taken.amount1 === 0n) throw new Error("Amount too small for the pool's ratio.");
       const legs = [{ sym: "USDC", token: CONTRACTS.usdc, need: usdc }, { sym: "WETH", token: CONTRACTS.weth, need: weth }] as const;
@@ -106,7 +110,8 @@ export function useLiquidity(onDone?: () => void, hookAddress: string = CONTRACT
     }
   }
 
-  async function runRemove(params: { shares: bigint; valueUsdc: number }) {
+  /** `usdc` and `weth` are the amounts shown when the visitor confirmed: the minimums follow them, not a later read. */
+  async function runRemove(params: { shares: bigint; usdc: number; weth: number; valueUsdc: number }) {
     if (!address || !publicClient) return;
     const wallet = await getSigner();
     if (!wallet) return;
@@ -115,14 +120,17 @@ export function useLiquidity(onDone?: () => void, hookAddress: string = CONTRACT
       stepper.begin([{ key: "remove", label: "Withdraw" }]);
       setStatus("busy");
       stepper.activate("remove");
-      // Minimums from the live reserves less 0.5%, never zero, so the burn cannot be sandwiched for free.
+      // 0.5% under what was shown, never zero, so the burn cannot be sandwiched for free
+      const [min0, min1] = toPair(CONTRACTS, { usdc: toWei(params.usdc, "USDC"), weth: toWei(params.weth, "WETH") }).map((x) => minOutFor(x, DEFAULT_SWAP_SLIPPAGE_BPS));
+      if (min0 === 0n || min1 === 0n) throw new Error("This amount is too small to protect with a minimum. Withdraw more at once.");
       const { r0, r1, supply } = await readPool();
       const out = withdrawalOut(params.shares, r0, r1, supply);
+      if (out.amount0 < min0 || out.amount1 < min1) throw new Error("The pool's price moved since you reviewed this withdrawal. Check the new amounts and try again.");
       const receipt = await sendCall(publicClient, wallet, address, {
         address: hook, abi: HOOK_LP_ABI, functionName: "removeLiquidity",
         args: [{
           liquidity: params.shares,
-          amount0Min: minOutFor(out.amount0, DEFAULT_SWAP_SLIPPAGE_BPS), amount1Min: minOutFor(out.amount1, DEFAULT_SWAP_SLIPPAGE_BPS),
+          amount0Min: min0, amount1Min: min1,
           deadline: await txDeadline(publicClient), tickLower: 0, tickUpper: 0, userInputSalt: zeroHash,
         }],
       }, GAS.removeLiquidity);
@@ -153,10 +161,8 @@ export function useLiquidity(onDone?: () => void, hookAddress: string = CONTRACT
   }
 
   function fail(stepKey: string, e: unknown) {
-    const msg = humanizeError(e);
-    stepper.fail(stepKey, msg);
-    if (e instanceof UnconfirmedTx) toast.pending(msg, `${EXPLORER}/tx/${e.hash}`);
-    else toast.error("Transaction failed", msg);
+    stepper.fail(stepKey, humanizeError(e));
+    toast.failed("Transaction failed", e);
     setStatus("error");
   }
 

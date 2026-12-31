@@ -1,5 +1,6 @@
 import { useQuery, keepPreviousData } from "@tanstack/react-query";
 import { fetchPriceBefore, fetchPriceSeries, priceOf, type PricePoint } from "@/lib/db";
+import { queryFailed } from "@/lib/queryFailed";
 
 export const PRICE_WINDOWS = [
   { key: "1H", ms: 3_600_000 },
@@ -85,5 +86,5 @@ export function usePriceSeries(windowKey: PriceWindowKey) {
     placeholderData: keepPreviousData,
   });
 
-  return { series: q.data ?? null, loading: q.isLoading, fetching: q.isFetching };
+  return { series: q.data ?? null, loading: q.isLoading, failed: queryFailed(q), fetching: q.isFetching };
 }

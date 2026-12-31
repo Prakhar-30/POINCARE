@@ -11,7 +11,8 @@ import { Seg } from "@/components/ui/Panel";
 import { Skel } from "@/components/ui/Skeleton";
 import { Tape } from "@/components/ui/Tape";
 import { fetchReport } from "@/lib/db";
-import { fmtNum, fmtPct, fmtUsd } from "@/lib/format";
+import { fmtNum, fmtPct, fmtUsd, fmtWhen } from "@/lib/format";
+import { queryFailed } from "@/lib/queryFailed";
 
 /** Stats: how big the pool is, how much trades, and what its depositors were paid. A figure that
  *  cannot be read is a dash, never a zero. */
@@ -42,8 +43,8 @@ export function Analytics() {
         </dl>
 
         <section className="card" aria-label="Trend fees paid to depositors" style={{ padding: "18px 20px" }}>
-          {earnings.isLoading ? <div style={{ height: 260 }}><Skel /></div>
-            : earnings.isError ? <p className="empty-line">Could not load the earnings. Trying again every minute.</p>
+          {queryFailed(earnings) ? <p className="empty-line">Could not load the earnings. Trying again every minute.</p>
+            : earnings.isLoading ? <div style={{ height: 260 }}><Skel /></div>
             : (
               <EarningsChart days={earnings.data ?? []} range={range} asTable={view === "table"} height={230}
                 header={({ total, day, dayKept, hovering }) => (
@@ -67,7 +68,7 @@ export function Analytics() {
             <Tape bare title="Recent trades" rows={tape.rows} onLoadMore={tape.loadMore} hasMore={tape.hasMore} loadingMore={tape.loadingMore} maxHeight={360} empty="No trades yet." />
           </Disclosure>
           <Disclosure label="Written summary" onOpen={() => setAsk(true)}>
-            {report.data ? <div className="prose-plain">{report.data.body.split(/\n{2,}/).map((p, i) => <p key={i}>{p}</p>)}<small>Written by AI from the figures on this page.</small></div>
+            {report.data ? <div className="prose-plain">{report.data.body.split(/\n{2,}/).map((p, i) => <p key={i}>{p}</p>)}<small>Written by AI from this pool's figures on {fmtWhen(report.data.createdAt)}.</small></div>
               : report.isError ? <p className="empty-line">The summary is not available right now.</p>
               : <p className="empty-line">Writing…</p>}
           </Disclosure>

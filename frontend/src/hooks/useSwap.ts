@@ -3,7 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { erc20Abi, isAddressEqual, parseEventLogs } from "viem";
 import { useAccount, usePublicClient } from "wagmi";
 import { useSigner } from "@/hooks/useSigner";
-import { CONTRACTS, EXPLORER, LENS_ABI, POOL_KEY, ROUTER_ABI } from "@/config/contracts";
+import { CONTRACTS, EXPLORER, IS_MAINNET, LENS_ABI, POOL_KEY, ROUTER_ABI } from "@/config/contracts";
 import { allowanceOf, approveExact } from "@/lib/approve";
 import { noteSwap } from "@/lib/db";
 import { GAS, sendCall, txDeadline, UnconfirmedTx } from "@/lib/gas";
@@ -14,7 +14,7 @@ import { useStepper } from "@/hooks/useStepper";
 import { useToast } from "@/components/ui/Toast";
 import { fmtNum } from "@/lib/format";
 import { trackFlow } from "@/lib/telemetry";
-import { MAX_BELOW_MARKET, belowMarket, independentMarketPrice } from "@/lib/marketCheck";
+import { MAX_OFF_MARKET, belowMarket, independentMarketPrice } from "@/lib/marketCheck";
 import type { TradeQuote } from "@/hooks/useQuote";
 
 export type SwapStatus = "idle" | "busy" | "success" | "error";
@@ -38,12 +38,13 @@ export function useSwap() {
   };
 
   const swap = once(runSwap);
-  /** `minOutWei` is what the visitor accepted in the review; nothing later may lower it. */
-  async function runSwap(params: { amountIn: string; side: Side; minOutWei: bigint; slippageBps: bigint; quote: TradeQuote }) {
+  /** `minOutWei` is what the visitor accepted in the review; nothing later may lower it.
+   *  `uncheckedOk`: they were told the market price is unknown and chose to go on. */
+  async function runSwap(params: { amountIn: string; side: Side; minOutWei: bigint; slippageBps: bigint; quote: TradeQuote; uncheckedOk: boolean }) {
     if (!address || !publicClient) return;
     const wallet = await getSigner();
     if (!wallet) return;
-    const { amountIn, side, minOutWei, slippageBps, quote } = params;
+    const { amountIn, side, minOutWei, slippageBps, quote, uncheckedOk } = params;
     const buy = side === "buy";
     const zeroForOne = sideToZeroForOne(CONTRACTS, side);
     const { inSym, outSym } = legsOf(side);
@@ -82,13 +83,15 @@ export function useSwap() {
       if (min === 0n) throw new Error("This amount is too small to protect with a minimum. Try a larger amount.");
       // checked against Chainlink through a second RPC: a lying RPC cannot set both the quote and the check
       const freshIn = fromWei(amountInWei, inSym), freshOut = fromWei(fresh, outSym);
-      const below = belowMarket(buy, buy ? freshIn / freshOut : freshOut / freshIn, await independentMarketPrice());
-      if (below > MAX_BELOW_MARKET) throw new Error(`The pool's price is ${(below * 100).toFixed(1)}% worse than the market. Nothing was sent.`);
+      const market = await independentMarketPrice();
+      if (IS_MAINNET && market === null && !uncheckedOk) throw new Error("The market price could not be checked. Nothing was sent. Review the swap again.");
+      const below = belowMarket(buy, buy ? freshIn / freshOut : freshOut / freshIn, market);
+      if (below > MAX_OFF_MARKET) throw new Error(`The pool's price is ${(below * 100).toFixed(1)}% worse than the market. Nothing was sent.`);
 
       const receipt = await sendCall(publicClient, wallet, address, {
         address: router, abi: ROUTER_ABI, functionName: "swapExactTokensForTokens",
         args: [amountInWei, min, zeroForOne, POOL_KEY, "0x", address, await txDeadline(publicClient)],
-      }, GAS.swap);
+      }, GAS.swap, tokenOut);
       const hash = receipt.transactionHash;
       const href = `${EXPLORER}/tx/${hash}`;
       stepper.complete("swap");
@@ -97,6 +100,7 @@ export function useSwap() {
       const outWei = parseEventLogs({ abi: erc20Abi, eventName: "Transfer", logs: receipt.logs })
         .filter((l) => isAddressEqual(l.address, tokenOut) && isAddressEqual(l.args.to, address))
         .reduce((sum, l) => sum + l.args.value, 0n);
+      if (outWei < min) throw new UnconfirmedTx(hash, `The transaction went through, but the ${outSym} did not reach your wallet. Check it on the explorer before trying again.`);
       const amtIn = fromWei(amountInWei, inSym);
       const out = fromWei(outWei, outSym);
 
@@ -114,10 +118,8 @@ export function useSwap() {
       return hash;
     } catch (e) {
       flow.failed(e);
-      const msg = humanizeError(e);
-      stepper.fail(current, msg);
-      if (e instanceof UnconfirmedTx) toast.pending(msg, `${EXPLORER}/tx/${e.hash}`);
-      else toast.error("Swap failed", msg);
+      stepper.fail(current, humanizeError(e));
+      toast.failed("Swap failed", e);
       setStatus("error");
     }
   }

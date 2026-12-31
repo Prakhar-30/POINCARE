@@ -13,6 +13,7 @@ import { AppFooter } from "./AppFooter";
 import { CommandMenu } from "./CommandMenu";
 import { SecurityStatusBar } from "@/components/ui/SecurityStatusBar";
 import { LaunchingOnBase } from "@/components/ui/LaunchingOnBase";
+import { OfflineBanner } from "@/components/ui/OfflineBanner";
 import { WrongNetworkBanner } from "@/components/ui/WrongNetworkBanner";
 import { useWalletIdentity } from "@/hooks/useBackend";
 import { track } from "@/lib/telemetry";
@@ -62,6 +63,7 @@ export function AppShell() {
       <TopNav tab={tab} setTab={setTab} />
       <CommandMenu setTab={setTab} open={menu} setOpen={setMenu} />
       <WrongNetworkBanner />
+      <OfflineBanner />
       {/* where people trade or deposit: said once, here, and not again on the forms */}
       {(tab === "trade" || tab === "pool" || tab === "launch") && <SecurityStatusBar />}
       <main id="main" tabIndex={-1} className="flex-1 mx-auto w-full" style={{ maxWidth: 1600, outline: "none" }} aria-labelledby="screen-title">

@@ -1,6 +1,8 @@
-import { useAccount, useBalance, useReadContracts } from "wagmi";
+import { useQueries } from "@tanstack/react-query";
+import { useAccount, useBalance, usePublicClient, useReadContracts } from "wagmi";
 import { zeroAddress, type Address } from "viem";
 import { CONTRACTS, ERC20_ABI, HOOK_ABI, LAUNCH_FACTORY_ABI, hasLaunchFactory } from "@/config/contracts";
+import { shorten } from "@/lib/format";
 import { NATIVE } from "@/lib/launch";
 
 export type LaunchToken = { address: Address; symbol: string; decimals: number };
@@ -25,16 +27,15 @@ const same = (a: Address, b: Address) => a.toLowerCase() === b.toLowerCase();
 const refetchInterval = 8000;
 /** A token names itself, so its symbol is untrusted text: no control, text-direction or invisible
  *  characters, no stacked accents, and short. */
-const INVISIBLE = /[\p{C}\p{Z}\u115F\u1160\u3164\uFFA0\u2800]/gu;
-/** Latin look-alikes from other scripts, folded before comparing with our own symbols. */
-const LOOKALIKE: Record<string, string> = { А: "A", В: "B", С: "C", Е: "E", Н: "H", Т: "T", Ѕ: "S", Ԁ: "D", Ԝ: "W", Ս: "U", Ϲ: "C", Ε: "E", Η: "H", Τ: "T", Ꭰ: "D", Ꮃ: "W", Ꮪ: "S", Ꮯ: "C", Ꭼ: "E", Ꮋ: "H", Ꭲ: "T" };
+const INVISIBLE = /[\p{C}\p{Z}\p{DI}\u2800]/gu;
 const RESERVED = new Set(["ETH", "WETH", "USDC", CONTRACTS.nativeSymbol.toUpperCase()]);
 const OURS = [NATIVE, CONTRACTS.weth, CONTRACTS.usdc];
 const cleanSymbol = (s: string, a: Address) => {
   const t = [...s.normalize("NFKC").replace(INVISIBLE, "").replace(/(\p{M}{2})\p{M}+/gu, "$1")].slice(0, 12).join("") || "?";
-  const folded = [...t.toUpperCase()].map((c) => LOOKALIKE[c] ?? c).join("");
-  // anyone can call a token "USDC": one that is not ours carries the end of its address
-  return RESERVED.has(folded) && !OURS.some((o) => same(o, a)) ? `${t}·${a.slice(-4)}` : t;
+  // anyone can call a token "USDC", or spell it with look-alike letters: a name that is ours or is
+  // not plain ASCII carries the end of its address, unless the token is ours
+  const plain = /^[\x21-\x7e]+$/.test(t) && !RESERVED.has(t.toUpperCase());
+  return plain || OURS.some((o) => same(o, a)) ? t : `${t}·${a.slice(-4)}`;
 };
 
 /**
@@ -44,6 +45,7 @@ const cleanSymbol = (s: string, a: Address) => {
 export function useLaunchPools() {
   const { address } = useAccount();
   const me = address ?? zeroAddress;
+  const client = usePublicClient();
 
   const lists = useReadContracts({
     contracts: [
@@ -81,19 +83,28 @@ export function useLaunchPools() {
   const keys = hooks.map((_, i) => at(poolAt(i)) as readonly [Address, Address, number, number, Address] | undefined);
 
   const erc20s = unique([...tokenAddrs, ...quoteAddrs, ...keys.flatMap((k) => (k ? [k[0], k[1]] : []))]).filter((a) => a !== NATIVE);
-  const meta = useReadContracts({
-    contracts: erc20s.flatMap((a) => [
-      { address: a, abi: ERC20_ABI, functionName: "symbol" },
-      { address: a, abi: ERC20_ABI, functionName: "decimals" },
-    ] as const),
-    query: { enabled: erc20s.length > 0, staleTime: Infinity },
+  // one request each: a token that burns all the gas or answers nonsense can only break its own row
+  const meta = useQueries({
+    queries: erc20s.map((address) => ({
+      queryKey: ["token-meta", address],
+      queryFn: async () => {
+        const [symbol, decimals] = await Promise.allSettled([
+          client!.readContract({ address, abi: ERC20_ABI, functionName: "symbol" }),
+          client!.readContract({ address, abi: ERC20_ABI, functionName: "decimals" }),
+        ]);
+        return {
+          symbol: symbol.status === "fulfilled" ? cleanSymbol(symbol.value, address) : shorten(address),
+          decimals: decimals.status === "fulfilled" ? decimals.value : undefined,
+        };
+      },
+      enabled: !!client,
+      staleTime: Infinity,
+    })),
   });
   const tokenOf = (a: Address): LaunchToken | undefined => {
     if (a === NATIVE) return NATIVE_TOKEN;
-    const i = erc20s.findIndex((x) => same(x, a));
-    const symbol = meta.data?.[2 * i]?.result as string | undefined;
-    const decimals = meta.data?.[2 * i + 1]?.result as number | undefined;
-    return symbol === undefined || decimals === undefined ? undefined : { address: a, symbol: cleanSymbol(symbol, a), decimals };
+    const m = meta[erc20s.findIndex((x) => same(x, a))]?.data;
+    return m && { address: a, symbol: m.symbol, decimals: m.decimals ?? 18 };
   };
 
   const pools: LaunchPool[] = hooks.flatMap((hook, i) => {
@@ -122,7 +133,7 @@ export function useLaunchPools() {
     pools,
     /** The pool of `token` against `quote`, if it has been opened. */
     poolFor: (token: Address, quote: Address) => pools.find((p) => same(p.token.address, token) && same(p.quote.address, quote)),
-    loading: hasLaunchFactory && (lists.isLoading || state.isLoading || meta.isLoading),
+    loading: hasLaunchFactory && (lists.isLoading || state.isLoading || meta.some((m) => m.isLoading)),
     error: lists.isError,
     refetch: () => { void lists.refetch(); void state.refetch(); },
   };

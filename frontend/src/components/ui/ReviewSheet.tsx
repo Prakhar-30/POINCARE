@@ -10,8 +10,8 @@ export type ReviewRow = { label: string; value: ReactNode; tone?: "good" | "warn
  * place. The wallet's own preview is unreliable on this chain, so this is the summary a trader
  * or LP can trust. A bottom sheet on phones (thumb reach), a centred dialog elsewhere.
  *
- * Values are props, not a snapshot: if the pool moves while the sheet is open the numbers update
- * in place, and Confirm sends exactly what is on screen.
+ * Callers freeze the values while it is open (`useFrozen`), so Confirm sends exactly what was read;
+ * if the pool has moved past the limit by then, the transaction is not sent.
  */
 export function ReviewSheet({
   open, title, legs, rows, note, confirmLabel, confirmClass = "btn-primary", confirmDisabled, onConfirm, onClose,

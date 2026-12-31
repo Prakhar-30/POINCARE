@@ -1,11 +1,32 @@
+import { BaseError } from "viem";
 import { CHAIN_NAME, CONTRACTS } from "@/config/contracts";
+
+/** What went wrong, without the call viem prints below it: the signature there holds words such as
+ *  "amountOutMin" and "deadline", which would match almost any failure. `skipWrapper` also leaves out
+ *  viem's outer layer, which says "reverted" about any wallet error, a lost connection included. */
+function reasonOf(e: unknown, skipWrapper = false): string {
+  if (!(e instanceof BaseError)) return e instanceof Error ? e.message : String(e ?? "");
+  const parts: string[] = [];
+  e.walk((x) => {
+    const { name, shortMessage, details } = x as BaseError;
+    if (!skipWrapper || !name.startsWith("ContractFunction")) parts.push(name, shortMessage ?? "", details ?? "");
+    return false;
+  });
+  return parts.join("\n");
+}
+
+/** The wallet or the network turned the transaction down. After any other error it may have gone out. */
+export function wasRefused(e: unknown): boolean {
+  const m = reasonOf(e, true);
+  if (/already (known|imported)/i.test(m)) return false; // the node has it already
+  return (e as { code?: number })?.code === 4001 || /reject|denied|cancel|insufficient funds|nonce|mismatch|revert|gas required|intrinsic gas/i.test(m);
+}
 
 /** Turn a raw viem/wallet error into a short, human sentence for a toast. */
 export function humanizeError(e: unknown): string {
-  const raw = e instanceof Error ? e.message : String(e ?? "Transaction failed");
-  const m = raw.toLowerCase();
+  const m = reasonOf(e).toLowerCase();
 
-  if (e instanceof Error && e.name === "UnconfirmedTx") return raw;
+  if (e instanceof Error && e.name === "UnconfirmedTx") return e.message;
   if (m.includes("user rejected") || m.includes("user denied") || m.includes("rejected the request"))
     return "You rejected the request in your wallet.";
   if (m.includes("insufficient funds"))
@@ -41,7 +62,10 @@ export function humanizeError(e: unknown): string {
   if (m.includes("fetch failed") || m.includes("failed to fetch") || m.includes("http request failed") || m.includes("took too long"))
     return `Can't reach ${CHAIN_NAME} right now. Nothing was sent. Try again in a moment.`;
 
-  // viem stuffs the useful bit in the first line
+  if (m.includes("reverted with the following signature"))
+    return "The pool would refuse this right now, so nothing was sent. Refresh the page and try again.";
+
+  const raw = e instanceof BaseError ? e.shortMessage : e instanceof Error ? e.message : String(e ?? "");
   const first = raw.split("\n")[0].replace(/^Error:\s*/i, "").trim();
   return first.length > 140 ? first.slice(0, 140) + "…" : first || "Transaction failed.";
 }
@@ -49,7 +73,7 @@ export function humanizeError(e: unknown): string {
 /** The same error as one coarse word, for analytics: never the message, which can hold addresses. */
 export function errorKind(e: unknown): string {
   if (e instanceof Error && e.name === "UnconfirmedTx") return "unconfirmed";
-  const m = (e instanceof Error ? e.message : String(e)).toLowerCase();
+  const m = reasonOf(e).toLowerCase();
   if (m.includes("reject") || m.includes("denied")) return "rejected";
   if (m.includes("insufficient funds")) return "no_gas";
   if (m.includes("slippage") || m.includes("too little") || m.includes("price moved")) return "price_moved";

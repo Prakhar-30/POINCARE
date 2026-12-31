@@ -1,16 +1,27 @@
-import { createPublicClient, http, parseAbi } from "viem";
-import { CONTRACTS, IS_MAINNET } from "@/config/contracts";
+import { createPublicClient, http, isAddressEqual, parseAbi, zeroAddress, type Address } from "viem";
+import { CONTRACTS, IS_MAINNET, LAUNCH_FACTORY_ABI } from "@/config/contracts";
 
 /** Chainlink ETH / USD on Base (8 decimals). */
 export const ETH_USD_FEED = "0x71041dddad3595F9CEd3DcCFBe3D1F4b0a16Bb70";
 export const FEED_MAX_AGE = 3 * 3600; // seconds; the feed updates at least every 20 minutes
 export const FEED_ABI = parseAbi(["function latestRoundData() view returns (uint80, int256 answer, uint256, uint256 updatedAt, uint80)"]);
-/** How far below the market a swap may fill before the app refuses to send it. */
-export const MAX_BELOW_MARKET = 0.05;
+/** How far from the market a price may be before it takes a consent, or a swap is refused. */
+export const MAX_OFF_MARKET = 0.05;
 
 // the chain's public endpoint, never VITE_RPC_URL: a wrong or compromised RPC must not set both the
 // quote and the check against it
 const independent = createPublicClient({ transport: http(CONTRACTS.rpcUrl, { timeout: 8_000 }) });
+
+/** The launch factory's own answer for a pair's pool, from that second RPC: the address about to be approved must match it. */
+export async function confirmLaunchPool(token: Address, quote: Address, hook: Address): Promise<void> {
+  for (let tries = 0; ; tries++) {
+    const pool = await independent.readContract({ address: CONTRACTS.launchFactory as Address, abi: LAUNCH_FACTORY_ABI, functionName: "poolOf", args: [token, quote] }).catch(() => null);
+    if (pool && isAddressEqual(pool, hook)) return;
+    // a pool opened a moment ago may not have reached the second RPC yet
+    if (tries === 4 || (pool && !isAddressEqual(pool, zeroAddress))) throw new Error("This pool's address could not be confirmed with a second source. Nothing was approved. Try again in a moment.");
+    await new Promise((r) => setTimeout(r, 1_500));
+  }
+}
 
 /** ETH's market price in USD from a second RPC, or null (testnet, stale feed, unreachable). */
 export async function independentMarketPrice(): Promise<number | null> {

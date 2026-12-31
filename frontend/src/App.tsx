@@ -4,7 +4,7 @@ import { Analytics } from "@vercel/analytics/react";
 import { Landing } from "@/pages/Landing";
 import { loadAppRoute } from "@/app/preload";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
-import { publicSearch, trackPageview } from "@/lib/telemetry";
+import { publicSearch, scrub, trackPageview } from "@/lib/telemetry";
 
 // /app (screens, wallet connectors, RainbowKit) is its own chunk: the landing page does not
 // download it. The fallback is the app's own background, so the hand-off shows no flash.
@@ -59,7 +59,7 @@ export function App() {
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
         <PageviewTracker />
-        <Analytics />
+        <Analytics beforeSend={(e) => ({ ...e, url: scrub(e.url) as string })} />
       </BrowserRouter>
     </ErrorBoundary>
   );

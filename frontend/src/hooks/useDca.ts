@@ -34,7 +34,7 @@ import {
   type SlicePreview,
   type TxRequest,
 } from "@/lib/poincare-sdk";
-import { nextNonce, UnconfirmedTx, waitForSuccess } from "@/lib/gas";
+import { nextNonce, requireTrace, submit, waitForSuccess } from "@/lib/gas";
 import { trackFlow } from "@/lib/telemetry";
 import { fetchDcaFills, fetchDcaOrders, type DcaOrderDbRow } from "@/lib/db";
 import { humanizeError } from "@/lib/errors";
@@ -241,16 +241,17 @@ export function useDcaActions() {
     const walletClient = signer.current!;
     // run it first: a call that would revert says why here, before the wallet opens
     await publicClient!.call({ account: address!, to: tx.to, data: tx.data, value: tx.value });
-    const hash = await walletClient.sendTransaction({
+    const nonce = await nextNonce(publicClient!, address!);
+    const hash = await submit(() => walletClient.sendTransaction({
       account: address!,
       chain: publicClient!.chain, // viem refuses if the wallet is on another network
       to: tx.to,
       data: tx.data,
       value: tx.value,
       gas: tx.gas,
-      nonce: await nextNonce(publicClient!, address!),
-    });
-    const receipt = await waitForSuccess(publicClient!, hash);
+      nonce,
+    }));
+    const receipt = requireTrace(await waitForSuccess(publicClient!, hash), tx.to);
     if (lastBlock.current === undefined || receipt.blockNumber > lastBlock.current) lastBlock.current = receipt.blockNumber;
     return receipt;
   }
@@ -301,10 +302,8 @@ export function useDcaActions() {
         return id;
       } catch (e) {
         flow.failed(e);
-        const msg = humanizeError(e);
-        stepper.fail(current, msg);
-        if (e instanceof UnconfirmedTx) toast.pending(msg, `${EXPLORER}/tx/${e.hash}`);
-        else toast.error("Plan failed", msg);
+        stepper.fail(current, humanizeError(e));
+        toast.failed("Plan failed", e);
         return undefined;
       }
     });
@@ -319,7 +318,7 @@ export function useDcaActions() {
         toast.success(kind === "cancel" ? "Plan cancelled" : "Plan refunded", "What was left is back in your wallet", `${EXPLORER}/tx/${receipt.transactionHash}`);
       } catch (e) {
         flow.failed(e);
-        toast.error(kind === "cancel" ? "Cancel failed" : "Refund failed", humanizeError(e));
+        toast.failed(kind === "cancel" ? "Cancel failed" : "Refund failed", e);
       }
     });
 
@@ -337,7 +336,7 @@ export function useDcaActions() {
         toast.success(ok, `Plan #${id}: ${detail.toLowerCase()}`, `${EXPLORER}/tx/${receipt.transactionHash}`);
         return true;
       } catch (e) {
-        toast.error(failed, humanizeError(e));
+        toast.failed(failed, e);
         return false;
       }
     });
