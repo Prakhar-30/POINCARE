@@ -227,6 +227,7 @@ Mainnet and testnet share no database, key or function: Base gets a new Supabase
    required, and not `mainnet.base.org`, which the site uses as its second, independent source),
    `VITE_SUPABASE_URL` and the publishable key of the Base project. Add that project's `https://` and `wss://` origins to `connect-src` in
    `frontend/vercel.json`: `pnpm build` runs `scripts/check-csp.mjs` and stops until you do.
+   Until the Base addresses are in `contracts.ts`, Vercel skips production builds (`ignoreCommand`) and the current site stays up.
    Vercel previews build the testnet site until you set `VITE_NETWORK=base` (and the values above) for the Preview environment too.
 5. `frontend/scripts/test-schema.sh` builds both databases locally and checks they agree.
 

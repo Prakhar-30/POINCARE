@@ -1,5 +1,6 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
+  "ignoreCommand": "[ \"$VERCEL_ENV\" = production ] && grep -q ' hook: \"\",' src/config/contracts.ts",
   "buildCommand": "[ \"$VERCEL_ENV\" != preview ] || export VITE_NETWORK=\"${VITE_NETWORK:-unichain-sepolia}\"; pnpm run build",
   "redirects": [
     { "source": "/docs/detector", "destination": "/docs/how-it-works", "permanent": true },
