@@ -27,7 +27,7 @@ const IMPACT_WARN = 0.03;
 /** ETH that Max leaves behind for network fees. */
 const GAS_RESERVE = 500_000_000_000_000n; // 0.0005 ETH
 
-type Props = { side: Side; setSide: (s: Side) => void; amt: string; setAmt: (v: string) => void; onToken: () => void };
+type Props = { side: Side; setSide: (s: Side) => void; amt: string; setAmt: (v: string) => void; /** Opens the token list. */ onToken?: () => void };
 
 /** Swap for a launched token: the same card as the main pool, against the token's own pool. */
 export function LaunchSwap({ pair, ...props }: Props & { pair: NonNullable<TradePair> }) {
@@ -42,10 +42,11 @@ export function LaunchSwap({ pair, ...props }: Props & { pair: NonNullable<Trade
       </div>
     );
   }
-  return <Ticket pool={pool} listed={tokens.some((t) => sameAddress(t.address, pool.token.address))} onDone={refetch} {...props} />;
+  return <LaunchTicket pool={pool} listed={tokens.some((t) => sameAddress(t.address, pool.token.address))} onDone={refetch} {...props} />;
 }
 
-function Ticket({ pool, listed, onDone, side, setSide, amt, setAmt, onToken }: Props & { pool: LaunchPool; listed: boolean; onDone: () => void }) {
+/** Buy or sell in one pool. A token no longer listed can only be sold. */
+export function LaunchTicket({ pool, listed, onDone, side, setSide, amt, setAmt, onToken }: Props & { pool: LaunchPool; listed: boolean; onDone: () => void }) {
   const { isConnected } = useAccount();
   const offline = useChainOffline();
   const [slip, setSlip] = useState<number>(1);

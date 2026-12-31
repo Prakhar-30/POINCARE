@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { usePriceSeries, PRICE_WINDOWS, type PriceWindowKey } from "@/hooks/usePriceSeries";
+import { usePriceSeries, POOL_PRICES, PRICE_WINDOWS, type PriceSource, type PriceWindowKey } from "@/hooks/usePriceSeries";
 import { useWidth } from "@/hooks/useWidth";
 import { fmtNum, fmtUsd } from "@/lib/format";
 
@@ -37,8 +37,27 @@ const fmtTime = (t: number, span: number) =>
       : span <= 200 * DAY ? { month: "short", day: "numeric" }
         : { month: "short", year: "2-digit" });
 
+/** What a chart shows: whose trades, and how its prices and amounts read. */
+export type ChartOf = {
+  source: PriceSource;
+  /** The token priced, and what it is priced in. */
+  base: string;
+  quote: string;
+  /** A price in full, and short enough for the axis (`step` is the distance between gridlines). */
+  price: (p: number) => string;
+  axis: (p: number, step: number) => string;
+  value: (quote: number) => string;
+};
+
+const POOL_CHART: ChartOf = {
+  source: POOL_PRICES, base: "WETH", quote: "USDC",
+  price: (p) => fmtUsd(p, { dp: 2 }), axis: (p, step) => fmtNum(p, step < 1 ? 2 : 0), value: (q) => fmtUsd(q),
+};
+
+export const PoolChart = ({ height }: { height?: number }) => <PriceChart of={POOL_CHART} height={height} />;
+
 /**
- * Pool price chart (USDC per WETH): last-trade price over a window that ends now.
+ * Last-trade price over a window that ends now.
  *
  * Drawn as a step line, because an AMM's price holds until the next trade - a sloped segment
  * between two trades would show prices nobody ever traded at. The line opens at the price
@@ -46,11 +65,11 @@ const fmtTime = (t: number, span: number) =>
  * "no data". Price and time gridlines, a crosshair, and a last-price tag on the axis follow the
  * conventions of an exchange chart.
  */
-export function PoolChart({ height = 220 }: { height?: number }) {
+export function PriceChart({ of, height = 220, initial = "30D", headless }: { of: ChartOf; height?: number; initial?: PriceWindowKey; /** The page already shows the price. */ headless?: boolean }) {
   const [wrapRef, W] = useWidth<HTMLDivElement>();
-  const [win, setWin] = useState<PriceWindowKey>("30D");
+  const [win, setWin] = useState<PriceWindowKey>(initial);
   const [hoverX, setHoverX] = useState<number | null>(null);
-  const { series, loading, failed, fetching } = usePriceSeries(win);
+  const { series, loading, failed, fetching } = usePriceSeries(of.source, win);
 
   const H = height;
   const innerW = Math.max(0, W - PAD.l - PAD.r);
@@ -98,7 +117,6 @@ export function PoolChart({ height = 220 }: { height?: number }) {
   const accent = up ? "var(--up)" : "var(--down)";
   const accentInk = up ? "var(--up-ink)" : "var(--down-ink)";
   const gid = up ? "poolgrad-up" : "poolgrad-down";
-  const priceDp = model && model.pStep < 1 ? 2 : 0;
 
   // Crosshair snaps to the nearest real trade; synthetic open/now points have nothing to show.
   let hi: number | null = null;
@@ -116,11 +134,11 @@ export function PoolChart({ height = 220 }: { height?: number }) {
     <div ref={wrapRef}>
       <div className="flex items-end justify-between gap-3 mb-2 flex-wrap">
         <div>
-          <div style={{ fontSize: 12, fontWeight: 600, color: "var(--muted)", letterSpacing: ".3px" }}>WETH / USDC · last trade</div>
+          {!headless && <div style={{ fontSize: 12, fontWeight: 600, color: "var(--muted)", letterSpacing: ".3px" }}>{of.base} / {of.quote} · last trade</div>}
           <div className="flex items-baseline gap-2 mt-0.5">
-            <span className="font-display" style={{ fontSize: 24, fontWeight: 650, color: "var(--text)" }}>
-              {model ? fmtUsd(model.lastPrice, { dp: 2 }) : "—"}
-            </span>
+            {!headless && <span className="font-display" style={{ fontSize: 24, fontWeight: 650, color: "var(--text)" }}>
+              {model ? of.price(model.lastPrice) : "—"}
+            </span>}
             {model && (
               <span style={{ fontSize: 13, fontWeight: 650, color: accentInk }}>
                 <span aria-hidden="true">{change === 0 ? "" : up ? "▲ " : "▼ "}</span>
@@ -163,7 +181,7 @@ export function PoolChart({ height = 220 }: { height?: number }) {
         }}
       >
         <span className="sr-only" aria-live="polite">
-          {hp ? `${hp.buy ? "Buy" : "Sell"} ${fmtNum(hp.weth, 4)} WETH at ${fmtUsd(hp.p, { dp: 2 })}, ${tipFmt.format(new Date(hp.t))}` : ""}
+          {hp ? `${hp.buy ? "Buy" : "Sell"} ${fmtNum(hp.base, 4)} ${of.base} at ${of.price(hp.p)}, ${tipFmt.format(new Date(hp.t))}` : ""}
         </span>
         {!model ? (
           <div className="flex items-center justify-center gap-2" style={{ height: H, fontSize: 13, color: "var(--muted)" }}>
@@ -175,7 +193,7 @@ export function PoolChart({ height = 220 }: { height?: number }) {
             height={H}
             style={{ display: "block", touchAction: "pan-y" }}
             role="img"
-            aria-label={`WETH/USDC last-trade price over ${win === "All" ? "all recorded history" : `the last ${win}`}: ${fmtUsd(model.lastPrice, { dp: 2 })}, ${up ? "up" : "down"} ${Math.abs(change).toFixed(2)}%`}
+            aria-label={`${of.base}/${of.quote} last-trade price over ${win === "All" ? "all recorded history" : `the last ${win}`}: ${of.price(model.lastPrice)}, ${up ? "up" : "down"} ${Math.abs(change).toFixed(2)}%`}
             onPointerMove={(e) => setHoverX(e.clientX - e.currentTarget.getBoundingClientRect().left)}
             onPointerLeave={() => setHoverX(null)}
           >
@@ -190,7 +208,7 @@ export function PoolChart({ height = 220 }: { height?: number }) {
             {model.priceTicks.map((p) => (
               <g key={`p${p}`}>
                 <line x1={PAD.l} x2={PAD.l + innerW} y1={model.y(p)} y2={model.y(p)} stroke="var(--divider)" strokeWidth={1} strokeDasharray="3 4" />
-                <text x={PAD.l + innerW + 8} y={model.y(p) + 4} fontSize="12" fontWeight="600" fill="var(--muted)">{fmtNum(p, priceDp)}</text>
+                <text x={PAD.l + innerW + 8} y={model.y(p) + 4} fontSize="12" fontWeight="600" fill="var(--muted)">{of.axis(p, model.pStep)}</text>
               </g>
             ))}
             {model.tTicks.map((t) => (
@@ -208,7 +226,7 @@ export function PoolChart({ height = 220 }: { height?: number }) {
             <line x1={PAD.l} x2={PAD.l + innerW} y1={model.y(model.lastPrice)} y2={model.y(model.lastPrice)} stroke={accent} strokeWidth={1} strokeDasharray="2 3" opacity={0.7} />
             <rect x={PAD.l + innerW + 2} y={model.y(model.lastPrice) - 10} width={PAD.r - 4} height={20} rx={5} fill={up ? "var(--positive)" : "var(--negative)"} />
             <text x={PAD.l + innerW + PAD.r / 2} y={model.y(model.lastPrice) + 4} textAnchor="middle" fontSize="12" fontWeight="650" fill="#fff">
-              {fmtNum(model.lastPrice, priceDp)}
+              {of.axis(model.lastPrice, model.pStep)}
             </text>
 
             {hp && (
@@ -247,10 +265,10 @@ export function PoolChart({ height = 220 }: { height?: number }) {
             <div style={{ fontSize: 12, fontWeight: 600, color: "var(--muted)", marginBottom: 6 }}>
               {tipFmt.format(new Date(hp.t))}
             </div>
-            <TipRow label="Price" value={fmtUsd(hp.p, { dp: 2 })} bold />
-            <TipRow label="Side" value={hp.buy ? "Buy WETH" : "Sell WETH"} color={hp.buy ? "var(--up-ink)" : "var(--down-ink)"} />
-            <TipRow label="Size" value={`${fmtNum(hp.weth, 4)} WETH`} />
-            <TipRow label="Value" value={fmtUsd(hp.usdc)} />
+            <TipRow label="Price" value={of.price(hp.p)} bold />
+            <TipRow label="Side" value={`${hp.buy ? "Buy" : "Sell"} ${of.base}`} color={hp.buy ? "var(--up-ink)" : "var(--down-ink)"} />
+            <TipRow label="Size" value={`${fmtNum(hp.base, 4)} ${of.base}`} />
+            <TipRow label="Value" value={of.value(hp.quote)} />
           </div>
         )}
       </div>

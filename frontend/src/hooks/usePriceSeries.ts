@@ -11,7 +11,17 @@ export const PRICE_WINDOWS = [
 ] as const;
 export type PriceWindowKey = (typeof PRICE_WINDOWS)[number]["key"];
 
-export type ChartTrade = { t: number; p: number; buy: boolean; weth: number; usdc: number };
+/** `base` is the token the price is of, `quote` what it is priced in. */
+export type ChartTrade = { t: number; p: number; buy: boolean; base: number; quote: number };
+
+/** Where a chart's trades come from. */
+export type PriceSource = {
+  key: string;
+  /** Trades since a time (null = all), oldest first, the newest `limit`. */
+  since: (iso: string | null, limit: number) => Promise<ChartTrade[]>;
+  /** The last trade before a time. */
+  before: (iso: string) => Promise<ChartTrade | null>;
+};
 
 export type PriceSeries = {
   /** Trades inside the window, oldest first, thinned to at most MAX_POINTS. */
@@ -33,7 +43,14 @@ const toTrade = (r: PricePoint): ChartTrade | null => {
   const p = priceOf(r);
   if (!Number.isFinite(t) || !(p > 0)) return null;
   const buy = r.side === "buy_weth";
-  return { t, p, buy, weth: buy ? r.amount_out : r.amount_in, usdc: buy ? r.amount_in : r.amount_out };
+  return { t, p, buy, base: buy ? r.amount_out : r.amount_in, quote: buy ? r.amount_in : r.amount_out };
+};
+
+/** The main pool: USDC per WETH. */
+export const POOL_PRICES: PriceSource = {
+  key: "pool",
+  since: async (iso, limit) => (await fetchPriceSeries(iso, limit)).map(toTrade).filter((x) => x !== null),
+  before: async (iso) => { const r = await fetchPriceBefore(iso); return r && toTrade(r); },
 };
 
 /**
@@ -63,24 +80,22 @@ function thin(trades: ChartTrade[], start: number, end: number): ChartTrade[] {
  * price, not an empty chart - and the price the window opens at is the last trade before it,
  * fetched separately, so the change shown is measured from the true opening price.
  */
-export function usePriceSeries(windowKey: PriceWindowKey) {
+export function usePriceSeries(source: PriceSource, windowKey: PriceWindowKey) {
   const win = PRICE_WINDOWS.find((w) => w.key === windowKey) ?? PRICE_WINDOWS[4];
   const q = useQuery({
-    queryKey: ["priceSeries", win.key],
+    queryKey: ["priceSeries", source.key, win.key],
     queryFn: async (): Promise<PriceSeries> => {
       const end = Date.now();
       if (win.ms === Infinity) {
-        const rows = await fetchPriceSeries(null, LIMIT);
-        const trades = rows.map(toTrade).filter((x): x is ChartTrade => x !== null).sort((a, b) => a.t - b.t);
+        const trades = await source.since(null, LIMIT);
         const start = trades[0]?.t ?? end;
-        return { trades: thin(trades, start, end), open: null, start, end, truncated: rows.length >= LIMIT };
+        return { trades: thin(trades, start, end), open: null, start, end, truncated: trades.length >= LIMIT };
       }
-      const start = end - win.ms;
-      const since = new Date(start).toISOString();
-      const [rows, before] = await Promise.all([fetchPriceSeries(since, LIMIT), fetchPriceBefore(since)]);
-      const trades = rows.map(toTrade).filter((x): x is ChartTrade => x !== null).sort((a, b) => a.t - b.t);
-      const open = before ? toTrade(before)?.p ?? null : null;
-      return { trades: thin(trades, start, end), open, start, end, truncated: rows.length >= LIMIT };
+      const since = new Date(end - win.ms).toISOString();
+      const [trades, before] = await Promise.all([source.since(since, LIMIT), source.before(since)]);
+      // a pool younger than the window starts at its first trade, not in the middle of an empty chart
+      const start = before || !trades.length ? end - win.ms : trades[0].t;
+      return { trades: thin(trades, start, end), open: before?.p ?? null, start, end, truncated: trades.length >= LIMIT };
     },
     refetchInterval: 10_000,
     placeholderData: keepPreviousData,

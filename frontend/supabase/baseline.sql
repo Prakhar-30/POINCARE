@@ -157,6 +157,43 @@ create table public.dca_fills (
 create index dca_fills_owner_idx on public.dca_fills (owner, ts desc);
 create index dca_fills_order_idx on public.dca_fills (dca, order_id);
 
+-- ---- launch pools -------------------------------------------------------------------------------
+-- Trades in the pools of launched tokens. Amounts are base units, positive paid in and negative paid
+-- out: the site reads each token's decimals from the token itself.
+create table public.launch_swaps (
+  id           bigint generated always as identity primary key,
+  tx_hash      text not null,
+  log_index    integer not null,
+  block_number bigint not null,
+  ts           timestamptz not null,
+  factory      text not null,
+  hook         text not null,
+  amount0      numeric not null,
+  amount1      numeric not null,
+  reserve0     numeric not null,                   -- what the pool held after the trade's block: its price
+  reserve1     numeric not null,
+  constraint launch_swaps_event_key   unique (tx_hash, log_index),
+  constraint launch_swaps_tx_hash_fmt check (tx_hash ~ '^0x[0-9a-f]{64}$'),
+  constraint launch_swaps_hook_fmt    check (hook ~ '^0x[0-9a-f]{40}$' and factory ~ '^0x[0-9a-f]{40}$'),
+  constraint launch_swaps_amounts     check (amount0 * amount1 < 0 and reserve0 >= 0 and reserve1 >= 0),
+  constraint launch_swaps_block_pos   check (block_number > 0)
+);
+create index launch_swaps_hook_ts_idx       on public.launch_swaps (hook, ts desc, log_index desc);
+create index launch_swaps_factory_block_idx on public.launch_swaps (factory, block_number);
+
+-- The last 24 hours of each launch pool that traded in them, and the trade they are measured from:
+-- the last one before, or the pool's first.
+create view public.v_launch_day with (security_invoker = true) as
+select d.hook, d.volume0, d.volume1, d.swaps, o.reserve0 as open0, o.reserve1 as open1
+from (select s.hook, sum(abs(s.amount0)) as volume0, sum(abs(s.amount1)) as volume1, count(*) as swaps
+      from public.launch_swaps s where s.ts > now() - interval '24 hours' group by s.hook) d
+cross join lateral (
+  (select 1 as pick, b.reserve0, b.reserve1 from public.launch_swaps b
+    where b.hook = d.hook and b.ts <= now() - interval '24 hours' order by b.ts desc, b.log_index desc limit 1)
+  union all
+  (select 2, f.reserve0, f.reserve1 from public.launch_swaps f where f.hook = d.hook order by f.ts, f.log_index limit 1)
+  order by pick limit 1) o;
+
 -- ---- server-side helpers (service role only) --------------------------------------------------
 
 -- Which network this project serves. One row; the scheduled jobs and the report refuse to write
@@ -305,7 +342,7 @@ begin
   for t in select tablename from pg_tables where schemaname = 'public' loop
     execute format('alter table public.%I enable row level security', t);
   end loop;
-  foreach t in array array['swaps', 'lp_events', 'detector_samples', 'ai_notes', 'pool_daily', 'dca_orders', 'dca_fills'] loop
+  foreach t in array array['swaps', 'lp_events', 'detector_samples', 'ai_notes', 'pool_daily', 'dca_orders', 'dca_fills', 'launch_swaps'] loop
     execute format('create policy "public read" on public.%I for select using (true)', t);
   end loop;
 end $$;
@@ -314,7 +351,7 @@ revoke all on all tables in schema public from anon, authenticated;
 revoke all on all sequences in schema public from anon, authenticated;
 revoke all on all functions in schema public from public, anon, authenticated;
 grant select on public.swaps, public.lp_events, public.detector_samples, public.ai_notes, public.pool_daily,
-  public.dca_orders, public.dca_fills, public.v_pool_totals_by_hook to anon, authenticated;
+  public.dca_orders, public.dca_fills, public.launch_swaps, public.v_pool_totals_by_hook, public.v_launch_day to anon, authenticated;
 grant execute on function public.touch_wallet(text), public.wallet_totals(), public.wallet_profile(text) to anon, authenticated;
 grant select, insert, update, delete on all tables in schema public to service_role;
 grant usage on all sequences in schema public to service_role;

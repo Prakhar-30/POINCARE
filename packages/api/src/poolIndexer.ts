@@ -22,10 +22,8 @@ export type SampleRow = {
 };
 export type PoolRun = { fromBlock: bigint; toBlock: bigint; swaps: SwapRow[]; lpEvents: LpRow[]; samples: SampleRow[]; /** The run stopped before the head. */ behind: boolean };
 
-const events = parseAbi([
-  "event HookSwap(bytes32 indexed poolId, address indexed sender, int128 amount0, int128 amount1, uint128 hookLPfeeAmount0, uint128 hookLPfeeAmount1)",
-  "event HookModifyLiquidity(bytes32 indexed poolId, address indexed sender, int128 amount0, int128 amount1)",
-]);
+export const hookSwapEvent = parseAbiItem("event HookSwap(bytes32 indexed poolId, address indexed sender, int128 amount0, int128 amount1, uint128 hookLPfeeAmount0, uint128 hookLPfeeAmount1)");
+const events = [hookSwapEvent, parseAbiItem("event HookModifyLiquidity(bytes32 indexed poolId, address indexed sender, int128 amount0, int128 amount1)")] as const;
 const transfer = parseAbiItem("event Transfer(address indexed from, address indexed to, uint256 value)");
 const userOperation = parseAbi(["event UserOperationEvent(bytes32 indexed userOpHash, address indexed sender, address indexed paymaster, uint256 nonce, bool success, uint256 actualGasCost, uint256 actualGasUsed)"]);
 const ENTRY_POINTS = new Set([entryPoint06Address, entryPoint07Address, entryPoint08Address, entryPoint09Address].map((a) => a.toLowerCase()));

@@ -4,6 +4,16 @@ import { fmtNum } from "@/lib/format";
 
 export const NATIVE = zeroAddress;
 
+/** Base units as a person would type them: eight digits that count, rounded down. */
+export function typedAmount(v: bigint, decimals: number): string {
+  const unit = 10n ** BigInt(Math.max(0, Math.min(decimals, v.toString().length - 8)));
+  return formatUnits(v - (v % unit), decimals);
+}
+
+/** A launched token's own page, and the page where a team launches one. */
+export const tokenPath = (p: { token: { address: string }; quote: { address: string } }) => `/app?tab=launch&token=${p.token.address}&quote=${p.quote.address}`;
+export const launchPath = (token?: string) => `/app?tab=launch&view=new${token ? `&token=${token}` : ""}`;
+
 export const sameAddress = (a?: string | null, b?: string | null) => !!a && !!b && a.toLowerCase() === b.toLowerCase();
 
 const compact = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 2 });

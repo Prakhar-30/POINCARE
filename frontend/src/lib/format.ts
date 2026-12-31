@@ -11,6 +11,18 @@ export const fmtUsd = (n: number, opts: { compact?: boolean; dp?: number } = {})
 export const fmtNum = (n: number, dp = 2) =>
   new Intl.NumberFormat("en-US", { maximumFractionDigits: dp, minimumFractionDigits: 0 }).format(n);
 
+const SUBSCRIPT = "₀₁₂₃₄₅₆₇₈₉";
+/** A price of any size in few characters: 1,812.4 · 0.0512 · 0.0₄2033 (four zeros after the point). */
+export const fmtPrice = (p: number) => {
+  if (!(p > 0)) return "—";
+  if (p >= 1) return fmtNum(p, p >= 1000 ? 2 : 4);
+  const [digit, power] = p.toExponential(3).split("e");
+  const zeros = -Number(power) - 1;
+  if (zeros < 4) return fmtNum(p, zeros + 4);
+  const digits = digit.replace(".", "").replace(/0+$/, "");
+  return `0.0${[...String(zeros)].map((d) => SUBSCRIPT[Number(d)]).join("")}${digits}`;
+};
+
 const pctFmts = new Map<number, Intl.NumberFormat>();
 export const fmtPct = (frac: number, dp = 2) => {
   let f = pctFmts.get(dp);

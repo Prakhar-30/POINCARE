@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import { isAddress } from "viem";
 import { useAccount } from "wagmi";
 import { usePoolState } from "@/hooks/usePoolState";
@@ -8,6 +9,7 @@ import { DcaOrders } from "@/components/ui/DcaOrders";
 import { DcaTicket, type DcaPrefill } from "@/components/ui/DcaTicket";
 import { MarketView, type MarketPanel } from "@/components/ui/MarketView";
 import { Icon } from "@/components/ui/Icon";
+import { tokenPath } from "@/lib/launch";
 import { LaunchSwap } from "@/components/ui/LaunchSwapTicket";
 import { SwapTicket } from "@/components/ui/SwapTicket";
 import { TokenPicker, type TradePair } from "@/components/ui/TokenPicker";
@@ -66,6 +68,7 @@ export function Trade() {
           <LaunchSwap key={pair.token + pair.quote} pair={pair} side={side} setSide={setSide} amt={amt} setAmt={setAmt} onToken={pickToken} />
         </section>
         {picker}
+        <Link className="quiet-toggle" to={tokenPath({ token: { address: pair.token }, quote: { address: pair.quote } })}><Icon name="chart" size={15} aria-hidden="true" /> Chart and pool details</Link>
       </div></div>
     );
   }

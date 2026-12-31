@@ -7,7 +7,7 @@ Testnet and Base mainnet are separate projects with their own database, keys, fu
 
 | | New project (Base) | Existing testnet project |
 |---|---|---|
-| 1. Database | `baseline.sql` | `migration_010_indexer.sql`, `migration_011_network.sql`, `migration_012_hardening.sql` |
+| 1. Database | `baseline.sql` | `migration_010_indexer.sql`, `migration_011_network.sql`, `migration_012_hardening.sql`, `migration_013_launch_swaps.sql` |
 | 2. Secrets | the table below | the table below |
 | 3. Functions | *Deploy API* workflow for that network | same |
 | 4. Schedules | `cron.sql` (replaces `migration_008_dca_keeper_cron.sql`) | same |

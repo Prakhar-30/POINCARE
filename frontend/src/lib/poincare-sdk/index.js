@@ -2243,7 +2243,9 @@ function baseDeployment(c) {
     dcaDeployBlock: c.dcaDeployBlock,
     dcaMinSlice: c.dcaMinSlice,
     dcaMinOut: true,
-    dcaFillFeeBps: DCA_FILL_FEE_BPS
+    dcaFillFeeBps: DCA_FILL_FEE_BPS,
+    launchFactory: c.launchFactory && getAddress(c.launchFactory),
+    launchFactoryDeployBlock: c.launchFactoryDeployBlock
   };
 }
 var BASE = void 0;

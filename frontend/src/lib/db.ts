@@ -219,6 +219,39 @@ export function subscribeSwaps(cb: (row: SwapRow) => void): () => void {
   }
 }
 
+// ---- launch pools (indexed from every pool of the launch factory) -------------------------------
+
+/** A trade in a launch pool: base units, positive paid in, negative paid out, and what the pool held after it. */
+export type LaunchTradeRow = { ts: string; amount0: string; amount1: string; reserve0: string; reserve1: string };
+/** A pool's last 24 hours, and what it held when they are measured from. */
+export type LaunchDayRow = { hook: string; volume0: string; volume1: string; swaps: number; open0: string; open1: string };
+
+/** Numerics as text, so a token with many units keeps its digits. */
+const LAUNCH_TRADE = "ts,amount0::text,amount1::text,reserve0::text,reserve1::text";
+const launchTrades = (hook: string) => supabase.from("launch_swaps").select(LAUNCH_TRADE).eq("hook", lc(hook)).order("ts", { ascending: false }).order("log_index", { ascending: false });
+
+/** A pool's trades since `sinceIso` (null = all), oldest first, the newest `limit` of them. */
+export async function fetchLaunchTrades(hook: string, sinceIso: string | null, limit: number): Promise<LaunchTradeRow[]> {
+  const q = launchTrades(hook).limit(limit);
+  const { data, error } = await (sinceIso ? q.gte("ts", sinceIso) : q);
+  if (error) throw new Error(error.message);
+  return (data as LaunchTradeRow[]).reverse();
+}
+
+export async function fetchLaunchTradeBefore(hook: string, sinceIso: string): Promise<LaunchTradeRow | null> {
+  const { data, error } = await launchTrades(hook).lt("ts", sinceIso).limit(1);
+  if (error) throw new Error(error.message);
+  return (data as LaunchTradeRow[])[0] ?? null;
+}
+
+/** The last 24 hours of the given pools; a pool with no trade in them has no row. */
+export async function fetchLaunchDays(hooks: string[]): Promise<LaunchDayRow[]> {
+  if (!supabaseReady) throw new Error("no backend configured");
+  const { data, error } = await supabase.from("v_launch_day").select("hook,volume0::text,volume1::text,swaps,open0::text,open1::text").in("hook", hooks.map(lc));
+  if (error) throw new Error(error.message);
+  return data as LaunchDayRow[];
+}
+
 // ---- DCA (indexed from PoincareDCA by the indexer function) ----------------
 
 const DCA = (CONTRACTS.dca || "").toLowerCase();

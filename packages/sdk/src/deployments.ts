@@ -42,6 +42,9 @@ export type PoincareDeployment = {
   dcaMinOut?: boolean;
   /** What each DCA fill pays the protocol, bps of its input. Undefined for a contract with no fill fee. */
   dcaFillFeeBps?: number;
+  /** PoincareLaunchFactory; undefined where launch pools are not deployed. */
+  launchFactory?: Address;
+  launchFactoryDeployBlock?: bigint;
 };
 
 /** PoincareDCA.MAX_FILL_FEE_BPS: the rate a new DCA contract starts at, and can never exceed. */
@@ -57,6 +60,8 @@ export type BaseContracts = {
   dca?: Address;
   dcaDeployBlock?: bigint;
   dcaMinSlice?: { usdc: bigint; weth: bigint };
+  launchFactory?: Address;
+  launchFactoryDeployBlock?: bigint;
 };
 
 const HOOKMATE_BASE_ROUTER = getAddress("0x15c40591096E938FE2A62515A7f4B8f4349D1DEE");
@@ -84,6 +89,8 @@ export function baseDeployment(c: BaseContracts): PoincareDeployment {
     dcaMinSlice: c.dcaMinSlice,
     dcaMinOut: true,
     dcaFillFeeBps: DCA_FILL_FEE_BPS,
+    launchFactory: c.launchFactory && getAddress(c.launchFactory),
+    launchFactoryDeployBlock: c.launchFactoryDeployBlock,
   };
 }
 
