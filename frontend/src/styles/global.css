@@ -507,6 +507,58 @@ kbd,
   line-height: 1.45;
   padding: 7px 0;
 }
+/* The wallet is on another network: one notice, readable at 320px, the button always beside the text. */
+.network-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px 16px;
+  padding: 10px 16px;
+  background: color-mix(in srgb, var(--honey) 16%, var(--surface));
+  border-bottom: 1px solid color-mix(in srgb, var(--honey) 55%, var(--surface));
+}
+.network-bar p {
+  min-width: 0;
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.4;
+  color: var(--text);
+  text-wrap: pretty;
+}
+.network-bar .btn {
+  flex-shrink: 0;
+}
+@media (max-width: 639px) {
+  .network-bar { justify-content: space-between; }
+}
+@media (pointer: coarse) {
+  .network-bar .btn { min-height: 44px; }
+}
+/* The wallet button on another network: RainbowKit's shape, with a honey mark on the avatar. */
+.wallet-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 40px;
+  padding: 0 8px;
+  border-radius: 12px;
+  color: var(--text);
+  background: var(--surface);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
+  cursor: pointer;
+}
+.wallet-btn::after {
+  content: "";
+  position: absolute;
+  top: 5px;
+  left: 24px;
+  width: 11px;
+  height: 11px;
+  border-radius: 99px;
+  background: var(--honey);
+  border: 2px solid var(--surface);
+}
 .security-bar-icon {
   color: var(--lav-ink);
 }

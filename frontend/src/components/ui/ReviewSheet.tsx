@@ -1,6 +1,8 @@
 import { useEffect, useId, useRef, type ReactNode } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { Icon } from "@/components/ui/Icon";
+import { useNetwork } from "@/hooks/useNetwork";
+import { CHAIN_NAME } from "@/config/contracts";
 import { useIsMobile } from "@/hooks/useMediaQuery";
 
 export type ReviewRow = { label: string; value: ReactNode; tone?: "good" | "warn" | "bad" };
@@ -29,6 +31,7 @@ export function ReviewSheet({
   onClose: () => void;
 }) {
   const mobile = useIsMobile();
+  const { elsewhere } = useNetwork();
   const titleId = useId();
   const panelRef = useRef<HTMLDivElement>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
@@ -109,6 +112,7 @@ export function ReviewSheet({
               </dl>
 
               {note && <p style={{ fontSize: 12, lineHeight: 1.5, color: "var(--text-3)", margin: "4px 2px 0" }}>{note}</p>}
+              {elsewhere && <p style={{ fontSize: 13, lineHeight: 1.5, fontWeight: 600, color: "var(--honey-ink)", margin: "4px 2px 0" }}>Your wallet will first ask to switch to {CHAIN_NAME}.</p>}
             </div>
 
             <div className="px-5 flex flex-col" style={{ gap: 6, padding: "14px 20px 18px" }}>

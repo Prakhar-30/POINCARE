@@ -1,6 +1,6 @@
 import type { MouseEvent } from "react";
 import { Link } from "react-router-dom";
-import { ConnectButton } from "@rainbow-me/rainbowkit";
+import { WalletButton } from "@/components/ui/WalletButton";
 import { motion } from "framer-motion";
 import { CHAIN_NAME } from "@/config/contracts";
 import { Mark } from "@/components/brand/Logo";
@@ -112,7 +112,7 @@ export function TopNav({ tab, setTab }: { tab: Tab; setTab: (t: Tab) => void }) 
         </div>
         <ThemeToggle />
         <div className="shrink-0 whitespace-nowrap">
-          <ConnectButton label={mobile ? "Connect" : "Connect wallet"} showBalance={false} accountStatus="avatar" chainStatus={mobile ? "none" : "icon"} />
+          <WalletButton label={mobile ? "Connect" : "Connect wallet"} />
         </div>
       </div>
     </header>
