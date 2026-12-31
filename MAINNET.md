@@ -216,8 +216,8 @@ Mainnet and testnet share no database, key or function: Base gets a new Supabase
    once the functions are deployed and the contracts are live.
    `baseline.sql` refuses to run on a project that already has tables, and records `base` in
    `public.network`.
-2. Testnet project, once: run `migration_010_indexer.sql`, `migration_011_network.sql` and
-   `migration_012_hardening.sql` from `frontend/supabase/`, in that order, before deploying functions
+2. Testnet project, once: run `migration_010_indexer.sql`, `migration_011_network.sql`,
+   `migration_012_hardening.sql` and `migration_013_launch_swaps.sql` from `frontend/supabase/`, in that order, before deploying functions
    from this commit, then `cron.sql`. The indexer, keeper and report now check `public.network` against
    `POINCARE_NETWORK` and write nothing on a mismatch (or when the row is missing).
 3. Function secrets on the Base project: `POINCARE_NETWORK=base`, its own `POINCARE_RPC_URL`,
@@ -227,7 +227,8 @@ Mainnet and testnet share no database, key or function: Base gets a new Supabase
    required, and not `mainnet.base.org`, which the site uses as its second, independent source),
    `VITE_SUPABASE_URL` and the publishable key of the Base project. Add that project's `https://` and `wss://` origins to `connect-src` in
    `frontend/vercel.json`: `pnpm build` runs `scripts/check-csp.mjs` and stops until you do.
-   Until the Base addresses are in `contracts.ts`, Vercel skips production builds (`ignoreCommand`) and the current site stays up.
+   Until the Base addresses are in `contracts.ts`, the site says Poincaré is not live yet, uses no backend, and builds without these
+   values. With the addresses in, a build missing any of them fails and the previous site stays up.
    Vercel previews build the testnet site until you set `VITE_NETWORK=base` (and the values above) for the Preview environment too.
 5. `frontend/scripts/test-schema.sh` builds both databases locally and checks they agree.
 

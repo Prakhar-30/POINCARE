@@ -1,6 +1,7 @@
 import { useAccount, useConfig, useWalletClient } from "wagmi";
-import { getWalletClient, switchChain } from "wagmi/actions";
+import { getWalletClient } from "wagmi/actions";
 import { useConnectModal } from "@rainbow-me/rainbowkit";
+import { useNetwork } from "@/hooks/useNetwork";
 import { useToast } from "@/components/ui/Toast";
 import { ACTIVE_CHAIN_ID, CHAIN_NAME } from "@/config/contracts";
 
@@ -19,6 +20,7 @@ export function useSigner() {
   const { address, chainId } = useAccount();
   const { data: cached } = useWalletClient();
   const { openConnectModal } = useConnectModal();
+  const { switchNetwork } = useNetwork();
   const toast = useToast();
 
   async function getSigner() {
@@ -29,7 +31,7 @@ export function useSigner() {
     }
     if (chainId !== ACTIVE_CHAIN_ID) {
       try {
-        await switchChain(config, { chainId: ACTIVE_CHAIN_ID });
+        await switchNetwork();
       } catch {
         toast.error(`Switch to ${CHAIN_NAME}`, `Your wallet is on another network. Change it to ${CHAIN_NAME} in your wallet and try again.`);
         return undefined;

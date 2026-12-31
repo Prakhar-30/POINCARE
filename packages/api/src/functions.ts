@@ -4,6 +4,7 @@ import { type Db, type FunctionEnv, dbFromEnv } from "./db.js";
 import { type Env, connect, makeApi, makeIndexer, makeKeeper } from "./index.js";
 import { json } from "./json.js";
 import { KEEPER_DEFAULTS, type KeeperRun } from "./keeper.js";
+import { indexLaunches } from "./launchIndexer.js";
 import { indexPool, poolIdOf } from "./poolIndexer.js";
 import { DEFAULT_MODELS, createReport } from "./report.js";
 
@@ -131,7 +132,7 @@ export function dcaKeeper(env: FunctionEnv, extra?: Partial<Env>): Handler {
   return cronJob("dca-keeper", env, { keeper: () => keeper().then(health) });
 }
 
-/** `indexer`: copies the pool's and the DCA contract's events into the database. */
+/** `indexer`: copies the pool's, the DCA contract's and the launch pools' events into the database. */
 export function indexer(env: FunctionEnv, extra?: Partial<Env>): Handler {
   const db = dbFromEnv(env);
   const chain = chainEnv(env, extra);
@@ -218,5 +219,15 @@ export function indexer(env: FunctionEnv, extra?: Partial<Env>): Handler {
     });
   };
 
-  return cronJob("indexer", env, dcaIndex ? { pool, dca } : { pool });
+  const launches = async () => {
+    await assertChain(publicClient, deployment);
+    const factory = deployment.launchFactory!;
+    return advance(factory.toLowerCase(), deployment.launchFactoryDeployBlock ?? deployment.deployBlock, async (fromBlock, reach) => {
+      const r = await indexLaunches({ publicClient, factory, fromBlock, chunk: BigInt(chunk), maxChunks, confirmations: blocks(10), reach });
+      if (r.toBlock >= fromBlock) await (await replaceEvents("launch_swaps", `factory=eq.${factory.toLowerCase()}`, r.swaps, fromBlock, r.toBlock))();
+      return { toBlock: r.toBlock, behind: r.behind, rows: r.swaps.length };
+    });
+  };
+
+  return cronJob("indexer", env, { pool, ...(dcaIndex && { dca }), ...(deployment.launchFactory && { launches }) });
 }

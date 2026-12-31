@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { usePoolState } from "@/hooks/usePoolState";
 import { useWalletActivity } from "@/hooks/useBackend";
 import { useBalances } from "@/hooks/useBalances";
+import { useWalletRestoring } from "@/hooks/useWalletRestoring";
 import { usePosition } from "@/hooks/usePosition";
 import { useDcaFills, useDcaOrders } from "@/hooks/useDca";
 import { useParam } from "@/hooks/useParam";
@@ -30,7 +31,8 @@ const PAGE = 8;
 
 export function Dashboard() {
   const me = useWalletActivity();
-  return me.address ? <Account me={me} /> : <Welcome />;
+  const restoring = useWalletRestoring();
+  return me.address || restoring ? <Account me={me} /> : <Welcome />;
 }
 
 function Welcome() {
@@ -172,7 +174,7 @@ function Activity({ me }: { me: ReturnType<typeof useWalletActivity> }) {
         )}
       </div>
       {view === "dca" ? <DcaOrders startLink /> : entries.length === 0 ? (
-        <p className="empty-line" style={{ padding: "0 20px 20px" }}>{me.failed ? "Your history could not be loaded. Your funds are not affected." : me.loading ? "Loading…" : "Your swaps and deposits will show here."}</p>
+        <p className="empty-line" style={{ padding: "0 20px 20px" }}>{me.failed ? "Your history could not be loaded. Your funds are not affected." : me.loading || !me.address ? "Loading…" : "Your swaps and deposits will show here."}</p>
       ) : (
         <>
           <ul className="rows">

@@ -27,6 +27,7 @@ sql -d testnet -c "insert into swaps (tx_hash, block_number, trader, zero_for_on
 sql -d testnet -f "$SQL/migration_010_indexer.sql" >/dev/null
 sql -d testnet -f "$SQL/migration_011_network.sql" >/dev/null
 sql -d testnet -f "$SQL/migration_012_hardening.sql" >/dev/null
+sql -d testnet -f "$SQL/migration_013_launch_swaps.sql" >/dev/null
 sql -d mainnet -f "$SQL/baseline.sql" >/dev/null
 
 shape="select table_name, column_name, data_type, is_nullable, coalesce(column_default, '') from information_schema.columns where table_schema = 'public'
@@ -45,7 +46,7 @@ expect() { # name, database, role, sql, expected output ("denied" for a refusal)
 }
 expect "history survives"              testnet anon "select swap_count, lvr_avoided from v_pool_totals_by_hook" "1|1"
 expect "cursors carried over"          testnet service_role "select max(last_block), count(*) from index_cursor" "900|1"
-for t in swaps lp_events detector_samples ai_notes pool_daily dca_orders dca_fills v_pool_totals_by_hook; do
+for t in swaps lp_events detector_samples ai_notes pool_daily dca_orders dca_fills launch_swaps v_pool_totals_by_hook v_launch_day; do
   expect "public reads $t"             mainnet anon "select count(*) from $t" 0
 done
 expect "each database knows its network" mainnet service_role "select name from network" base
@@ -69,6 +70,12 @@ expect "made-up wallets are capped"    mainnet service_role "select count(*) <= 
 expect "slots run out"                 mainnet service_role "select string_agg(take_slot('s', 2, 60)::text, ',') from generate_series(1, 4)" "true,true,false,false"
 expect "a lease is exclusive"          mainnet service_role "select try_lease('k', 50); select try_lease('k', 50)" "$(printf 't\nf')"
 expect "service stores a swap twice"   mainnet service_role "insert into swaps (tx_hash, log_index, trader, zero_for_one, side, amount_in, amount_out, price, notional_usdc, hook) select '$T', i, '$W', false, 'sell_weth', 1, 2000, 2000, 2000, '$H' from generate_series(1, 2) i; select refresh_pool_daily('$H', '2020-01-01'); select refresh_pool_daily('$H', '2020-01-01'); select swap_count, volume_usdc from v_pool_totals_by_hook" "$(printf '\n\n2|4000')"
+trade() { echo "insert into launch_swaps (tx_hash, log_index, block_number, ts, factory, hook, amount0, amount1, reserve0, reserve1) values ('$T', $1, $1, now() - interval '$2', '$H', '$W', $3, $4, 10$1, 20$1)"; }
+expect "a launch day opens at its first trade" mainnet service_role "$(trade 1 '3 hours' 1000 -500); $(trade 2 '2 hours' -200 100); select volume0, volume1, swaps, open0, open1 from v_launch_day" "1200|600|2|101|201"
+expect "or at the last one before it"   mainnet service_role "$(trade 3 '3 days' 7 -1); $(trade 4 '25 hours' 9 -3); select volume0, swaps, open0, open1 from v_launch_day" "1200|2|104|204"
+expect "public reads a launch day"      mainnet anon "select swaps from v_launch_day where hook = '$W'" 2
+expect "public cannot add a launch trade" mainnet anon "$(trade 5 '1 hour' 1 -1)" denied
+expect "a launch trade has two sides"   mainnet service_role "$(trade 6 '1 hour' 1 1)" denied
 expect "public cannot touch sequences" mainnet anon "select setval('swaps_id_seq', 9223372036854775807)" denied
 expect "public cannot release a lease"  mainnet anon "select release_lease('k', gen_random_uuid())" denied
 expect "cursor never moves back"        mainnet service_role "select advance_cursor('x', 100); select advance_cursor('x', 50); select last_block from index_cursor where contract = 'x'" "$(printf '\n\n100')"

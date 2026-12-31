@@ -524,6 +524,11 @@ token is listed. Every pool is an unmodified `PoincareHook` running the launch s
 
 `tokens()`, `quotes()` and `pools()` let the app list everything without reading event logs.
 The app's Launch screen does steps 2 and 3 in one flow and mines the salt in the browser.
+The Swap screen then trades the token through `PoincareRouter`, quoted by Uniswap's V4Quoter. It takes
+the pool only from the factory's `poolOf`, read from two RPCs, and sends nothing when the two disagree on
+the pool or the price. A delisted token can still be sold there, not bought. A token's icon is a file
+we add by address when listing it (`frontend/src/assets/tokens/README.md`); its name and symbol come from the
+token itself and are treated as untrusted text.
 
 ### Roles
 

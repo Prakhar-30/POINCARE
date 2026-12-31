@@ -1,3 +1,4 @@
+import { useRef } from "react";
 import { useQueries } from "@tanstack/react-query";
 import { useAccount, useBalance, usePublicClient, useReadContracts } from "wagmi";
 import { zeroAddress, type Address } from "viem";
@@ -30,7 +31,7 @@ const refetchInterval = 8000;
 const INVISIBLE = /[\p{C}\p{Z}\p{DI}\u2800]/gu;
 const RESERVED = new Set(["ETH", "WETH", "USDC", CONTRACTS.nativeSymbol.toUpperCase()]);
 const OURS = [NATIVE, CONTRACTS.weth, CONTRACTS.usdc];
-const cleanSymbol = (s: string, a: Address) => {
+export const cleanSymbol = (s: string, a: Address) => {
   const t = [...s.normalize("NFKC").replace(INVISIBLE, "").replace(/(\p{M}{2})\p{M}+/gu, "$1")].slice(0, 12).join("") || "?";
   // anyone can call a token "USDC", or spell it with look-alike letters: a name that is ours or is
   // not plain ASCII carries the end of its address, unless the token is ours
@@ -127,13 +128,21 @@ export function useLaunchPools() {
   });
 
   const defined = <T,>(x: T | undefined): x is T => x !== undefined;
+  const loading = hasLaunchFactory && (lists.isLoading || state.isLoading || meta.some((m) => m.isLoading));
+  const read = { me, tokens: listedTokens.map(tokenOf).filter(defined), quotes: liveQuotes.map(tokenOf).filter(defined), pools };
+  // A new pool, token or wallet is a new question to the chain. Until its answer is here the last one
+  // stays, or a ticket being filled in would disappear; another wallet's deposits never do.
+  const last = useRef<typeof read>(undefined);
+  if (!loading) last.current = read;
+  const shown = last.current ?? read;
+  const shownPools = shown.me === me ? shown.pools : shown.pools.map((p) => ({ ...p, shares: 0n }));
   return {
-    tokens: listedTokens.map(tokenOf).filter(defined),
-    quotes: liveQuotes.map(tokenOf).filter(defined),
-    pools,
+    tokens: shown.tokens,
+    quotes: shown.quotes,
+    pools: shownPools,
     /** The pool of `token` against `quote`, if it has been opened. */
-    poolFor: (token: Address, quote: Address) => pools.find((p) => same(p.token.address, token) && same(p.quote.address, quote)),
-    loading: hasLaunchFactory && (lists.isLoading || state.isLoading || meta.some((m) => m.isLoading)),
+    poolFor: (token: Address, quote: Address) => shownPools.find((p) => same(p.token.address, token) && same(p.quote.address, quote)),
+    loading: loading && !last.current,
     error: lists.isError,
     refetch: () => { void lists.refetch(); void state.refetch(); },
   };

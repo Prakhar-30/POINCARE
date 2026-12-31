@@ -12,7 +12,7 @@ import { Analytics } from "./screens/Analytics";
 import { AppFooter } from "./AppFooter";
 import { CommandMenu } from "./CommandMenu";
 import { SecurityStatusBar } from "@/components/ui/SecurityStatusBar";
-import { LaunchingOnBase } from "@/components/ui/LaunchingOnBase";
+import { NotLiveYet } from "@/components/ui/NotLiveYet";
 import { OfflineBanner } from "@/components/ui/OfflineBanner";
 import { WrongNetworkBanner } from "@/components/ui/WrongNetworkBanner";
 import { useWalletIdentity } from "@/hooks/useBackend";
@@ -68,7 +68,7 @@ export function AppShell() {
       {(tab === "trade" || tab === "pool" || tab === "launch") && <SecurityStatusBar />}
       <main id="main" tabIndex={-1} className="flex-1 mx-auto w-full" style={{ maxWidth: 1600, outline: "none" }} aria-labelledby="screen-title">
         <h1 id="screen-title" className="sr-only">{TABS.find((t) => t.id === tab)?.label}</h1>
-        {!IS_LIVE && tab !== "launch" && <LaunchingOnBase />}
+        {!IS_LIVE && tab !== "launch" && <NotLiveYet tab={tab} />}
         {IS_LIVE && tab === "dashboard" && <Dashboard />}
         {IS_LIVE && tab === "trade" && <Trade />}
         {IS_LIVE && tab === "pool" && <Pool />}

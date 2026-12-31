@@ -1,4 +1,5 @@
 import { useConnectModal } from "@rainbow-me/rainbowkit";
+import { useWalletRestoring } from "@/hooks/useWalletRestoring";
 
 /**
  * The button a signed-out visitor sees where an action would be.
@@ -10,9 +11,10 @@ import { useConnectModal } from "@rainbow-me/rainbowkit";
  */
 export function ConnectCta({ label = "Connect wallet", size = "lg", block = true }: { label?: string; size?: "lg" | "sm"; block?: boolean }) {
   const { openConnectModal } = useConnectModal();
+  const restoring = useWalletRestoring();
   return (
-    <button type="button" onClick={() => openConnectModal?.()} className={`btn btn-primary btn-${size}${block ? " btn-block" : ""}`}>
-      {label}
+    <button type="button" onClick={() => openConnectModal?.()} disabled={restoring} className={`btn btn-primary btn-${size}${block ? " btn-block" : ""}`}>
+      {restoring ? "Connecting…" : label}
     </button>
   );
 }

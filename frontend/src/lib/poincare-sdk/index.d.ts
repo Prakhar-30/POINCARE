@@ -1918,6 +1918,9 @@ type PoincareDeployment = {
     dcaMinOut?: boolean;
     /** What each DCA fill pays the protocol, bps of its input. Undefined for a contract with no fill fee. */
     dcaFillFeeBps?: number;
+    /** PoincareLaunchFactory; undefined where launch pools are not deployed. */
+    launchFactory?: Address;
+    launchFactoryDeployBlock?: bigint;
 };
 /** PoincareDCA.MAX_FILL_FEE_BPS: the rate a new DCA contract starts at, and can never exceed. */
 declare const DCA_FILL_FEE_BPS = 10;
@@ -1934,6 +1937,8 @@ type BaseContracts = {
         usdc: bigint;
         weth: bigint;
     };
+    launchFactory?: Address;
+    launchFactoryDeployBlock?: bigint;
 };
 /** A Base (chain 8453) deployment: Base's own USDC, WETH and PoolManager plus the given contracts. */
 declare function baseDeployment(c: BaseContracts): PoincareDeployment;

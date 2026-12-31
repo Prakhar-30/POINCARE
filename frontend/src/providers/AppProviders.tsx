@@ -29,18 +29,26 @@ const rkBase = {
  * stays connected.
  */
 export function AppProviders({ children }: { children: ReactNode }) {
-  const { theme } = useTheme();
   return (
     <WagmiProvider config={wagmiConfig} reconnectOnMount={false}>
       <WalletReconnect />
-      <RainbowKitProvider
-        theme={theme === "dark" ? darkTheme({ ...rkBase, ...rkInk.dark }) : lightTheme({ ...rkBase, ...rkInk.light })}
-        modalSize="compact"
-        avatar={RainbowAvatar}
-      >
-        {children}
-      </RainbowKitProvider>
+      <WalletUi>{children}</WalletUi>
     </WagmiProvider>
+  );
+}
+
+/** Reads the theme here, not in AppProviders: with reconnectOnMount off, wagmi drops the connected
+ *  wallet every time WagmiProvider renders, so nothing above it may re-render on a theme switch. */
+function WalletUi({ children }: { children: ReactNode }) {
+  const { theme } = useTheme();
+  return (
+    <RainbowKitProvider
+      theme={theme === "dark" ? darkTheme({ ...rkBase, ...rkInk.dark }) : lightTheme({ ...rkBase, ...rkInk.light })}
+      modalSize="compact"
+      avatar={RainbowAvatar}
+    >
+      {children}
+    </RainbowKitProvider>
   );
 }
 

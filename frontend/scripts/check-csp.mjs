@@ -29,6 +29,11 @@ if (!["base", "unichain-sepolia"].includes(network)) {
   console.error(`check-csp: VITE_NETWORK must be base or unichain-sepolia, not "${network}"`);
   process.exit(1);
 }
+// until the Base hook address is filled in, the site only says it is not live: no backend or chain reads to check
+if (network === "base" && / hook: "",/.test(fs.readFileSync(path.join(root, "src/config/contracts.ts"), "utf8"))) {
+  console.log("check-csp: ok, base is not live yet (no hook address)");
+  process.exit(0);
+}
 const supabase = env.VITE_SUPABASE_URL?.trim() || (network === "unichain-sepolia" ? TESTNET_BACKEND : "");
 if (network !== "unichain-sepolia" && supabase.startsWith(TESTNET_BACKEND)) {
   console.error(`check-csp: VITE_SUPABASE_URL is the testnet project, but this is a ${network} build`);

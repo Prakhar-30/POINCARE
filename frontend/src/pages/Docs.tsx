@@ -9,6 +9,7 @@ import { MOD, scrollBehavior } from "@/lib/platform";
 import { GROUPS, PAGES, REPO, API_BASE, SKILL_INSTALL, pageBySlug, type DocPage } from "./devdocs/pages";
 import { CodeTabs } from "./devdocs/ui";
 import { UNDERSTAND_MOVED } from "./devdocs/understand";
+import { CHAIN_NAME, IS_LIVE } from "@/config/contracts";
 import { X_PROFILE } from "@/config/links";
 
 /**
@@ -76,6 +77,12 @@ export function Docs() {
     <div className="lx min-h-screen">
       <a href="#doc" className="skip-link" onClick={(e) => { e.preventDefault(); title.current?.focus(); }}>Skip to content</a>
       <TopBar onSearch={() => setSearch(true)} onMenu={() => setMenu(true)} />
+
+      {!IS_LIVE && (
+        <p className="network-bar" style={{ margin: 0, fontSize: 14, color: "var(--text)" }}>
+          Poincaré is not live on {CHAIN_NAME} yet. These pages describe how it will work; contract addresses appear here at launch.
+        </p>
+      )}
 
       <div className="mx-auto px-4 sm:px-6 lg:grid" style={{ maxWidth: WIDTH, gridTemplateColumns: "256px minmax(0, 1fr)", gap: 48 }}>
         <aside className="hidden lg:block" aria-label="Documentation">
