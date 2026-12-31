@@ -582,7 +582,7 @@ function Closing() {
         lede="Connect a wallet on Base to start. Provide liquidity to earn the trend spread, or swap against the trend at the plain price." />
       <div className="mt-9 flex flex-wrap items-center justify-center gap-3">
         <Link to={{ pathname: "/app", search: "?tab=pool" }} {...warmApp} className="lx-btn lx-btn-primary">Provide liquidity</Link>
-        <Link to={{ pathname: "/app", search: "?tab=trade" }} {...warmApp} className="lx-btn lx-btn-secondary">Open the terminal</Link>
+        <Link to={{ pathname: "/app", search: "?tab=trade" }} {...warmApp} className="lx-btn lx-btn-secondary">Open the app</Link>
       </div>
     </Chapter>
   );
@@ -633,10 +633,10 @@ function Footer() {
           </p>
         </div>
         {col("Product", [
-          { label: "Dashboard", to: "/app" },
-          { label: "Trade", to: "/app?tab=trade" },
-          { label: "Pool", to: "/app?tab=pool" },
-          { label: "Analytics", to: "/app?tab=analytics" },
+          { label: "Home", to: "/app" },
+          { label: "Swap", to: "/app?tab=trade" },
+          { label: "Earn", to: "/app?tab=pool" },
+          { label: "Stats", to: "/app?tab=analytics" },
         ])}
         {col("Research", [
           { label: "README & backtests", href: README },
