@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { UNICHAIN_SEPOLIA, type PoincareClient } from "@poincaretrade/sdk";
 import { createDb, dbFromEnv, type Db } from "../src/db.js";
 import { dcaKeeper, explain, indexer, poincareApi } from "../src/functions.js";
+import * as api from "../src/index.js";
+import type { KeeperRun } from "../src/keeper.js";
 import { createReport, usableNote } from "../src/report.js";
 
 const SECRET = "s".repeat(32);
@@ -20,7 +22,7 @@ beforeEach(() => {
     return out instanceof Response ? out : Response.json(out ?? null);
   });
 });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 describe("scheduled jobs", () => {
   it("refuse a wrong, missing or short secret before doing anything", async () => {
@@ -79,6 +81,23 @@ describe("scheduled jobs", () => {
     expect(calls.filter((c) => /swaps|index_cursor\?on_conflict/.test(c.url))).toHaveLength(0);
   });
 
+  it("a keeper that cannot send, or is nearly out of gas, answers 502 and stops its heartbeat", async () => {
+    const run = (r: Partial<KeeperRun>) => {
+      vi.spyOn(api, "makeKeeper").mockReturnValue(async () => ({ keeper: "0xee", checked: 1, executed: [], refunded: [], held: {}, errors: [], deferred: 0, gasBalance: 10n ** 16n, ...r }));
+      respond = (url) => (url.includes("try_lease") ? true : url.includes("/network?") ? [{ name: "unichain-sepolia" }] : null);
+      calls = [];
+      return dcaKeeper({ ...env, KEEPER_PRIVATE_KEY: "0x" + "1".repeat(64), HEARTBEAT_URL_DCA_KEEPER: "https://beat.test" })(post());
+    };
+    const beat = () => calls.some((c) => c.url.includes("beat.test"));
+    expect([(await run({})).status, beat()]).toEqual([200, true]);
+    const fill = { id: 2n, hash: "0x1" as const, amountIn: 1n, spreadBps: 0 };
+    expect([(await run({ errors: [{ id: 1n, error: "x" }], executed: [fill] })).status, beat()]).toEqual([200, true]);
+    expect([(await run({ errors: [{ id: 1n, error: "insufficient funds" }] })).status, beat()]).toEqual([502, false]);
+    expect([(await run({ gasBalance: 10n ** 14n, executed: [fill] })).status, beat()]).toEqual([502, false]);
+    const [take, free] = ["try_lease", "release_lease"].map((f) => JSON.parse(calls.find((c) => c.url.includes(f))!.body));
+    expect(free.holder).toBe(take.holder); // a late run can only free its own lease
+  });
+
   it("will not start without a network or a keeper key", () => {
     expect(() => poincareApi({ ...env, POINCARE_NETWORK: undefined })).toThrow(/POINCARE_NETWORK/);
     expect(() => indexer({ ...env, POINCARE_NETWORK: "bas" })).toThrow();
@@ -105,7 +124,7 @@ describe("report", () => {
   const poincare = { deployment: UNICHAIN_SEPOLIA, regime: async () => ({ trend: "none", level: "calm", gated: false, kappaMax: 0.1, spread: { buy: 0, sell: 0 }, evidence: { progress: 0.2 } }) } as unknown as PoincareClient;
   const CALM = "The pool is calm: no trend is forming and nobody pays a spread right now, so every swap pays the base fee only.\n\nOver the 2 recorded samples a spread applied half the time, but no swaps have traded yet, so LPs have kept nothing extra.\n\nClear trends suit an LP here; choppy markets that go nowhere do not. The numbers look calm.";
   const answer = (text: string, finishReason = "STOP") => Response.json({ candidates: [{ finishReason, content: { parts: [{ text }] } }] });
-  const setup = (over: { note?: object; slots?: boolean; model?: () => Response } = {}) => {
+  const setup = (over: { note?: object; slots?: boolean; model?: () => Response | Promise<Response> } = {}) => {
     const saved: object[] = [], prompts: string[] = [];
     const db: Db = {
       select: async (table: string) => (table === "ai_notes" ? (over.note ? [over.note] : []) : table === "detector_samples" ? [{ kappa: "0.02", trend: "up" }, { kappa: "0", trend: "none" }] : []) as any,
@@ -144,12 +163,18 @@ describe("report", () => {
     expect((await t.run(ask())).status).toBe(502);
     expect(t.saved).toHaveLength(0);
   });
-  it("never stores a refusal, markup or a link, and charges the day budget per model call", async () => {
-    for (const bad of ["I'm sorry, I can't help with that.", CALM + "\n\nSee https://poincare-airdrop.example", CALM.replace("calm:", "<b>calm</b>:")]) {
+  it("asks the next model when one hangs", async () => {
+    let n = 0;
+    const t = setup({ model: () => (n++ ? answer(CALM.replace(/\n/g, "\r\n")) : Promise.reject(new DOMException("timed out", "TimeoutError"))) });
+    expect(await (await t.run(ask())).json()).toMatchObject({ body: CALM, model: "b" });
+  });
+  it("never stores a refusal, markup, a link, an address or a promise", async () => {
+    for (const bad of ["I'm sorry, I can't help with that.", CALM + "\n\nSee https://poincare-airdrop.example", CALM.replace("calm:", "<b>calm</b>:"),
+      CALM + " Claim at poincare-claim.ru/airdrop.", CALM + " Join t.me/poincare now.", CALM + " It is a guaranteed 40% a year.", CALM + " Send funds to 0xabcdef12.", CALM + " I cannot say more."]) {
       const t = setup({ model: () => answer(bad) });
       expect((await t.run(ask())).status).toBe(502);
       expect(t.saved).toHaveLength(0);
     }
-    expect(usableNote(CALM)).toBe(true);
+    expect(usableNote(CALM + " The spread was <1% (e.g. 0.4%), i.e. small.")).toBe(true);
   });
 });

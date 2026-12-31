@@ -3,7 +3,7 @@
 -- The Base project gets all of this from baseline.sql. Run after 011, before deploying functions
 -- built from this commit (they call release_lease and advance_cursor).
 --
---  - try_lease clamps its duration; release_lease frees it when a run ends
+--  - try_lease clamps its duration; release_lease frees it when the run that holds it ends
 --  - advance_cursor keeps the indexer cursor monotonic across overlapping runs
 --  - refresh_pool_daily recomputes days from scratch (a reorged-out swap no longer lingers)
 --  - touch_wallet: on-chain wallets always count; a spent budget stops before writing
@@ -12,19 +12,21 @@
 -- ============================================================================
 begin;
 
-create or replace function public.try_lease(lease text, seconds integer)
+alter table public.leases add column holder uuid;
+drop function public.try_lease(text, integer);
+create function public.try_lease(lease text, seconds integer, holder uuid default null)
 returns boolean language sql security definer set search_path = '' as $$
   with taken as (
-    insert into public.leases as l (lease, held_until)
-    values (try_lease.lease, now() + make_interval(secs => least(greatest(seconds, 1), 600)))
-    on conflict (lease) do update set held_until = excluded.held_until where l.held_until < now()
+    insert into public.leases as l (lease, held_until, holder)
+    values (try_lease.lease, now() + make_interval(secs => least(greatest(seconds, 1), 600)), try_lease.holder)
+    on conflict (lease) do update set held_until = excluded.held_until, holder = excluded.holder where l.held_until < now()
     returning 1)
   select exists (select 1 from taken);
 $$;
 
-create function public.release_lease(lease text)
+create function public.release_lease(lease text, holder uuid)
 returns void language sql security definer set search_path = '' as $$
-  delete from public.leases l where l.lease = release_lease.lease;
+  delete from public.leases l where l.lease = release_lease.lease and l.holder = release_lease.holder;
 $$;
 
 create function public.advance_cursor(contract text, block bigint)
@@ -79,8 +81,8 @@ $$;
 
 create index if not exists swaps_trader_idx on public.swaps (trader);
 
-revoke all on function public.release_lease(text), public.advance_cursor(text, bigint) from public, anon, authenticated;
-grant execute on function public.release_lease(text), public.advance_cursor(text, bigint) to service_role;
+revoke all on function public.try_lease(text, integer, uuid), public.release_lease(text, uuid), public.advance_cursor(text, bigint) from public, anon, authenticated;
+grant execute on function public.try_lease(text, integer, uuid), public.release_lease(text, uuid), public.advance_cursor(text, bigint) to service_role;
 revoke all on all sequences in schema public from anon, authenticated;
 alter default privileges in schema public revoke all on sequences from anon, authenticated;
 alter role anon set statement_timeout = '2s';

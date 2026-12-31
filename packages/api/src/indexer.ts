@@ -1,5 +1,6 @@
 import { type DcaOrder, type PoincareDeployment, dcaAbi, formatLeg, getOrder, inputLeg, outputLeg, requireDca, spentOf, usdcPerWeth } from "@poincaretrade/sdk";
 import type { PublicClient } from "viem";
+import { readAll } from "./poolIndexer.js";
 
 /** One slice fill, as stored in public.dca_fills (amounts in token units). */
 export type DcaFillRow = {
@@ -45,7 +46,7 @@ export type DcaOrderRow = {
   updated_block: number;
 };
 
-export type IndexRun = { fromBlock: bigint; toBlock: bigint; fills: DcaFillRow[]; orders: DcaOrderRow[] };
+export type IndexRun = { fromBlock: bigint; toBlock: bigint; fills: DcaFillRow[]; orders: DcaOrderRow[]; /** The run stopped before the head. */ behind: boolean };
 
 const lower = (a: string) => a.toLowerCase();
 const iso = (unixSec: bigint) => new Date(Number(unixSec) * 1000).toISOString();
@@ -104,7 +105,7 @@ export async function indexDca(opts: {
   const chunk = opts.chunk ?? 1_000n;
   const head = (await publicClient.getBlockNumber()) - (opts.confirmations ?? 0n);
   const fromBlock = opts.fromBlock;
-  if (fromBlock > head) return { fromBlock, toBlock: fromBlock - 1n, fills: [], orders: [] };
+  if (fromBlock > head) return { fromBlock, toBlock: fromBlock - 1n, fills: [], orders: [], behind: false };
   const last = fromBlock + chunk * BigInt(opts.maxChunks ?? 10) - 1n;
   const target = last < head ? last : head;
 
@@ -132,17 +133,10 @@ export async function indexDca(opts: {
     if (!touched.has(id)) touched.set(id, null);
     if (l.eventName === "OrderCreated") touched.set(id, l.blockNumber);
   }
-  const orders = new Map<bigint, DcaOrder>();
-  await Promise.all([...touched.keys()].map(async (id) => {
-    const o = await getOrder(publicClient, deployment, id);
-    if (o) orders.set(id, o);
-  }));
+  const orders = await readAll([...touched.keys()], (id) => getOrder(publicClient, deployment, id));
 
   const sliceLogs = logs.filter((l) => l.eventName === "SliceExecuted");
-  const blockTs = new Map<bigint, bigint>();
-  await Promise.all([...new Set(sliceLogs.map((l) => l.blockNumber))].map(async (b) => {
-    blockTs.set(b, (await publicClient.getBlock({ blockNumber: b })).timestamp);
-  }));
+  const blockTs = await readAll([...new Set(sliceLogs.map((l) => l.blockNumber))], async (b) => (await publicClient.getBlock({ blockNumber: b })).timestamp);
 
   const fills: DcaFillRow[] = [];
   for (const l of sliceLogs) {
@@ -162,7 +156,7 @@ export async function indexDca(opts: {
       price: usdcPerWeth(deployment, o.side === "buy" ? { usdc: a.amountIn, weth: a.amountOut } : { usdc: a.amountOut, weth: a.amountIn }),
       spread_bps: Number(a.spreadBps),
       block_number: Number(l.blockNumber),
-      ts: iso(blockTs.get(l.blockNumber) ?? 0n),
+      ts: iso(blockTs.get(l.blockNumber)!),
       tx_hash: l.transactionHash,
       log_index: l.logIndex,
     });
@@ -172,6 +166,7 @@ export async function indexDca(opts: {
     fromBlock,
     toBlock,
     fills,
-    orders: [...orders.values()].map((o) => orderRow(deployment, o, toBlock, touched.get(o.id) ?? null)),
+    behind: toBlock < head,
+    orders: [...orders.values()].filter((o) => o !== null).map((o) => orderRow(deployment, o, toBlock, touched.get(o.id) ?? null)),
   };
 }

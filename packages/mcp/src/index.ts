@@ -13,14 +13,32 @@
  */
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { assertChain, chainOf, createPoincareClient, safeErrorText, sendTx, WrongChainError } from "@poincaretrade/sdk";
-import { createPublicClient, createWalletClient, http, type Hex, type PublicClient } from "viem";
+import { createPublicClient, createWalletClient, http, parseGwei, type Hex, type PublicClient } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { readConfig } from "./config.js";
 import { createServer, type Signer } from "./server.js";
 
+/** Base and Unichain sit well under 0.1 gwei. */
+const MAX_FEE_PER_GAS = parseGwei("2");
+
 async function main() {
+  if (process.argv.length > 2) throw new Error(`unknown argument ${process.argv[2]}: the network is set with POINCARE_NETWORK, see the README`);
   const { deployment, rpcUrl, privateKey, maxOrderUsdc, maxOrderWeth } = readConfig(process.env);
-  const transport = http(rpcUrl);
+  const direct = http(rpcUrl);
+  // nothing is read, and so nothing is built, until the RPC has shown it serves the right chain
+  const transport: typeof direct = (opts) => {
+    const t = direct(opts);
+    let checked = false;
+    const request: typeof t.request = async (args) => {
+      if (!checked && args.method !== "eth_chainId") {
+        const id = Number(await t.request({ method: "eth_chainId" }));
+        if (id !== deployment.chainId) throw new WrongChainError(deployment.chainId, id);
+        checked = true;
+      }
+      return t.request(args as never);
+    };
+    return { ...t, request };
+  };
   const publicClient = createPublicClient({ chain: chainOf(deployment), transport }) as PublicClient;
   await assertChain(publicClient, deployment).catch((e) => {
     if (e instanceof WrongChainError) throw new Error(`the RPC does not serve ${deployment.name}: ${e.message}`);
@@ -37,7 +55,10 @@ async function main() {
       maxOrderWeth,
       send: async (tx) => {
         await assertChain(publicClient, deployment);
-        return sendTx(wallet, publicClient, tx);
+        // the RPC suggests the fee, so it is capped: a false one cannot drain the key into gas
+        const est = await publicClient.estimateFeesPerGas();
+        const cap = (x: bigint) => (x < MAX_FEE_PER_GAS ? x : MAX_FEE_PER_GAS);
+        return sendTx(wallet, publicClient, tx, { fees: { maxFeePerGas: cap(est.maxFeePerGas), maxPriorityFeePerGas: cap(est.maxPriorityFeePerGas) } });
       },
     };
   }

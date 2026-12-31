@@ -1,5 +1,6 @@
 import { type PoincareDeployment, fromPair, hookAbi, marketPrice, marketTrend, sideToZeroForOne, fromWad } from "@poincaretrade/sdk";
-import { type Address, type Hex, type PublicClient, encodeAbiParameters, formatUnits, keccak256, parseAbi, zeroAddress } from "viem";
+import { type Address, type Hex, type PublicClient, encodeAbiParameters, formatUnits, keccak256, parseAbi, parseAbiItem, parseEventLogs, zeroAddress } from "viem";
+import { entryPoint06Address, entryPoint07Address, entryPoint08Address, entryPoint09Address } from "viem/account-abstraction";
 
 /**
  * The pool's history, read from the hook's own events and nothing else. A caller can ask for no
@@ -19,13 +20,15 @@ export type SampleRow = {
   hook: string; block_number: number; ts: string; price: number; r: number; s_pos: number; s_neg: number;
   d: number; sigma: number; kappa: number; trend: string; fee: number;
 };
-export type PoolRun = { fromBlock: bigint; toBlock: bigint; swaps: SwapRow[]; lpEvents: LpRow[]; samples: SampleRow[] };
+export type PoolRun = { fromBlock: bigint; toBlock: bigint; swaps: SwapRow[]; lpEvents: LpRow[]; samples: SampleRow[]; /** The run stopped before the head. */ behind: boolean };
 
 const events = parseAbi([
   "event HookSwap(bytes32 indexed poolId, address indexed sender, int128 amount0, int128 amount1, uint128 hookLPfeeAmount0, uint128 hookLPfeeAmount1)",
   "event HookModifyLiquidity(bytes32 indexed poolId, address indexed sender, int128 amount0, int128 amount1)",
-  "event Transfer(address indexed from, address indexed to, uint256 value)",
 ]);
+const transfer = parseAbiItem("event Transfer(address indexed from, address indexed to, uint256 value)");
+const userOperation = parseAbi(["event UserOperationEvent(bytes32 indexed userOpHash, address indexed sender, address indexed paymaster, uint256 nonce, bool success, uint256 actualGasCost, uint256 actualGasUsed)"]);
+const ENTRY_POINTS = new Set([entryPoint06Address, entryPoint07Address, entryPoint08Address, entryPoint09Address].map((a) => a.toLowerCase()));
 const detectorSample = hookAbi.find((x) => x.type === "event" && x.name === "DetectorSample")!;
 
 const LOCKED = "0x000000000000000000000000000000000000dead";
@@ -50,14 +53,34 @@ export async function indexPool(opts: {
   chunk?: bigint;
   maxChunks?: number;
   confirmations?: bigint;
+  /** Read at least to this block, however many rows that gives: a run that stops inside its re-read range never advances. */
+  reach?: bigint;
 }): Promise<PoolRun> {
   const { publicClient: client, deployment: dep, poolId, fromBlock } = opts;
   const chunk = opts.chunk ?? 1_000n;
   const head = (await client.getBlockNumber()) - (opts.confirmations ?? 0n);
-  const run: PoolRun = { fromBlock, toBlock: fromBlock - 1n, swaps: [], lpEvents: [], samples: [] };
+  const run: PoolRun = { fromBlock, toBlock: fromBlock - 1n, swaps: [], lpEvents: [], samples: [], behind: false };
+
+  /** Who made the swap at a log index: the sender, or the smart wallet when a bundler sent it. */
+  const traderOf = async (hash: Hex): Promise<(logIndex: number) => string> => {
+    const tx = await client.getTransaction({ hash });
+    const from = tx.from.toLowerCase();
+    if (!tx.to || !ENTRY_POINTS.has(tx.to.toLowerCase())) return () => from;
+    const entryPoint = tx.to.toLowerCase();
+    const { logs } = await client.getTransactionReceipt({ hash });
+    // the entry point closes each operation with its event, so a swap belongs to the next one
+    const ops = parseEventLogs({ abi: userOperation, logs }).filter((l) => l.address.toLowerCase() === entryPoint);
+    return (logIndex) => ops.find((o) => o.logIndex > logIndex)?.args.sender.toLowerCase() ?? from;
+  };
 
   const readPage = async (from: bigint, to: bigint) => {
-    const all = await client.getLogs({ address: dep.hook, events: [...events, detectorSample], fromBlock: from, toBlock: to, strict: true });
+    const range = { address: dep.hook, fromBlock: from, toBlock: to, strict: true } as const;
+    const main = await client.getLogs({ ...range, events: [...events, detectorSample] });
+    // LP-token mints and burns only: anyone can fill a page with plain transfers for almost nothing
+    const shares = main.some((l) => l.eventName === "HookModifyLiquidity")
+      ? await Promise.all([client.getLogs({ ...range, event: transfer, args: { from: zeroAddress } }), client.getLogs({ ...range, event: transfer, args: { to: zeroAddress } })])
+      : [];
+    const all = [...main, ...shares.flat()];
     // a page counts as read only if its last block exists: a node ahead of the chain cannot move the cursor
     await client.getBlock({ blockNumber: to });
     // re-check what the RPC was asked for: only this hook, only this pool, only this range, each log
@@ -73,7 +96,7 @@ export async function indexPool(opts: {
     const samples = logs.filter((l) => l.eventName === "DetectorSample");
     const [times, senders] = await Promise.all([
       readAll([...new Set([...moves, ...samples].map((l) => l.blockNumber))], async (b) => new Date(Number((await client.getBlock({ blockNumber: b })).timestamp) * 1000).toISOString()),
-      readAll([...swapTxs], async (hash) => (await client.getTransaction({ hash })).from.toLowerCase()),
+      readAll([...swapTxs], traderOf),
     ]);
     return { logs, moves, samples, times, senders };
   };
@@ -92,7 +115,8 @@ export async function indexPool(opts: {
   };
   const units = (leg: "usdc" | "weth", v: bigint) => Math.abs(Number(formatUnits(v, dep.decimals[leg])));
 
-  for (let page = 0, from = fromBlock; from <= head && page < (opts.maxChunks ?? 10) && run.swaps.length + run.lpEvents.length + run.samples.length < MAX_ROWS; page++, from += chunk) {
+  const full = () => run.toBlock >= (opts.reach ?? 0n) && run.swaps.length + run.lpEvents.length + run.samples.length >= MAX_ROWS;
+  for (let page = 0, from = fromBlock; from <= head && page < (opts.maxChunks ?? 10) && !full(); page++, from += chunk) {
     const to = from + chunk - 1n < head ? from + chunk - 1n : head;
     // a rate-limited page ends the run; the pages before it are kept, so catching up always advances
     const read = await readPage(from, to).catch((e) => { if (page === 0) throw e; });
@@ -122,8 +146,10 @@ export async function indexPool(opts: {
         .sort((x, y) => Math.abs(x.at - at) - Math.abs(y.at - at))[0];
 
     const firstSample = samples.length ? samples[0].blockNumber : undefined;
-    if (!carry && moves.some((l) => l.eventName === "HookSwap" && (firstSample === undefined || l.blockNumber < firstSample))) {
-      carry = await regimeBefore(from - 1n);
+    const firstSwap = moves.find((l) => l.eventName === "HookSwap")?.blockNumber;
+    if (!carry && firstSwap !== undefined && (firstSample === undefined || firstSwap < firstSample)) {
+      // read next to the swap, not before the page: the page can start before the hook existed
+      carry = await regimeBefore(firstSwap - 1n);
     }
     // the latest sample at or before a block, walked in chain order
     const sampleBlocks = [...atBlock.keys()];
@@ -143,7 +169,7 @@ export async function indexPool(opts: {
         const { kappa, trend } = regimeAt(l.blockNumber);
         const withTrend = kappa > 0 && trend === (buy ? "up" : "down");
         run.swaps.push({
-          ...common, trader: senders.get(l.transactionHash)!, zero_for_one: sideToZeroForOne(dep, buy ? "buy" : "sell"), side: buy ? "buy_weth" : "sell_weth",
+          ...common, trader: senders.get(l.transactionHash)!(l.logIndex), zero_for_one: sideToZeroForOne(dep, buy ? "buy" : "sell"), side: buy ? "buy_weth" : "sell_weth",
           amount_in: buy ? usdc : weth, amount_out: buy ? weth : usdc, price: weth > 0 ? usdc / weth : 0, notional_usdc: usdc,
           kappa, trend, spread_frac: withTrend ? kappa : 0, with_trend: withTrend, lvr_captured_usdc: withTrend ? usdc * kappa : 0,
         });
@@ -160,11 +186,12 @@ export async function indexPool(opts: {
     regimeAt(to); // the page's last sample carries into the next page
     run.toBlock = to;
   }
+  run.behind = run.toBlock < head;
   return run;
 }
 
 /** Read each key once, 20 at a time. */
-async function readAll<K, V>(keys: K[], read: (k: K) => Promise<V>): Promise<Map<K, V>> {
+export async function readAll<K, V>(keys: K[], read: (k: K) => Promise<V>): Promise<Map<K, V>> {
   const out = new Map<K, V>();
   for (let i = 0; i < keys.length; i += 20) {
     await Promise.all(keys.slice(i, i + 20).map(async (k) => out.set(k, await read(k))));

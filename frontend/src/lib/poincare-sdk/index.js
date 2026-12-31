@@ -1089,6 +1089,30 @@ var dcaAbi = [
   },
   {
     "type": "function",
+    "name": "executeSliceMin",
+    "inputs": [
+      {
+        "name": "id",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "minOut",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "amountOut",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
     "name": "getOrder",
     "inputs": [
       {
@@ -1460,7 +1484,7 @@ var dcaAbi = [
     "name": "renounceOwnership",
     "inputs": [],
     "outputs": [],
-    "stateMutability": "nonpayable"
+    "stateMutability": "pure"
   },
   {
     "type": "function",
@@ -2076,7 +2100,8 @@ function baseDeployment(c) {
     deployBlock: c.deployBlock,
     dca: c.dca && getAddress(c.dca),
     dcaDeployBlock: c.dcaDeployBlock,
-    dcaMinSlice: c.dcaMinSlice
+    dcaMinSlice: c.dcaMinSlice,
+    dcaMinOut: true
   };
 }
 var BASE = void 0;
@@ -2131,7 +2156,8 @@ function requireDca(dep) {
 function safeErrorText(e) {
   if (!(e instanceof Error)) return "unknown error";
   const text = "shortMessage" in e && typeof e.shortMessage === "string" ? e.shortMessage : e.message;
-  return text.split("\n")[0].replace(/\b(?:https?|wss?):\/\/\S+/gi, "[url]").replace(/\b[a-z0-9-]+(?:\.[a-z0-9-]+)+\/\S*/gi, "[url]").replace(/\b(Bearer|Basic|apikey|api[_-]?key|token|secret)\b[\s:=]+\S+/gi, "$1 [redacted]").slice(0, 200);
+  if (/\bexecution reverted\b/i.test(text)) return "execution reverted";
+  return text.split("\n")[0].replace(/\b(?:https?|wss?):\/\/\S+/gi, "[url]").replace(/\b[a-z0-9-]+(?:\.[a-z0-9-]+)*(?::\d+)?\/v\d+\/\S*/gi, "[url]").replace(/\b[a-z0-9-]+(?:\.[a-z0-9-]+)+(?::\d+)?\/\S*/gi, "[url]").replace(/\b(Bearer|Basic|apikey|api[_-]?key|key|token|secret)\b["'\s:=]+\S+/gi, "$1 [redacted]").slice(0, 200);
 }
 
 // src/units.ts
@@ -2365,6 +2391,8 @@ async function quoteExactInput(client, dep, side, amountIn) {
 // src/swap.ts
 import { encodeFunctionData, getAddress as getAddress2, isAddress, maxUint256, zeroAddress } from "viem";
 var SWAP_GAS = { approve: 80000n, swap: 3000000n };
+var MAX_SPREAD = 0.05;
+var MAX_FEE = 3e-3;
 var MAX_SWAP_SLIPPAGE_BPS = 1e3;
 var DEFAULT_SWAP_SLIPPAGE_BPS = 50;
 var DEFAULT_SWAP_DEADLINE_SEC = 600;
@@ -2445,7 +2473,7 @@ async function planSwap(client, dep, from, side, amountIn, opts = {}) {
   if (quote.amountOut === 0n) throw new SwapParamError("this amount quotes to zero output; try a larger amount");
   const mid = marketPrice(dep, midWad);
   const worse = side === "buy" ? quote.price / mid - 1 : 1 - quote.price / mid;
-  if (!(mid > 0) || !(worse <= quote.spread + quote.fee + 0.1)) {
+  if (!(mid > 0) || !(worse <= Math.min(quote.spread, MAX_SPREAD) + Math.min(quote.fee, MAX_FEE) + 0.1)) {
     throw new SwapParamError(`the quote (${quote.price.toFixed(2)} USDC per WETH) is more than 10% from the pool's price (${mid.toFixed(2)}): try a smaller amount, or check the RPC`);
   }
   const minOut = minOutFor(quote.amountOut, slippageBps);
@@ -2457,6 +2485,8 @@ async function planSwap(client, dep, from, side, amountIn, opts = {}) {
   if (allowance === maxUint256) {
     warnings.push("This wallet has an UNLIMITED approval to the router for the input token. It is not needed: consider revoking it and approving exact amounts.");
   }
+  const impact = worse - quote.spread - quote.fee;
+  if (impact > 0.01) warnings.push(`This trade is large for the pool: it moves the price against you by ${(impact * 100).toFixed(1)}%. Splitting it up costs less.`);
   if (quote.spread > 0) {
     warnings.push(`This side pays a trend spread of ${(quote.spread * 100).toFixed(2)}% right now. Waiting for the trend to end avoids it.`);
   }
@@ -2793,6 +2823,7 @@ var DCA_STATUS_TEXT = {
 var statusOf = (code) => DCA_STATUS[code] ?? "unknown";
 var MIN_INTERVAL = 60;
 var MAX_SLICES = 1e4;
+var MAX_AHEAD_SEC = 5n * 365n * 86400n;
 var MAX_MIN_PRICE_WAD = (1n << 128n) - 1n;
 var DEFAULT_MAX_SPREAD_BPS = 100;
 var DEFAULT_LIMIT_TOLERANCE_BPS = 1e3;
@@ -2834,6 +2865,7 @@ function minPriceWadToLimit(pool, side, minPriceWad) {
   return fromWad(side === "buy" ? WAD * WAD * unit.weth / (minPriceWad * unit.usdc) : minPriceWad * unit.weth / unit.usdc);
 }
 function buildOrderParams(pool, input, nowSec = Math.floor(Date.now() / 1e3)) {
+  if (input.side !== "buy" && input.side !== "sell") throw new DcaParamError("side", "must be buy or sell");
   const now = BigInt(nowSec);
   const startTime = input.startTime === void 0 ? 0n : BigInt(input.startTime);
   const effectiveStart = startTime === 0n ? now : startTime;
@@ -2875,6 +2907,7 @@ function validateOrderParams(p, nowSec, dca, minSlice) {
   if (p.amountIn < BigInt(p.slices)) throw new DcaParamError("amountIn below slices");
   if (!Number.isInteger(p.interval) || p.interval < MIN_INTERVAL) throw new DcaParamError("interval", `at least ${MIN_INTERVAL}s`);
   if (start < nowSec) throw new DcaParamError("startTime", "in the past");
+  if (start > nowSec + MAX_AHEAD_SEC || p.deadline > nowSec + 2n * MAX_AHEAD_SEC) throw new DcaParamError("startTime", "more than 5 years ahead: dates are in seconds, not milliseconds");
   if (!inBps(p.maxSpreadBps) || !inBps(p.maxSlippageBps)) throw new DcaParamError("bps", "0..10000");
   if (dca && p.recipient.toLowerCase() === dca.toLowerCase()) throw new DcaParamError("recipient");
   const lastPlanned = start + BigInt(p.slices - 1) * BigInt(p.interval);
@@ -3184,7 +3217,8 @@ var simple = (fn, label) => (dep, id) => ({
   gas: DCA_GAS[fn],
   description: `${label} DCA order #${id}`
 });
-var buildExecuteSliceTx = simple("executeSlice", "Fill a slice of");
+var executeSlice = simple("executeSlice", "Fill a slice of");
+var buildExecuteSliceTx = (dep, id, minOut = 0n) => minOut > 0n && dep.dcaMinOut ? { ...executeSlice(dep, id), data: encodeFunctionData3({ abi: dcaAbi, functionName: "executeSliceMin", args: [id, minOut] }) } : executeSlice(dep, id);
 var buildCancelTx = simple("cancel", "Cancel");
 var buildPauseTx = simple("pause", "Pause");
 var buildResumeTx = simple("resume", "Resume");
@@ -3290,7 +3324,12 @@ function createPoincareClient(opts = {}) {
     if (lastBlock === void 0 || r.blockNumber > lastBlock) lastBlock = r.blockNumber;
     return r;
   };
-  const withAutoLimit = async (input) => input.limitPrice !== void 0 || input.referencePrice !== void 0 ? input : withReferencePrice(input, (await readRegime(publicClient, deployment)).price);
+  const livePrice = async () => {
+    const { price } = await readRegime(publicClient, deployment);
+    if (!Number.isFinite(price) || price <= 0) throw new DcaParamError("limitPrice", "the pool price could not be read: try again, or set a limit");
+    return price;
+  };
+  const withAutoLimit = async (input) => input.limitPrice !== void 0 || input.referencePrice !== void 0 ? input : withReferencePrice(input, await livePrice());
   const owner = () => {
     const a = needWallet().account?.address;
     if (!a) throw new Error("the wallet client has no account");

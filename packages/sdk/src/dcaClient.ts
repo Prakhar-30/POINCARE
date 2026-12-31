@@ -165,8 +165,13 @@ const simple = (fn: "executeSlice" | "cancel" | "closeExpired" | "pause" | "resu
   description: `${label} DCA order #${id}`,
 });
 
-/** Fill the current slot's slice. Only a keeper or the order's owner may send it. */
-export const buildExecuteSliceTx = simple("executeSlice", "Fill a slice of");
+const executeSlice = simple("executeSlice", "Fill a slice of");
+/** Fill the current slot's slice. Only a keeper or the order's owner may send it. With `minOut` (the
+ *  `minOut` of a `previewSlice`), the fill reverts if the pool is pushed between that read and it. */
+export const buildExecuteSliceTx = (dep: PoincareDeployment, id: bigint, minOut = 0n): TxRequest =>
+  minOut > 0n && dep.dcaMinOut
+    ? { ...executeSlice(dep, id), data: encodeFunctionData({ abi: dcaAbi, functionName: "executeSliceMin", args: [id, minOut] }) }
+    : executeSlice(dep, id);
 /** Cancel and refund. Only the order's owner may send it. */
 export const buildCancelTx = simple("cancel", "Cancel");
 /** Hold the order. Only the order's owner may send it. */

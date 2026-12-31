@@ -17,6 +17,10 @@ do $$ begin
   if (select count(*) from vault.secrets where name in ('project_url', 'cron_secret')) < 2 then
     raise exception 'store project_url and cron_secret in Vault first (see the top of this file)';
   end if;
+  if exists (select 1 from public.network where name = 'base')
+     and exists (select 1 from vault.decrypted_secrets where name = 'project_url' and decrypted_secret like '%gogjpdgluflntcgsarhn%') then
+    raise exception 'project_url is the testnet project, but this is the Base database';
+  end if;
 end $$;
 
 create schema if not exists private;

@@ -33,7 +33,7 @@ const MID = 434_000_000_000_000n; // ~1/2304 WETH per USDC
 const BIG: FakeOrder = { zeroForOne: true, scheduleBudget: 1000n * W, slices: 10 }; // 100 USDC slices
 
 function fakeChain(statusById: Record<string, number>, opts: FakeOpts = {}) {
-  const sent: { fn: string; id: bigint; gas: bigint; maxFeePerGas?: bigint; maxPriorityFeePerGas?: bigint }[] = [];
+  const sent: { fn: string; id: bigint; minOut?: bigint; gas: bigint; maxFeePerGas?: bigint; maxPriorityFeePerGas?: bigint }[] = [];
   const simulated: string[] = [];
   const ids = Object.keys(statusById).map(BigInt);
   const publicClient = {
@@ -77,7 +77,7 @@ function fakeChain(statusById: Record<string, number>, opts: FakeOpts = {}) {
     chain: { id: opts.chainId ?? 1301 },
     sendTransaction: async ({ data, gas, maxFeePerGas, maxPriorityFeePerGas }: { data: Hex; gas: bigint; maxFeePerGas?: bigint; maxPriorityFeePerGas?: bigint }) => {
       const d = decodeFunctionData({ abi: dcaAbi, data });
-      sent.push({ fn: d.functionName, id: (d.args as [bigint])[0], gas, maxFeePerGas, maxPriorityFeePerGas });
+      sent.push({ fn: d.functionName, id: (d.args as [bigint])[0], minOut: (d.args as readonly bigint[])[1], gas, maxFeePerGas, maxPriorityFeePerGas });
       return `0x${sent.length.toString(16).padStart(64, "0")}` as Hex;
     },
   } as unknown as WalletClient;
@@ -95,6 +95,12 @@ describe("runKeeper", () => {
     expect(run.held).toEqual({ "spread-too-high": 1, "trend-against": 1, paused: 1 }); // a paused order is never sent
     expect(run.checked).toBe(6);
     expect(run.errors).toEqual([]);
+  });
+
+  it("sends the least it read before the price guard passed, where the contract takes one", async () => {
+    const c = fakeChain({ "1": 0 });
+    await runKeeper({ ...c, deployment: { ...dep, dcaMinOut: true } });
+    expect(c.sent.map((s) => [s.fn, s.id, s.minOut])).toEqual([["executeSliceMin", 1n, W]]);
   });
 
   it("caps transactions per pass and defers the rest", async () => {

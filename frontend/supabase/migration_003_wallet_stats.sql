@@ -7,6 +7,10 @@
 -- `v_wallet_totals` aggregates the numbers the dashboard shows.
 -- ============================================================================
 
+do $$ begin
+  if to_regclass('public.network') is not null then raise exception 'this database is past migration 003: running it again would remove later protections'; end if;
+end $$;
+
 alter table public.wallets add column if not exists visit_count integer not null default 1;
 
 create or replace function public.touch_wallet(addr text)

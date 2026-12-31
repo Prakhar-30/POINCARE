@@ -12,8 +12,11 @@ import { json } from "./json.js";
 
 /** Serve a note this long before writing a new one. */
 const FRESH_MS = 10 * 60_000;
-/** Model runs allowed per ten minutes (retries after a failure) and per day. */
-const PER_WINDOW = 3, PER_DAY = 200;
+/** Notes attempted per ten minutes and per day. One attempt a window cannot use up the day, however
+ *  long the models are down or unusable; the last note is served meanwhile. */
+const PER_WINDOW = 1, PER_DAY = 200;
+/** Each model's time to answer; after that the next one is asked. */
+const MODEL_TIMEOUT_MS = 15_000;
 /** Gemini counts its own thinking against this, so it sits well above what the report needs. */
 const MAX_OUTPUT_TOKENS = 3_000;
 /** Statuses where another model may still answer; a rejected key fails on all of them. */
@@ -100,18 +103,20 @@ export async function reportFacts(db: Db, poincare: PoincareClient) {
   };
 }
 
-/** A note every visitor sees: plain prose, 2-4 paragraphs, with figures, no links or markup. */
+/** What a note may never contain: links, markup, addresses, promises, a refusal, or hidden characters. "<1%" is prose. */
+const UNUSABLE = /https?:|www\.|<(?!\s?\d)|[>\[\]`*#]|\b[a-z0-9-]+\.[a-z]{2,}\b|\b0x[0-9a-f]{4,}|\bguarantee|\brisk[- ]free|\bsend (?:your )?(?:funds|tokens|eth|usdc)\b|\bI(?:'m|’m| am) (?:sorry|unable)|\bI can(?:not|'t|’t)\b|\S{40}|[^\P{C}\n]/iu;
+
+/** A note every visitor sees: plain prose, 2-4 paragraphs. */
 export function usableNote(text: string): boolean {
   const paras = text.split(/\n{2,}/);
   return text.length >= 200 && text.length <= 4_000 && paras.length >= 2 && paras.length <= 4
-    && !/https?:|www\.|[<>\[\]`*#]|\b[a-z0-9-]+\.(?:com|xyz|io|org|net|app|finance)\b/i.test(text);
+    && !UNUSABLE.test(text);
 }
 
-async function generate(opts: { apiKey: string; models: string[]; fetchFn: typeof fetch; budget: () => Promise<boolean> }, prompt: string): Promise<{ text: string; model: string }> {
+async function generate(opts: { apiKey: string; models: string[]; fetchFn: typeof fetch }, prompt: string): Promise<{ text: string; model: string }> {
   let status = 0;
   for (const model of opts.models) {
-    if (!(await opts.budget())) break;
-    const res = await opts.fetchFn(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+    const res: Response | null = await opts.fetchFn(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
       method: "POST",
       headers: { "Content-Type": "application/json", "x-goog-api-key": opts.apiKey },
       body: JSON.stringify({
@@ -119,8 +124,9 @@ async function generate(opts: { apiKey: string; models: string[]; fetchFn: typeo
         contents: [{ role: "user", parts: [{ text: prompt }] }],
         generationConfig: { temperature: 0.4, maxOutputTokens: MAX_OUTPUT_TOKENS },
       }),
-      signal: AbortSignal.timeout(30_000),
-    });
+      signal: AbortSignal.timeout(MODEL_TIMEOUT_MS),
+    }).catch(() => null);
+    if (!res) continue; // too slow, or unreachable
     status = res.status;
     if (!res.ok) {
       await res.body?.cancel();
@@ -128,7 +134,7 @@ async function generate(opts: { apiKey: string; models: string[]; fetchFn: typeo
       break;
     }
     const candidate = (await res.json().catch(() => null))?.candidates?.[0];
-    const text = (candidate?.content?.parts ?? []).map((p: { text?: string }) => p?.text ?? "").join("").trim();
+    const text = (candidate?.content?.parts ?? []).map((p: { text?: string }) => p?.text ?? "").join("").replace(/\r\n/g, "\n").trim();
     // a cut-off answer must never be stored: it would be served to everyone until the next one
     if (candidate?.finishReason === "STOP" && usableNote(text)) return { text, model };
   }
@@ -153,15 +159,17 @@ export function createReport(opts: { db: Db; poincare: PoincareClient; apiKey?: 
       // one writer at a time: callers that find the note stale while it is being written share the last one
       if (!(await db.rpc<boolean>("try_lease", { lease: `report:${hook}`, seconds: 95 }))) return last ? answer(last, true) : json({ error: "cooling down" }, 429);
       const slot = await db.rpc<boolean>("take_slot", { slot: `report:${hook}`, max_uses: PER_WINDOW, window_sec: FRESH_MS / 1000 });
-      if (!slot) return last ? answer(last, true) : json({ error: "cooling down" }, 429);
+      if (!slot || !(await db.rpc<boolean>("take_slot", { slot: "report:day", max_uses: PER_DAY, window_sec: 86_400 }))) return last ? answer(last, true) : json({ error: "cooling down" }, 429);
 
       const facts = await reportFacts(db, poincare);
-      const out = await generate({ apiKey: opts.apiKey, models: opts.models ?? DEFAULT_MODELS.split(","), fetchFn: opts.fetchFn ?? fetch, budget: () => db.rpc<boolean>("take_slot", { slot: "report:day", max_uses: PER_DAY, window_sec: 86_400 }) }, `${TASK}\n\nData:\n${JSON.stringify(facts, null, 1)}`);
+      const out = await generate({ apiKey: opts.apiKey, models: opts.models ?? DEFAULT_MODELS.split(","), fetchFn: opts.fetchFn ?? fetch }, `${TASK}\n\nData:\n${JSON.stringify(facts, null, 1)}`);
       const note: Note = { body: out.text, model: out.model, created_at: new Date(now()).toISOString() };
       await db.upsert("ai_notes", [{ hook, kind: "report", cache_key: note.created_at, ...note }], "hook,kind,cache_key");
       return answer(note, false);
     } catch (e) {
-      console.error("report:", opts.apiKey ? safeErrorText(e).replaceAll(opts.apiKey, "[key]") : safeErrorText(e));
+      // the key goes before the text is shortened, so a cut can never leave half of it
+      if (e instanceof Error && opts.apiKey) e = new Error(e.message.replaceAll(opts.apiKey, "[key]"));
+      console.error("report:", safeErrorText(e));
       return last ? answer(last, true) : json({ error: "report unavailable" }, 502);
     }
   };

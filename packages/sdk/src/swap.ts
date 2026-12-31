@@ -12,6 +12,9 @@ import { BPS } from "./units.js";
 /** Explicit gas limits: testnet eth_estimateGas mis-simulates calls that run through the hook. */
 export const SWAP_GAS = { approve: 80_000n, swap: 3_000_000n } as const;
 
+/** The most the pool can charge a side, whatever a quote claims. */
+const MAX_SPREAD = 0.05, MAX_FEE = 0.003;
+
 /** Slippage above this is refused: past 10% a "swap" is more likely a mistake than a trade. */
 export const MAX_SWAP_SLIPPAGE_BPS = 1_000;
 export const DEFAULT_SWAP_SLIPPAGE_BPS = 50;
@@ -162,7 +165,8 @@ export async function planSwap(
   // and 10% of price impact, the trade is too large for the pool or the RPC is answering wrongly
   const mid = marketPrice(dep, midWad as bigint);
   const worse = side === "buy" ? quote.price / mid - 1 : 1 - quote.price / mid;
-  if (!(mid > 0) || !(worse <= quote.spread + quote.fee + 0.1)) {
+  // the quote states its own spread and fee, so neither may explain more than the contract can charge
+  if (!(mid > 0) || !(worse <= Math.min(quote.spread, MAX_SPREAD) + Math.min(quote.fee, MAX_FEE) + 0.1)) {
     throw new SwapParamError(`the quote (${quote.price.toFixed(2)} USDC per WETH) is more than 10% from the pool's price (${mid.toFixed(2)}): try a smaller amount, or check the RPC`);
   }
   const minOut = minOutFor(quote.amountOut, slippageBps);
@@ -176,6 +180,8 @@ export async function planSwap(
   if (allowance === maxUint256) {
     warnings.push("This wallet has an UNLIMITED approval to the router for the input token. It is not needed: consider revoking it and approving exact amounts.");
   }
+  const impact = worse - quote.spread - quote.fee;
+  if (impact > 0.01) warnings.push(`This trade is large for the pool: it moves the price against you by ${(impact * 100).toFixed(1)}%. Splitting it up costs less.`);
   if (quote.spread > 0) {
     warnings.push(`This side pays a trend spread of ${(quote.spread * 100).toFixed(2)}% right now. Waiting for the trend to end avoids it.`);
   }

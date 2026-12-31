@@ -21,8 +21,8 @@ Set them in the dashboard under Edge Functions, Secrets. None of them ever goes 
 | Name | | Meaning |
 |---|---|---|
 | `POINCARE_NETWORK` | required | `base` or `unichain-sepolia` |
-| `POINCARE_RPC_URL` | recommended | Server-side RPC key for that network, separate from the site's |
-| `CRON_SECRET` | required | At least 24 characters (`openssl rand -hex 32`). The same value goes in Vault for `cron.sql` |
+| `POINCARE_RPC_URL` | required on Base | Server-side RPC key for that network, separate from the site's |
+| `CRON_SECRET` | required | At least 32 characters (`openssl rand -hex 32`). The same value goes in Vault for `cron.sql` |
 | `KEEPER_PRIVATE_KEY` | for plans | The keeper wallet, one per network. It holds gas only and cannot touch plan funds |
 | `KEEPER_MAX_GWEI`, `KEEPER_MAX_TX` | optional | Fee cap per transaction, and sends per run (at most 50) |
 | `POINCARE_DCA_ADDRESS` | optional | Overrides the address built into the SDK |

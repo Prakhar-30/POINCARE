@@ -138,6 +138,27 @@ describe("routing", () => {
 });
 
 describe("abuse", () => {
+  const from = (h: typeof handle, ip: string, path = "/quote?side=buy&amount=1") => h(new Request(`${BASE}${path}`, { headers: { "cf-connecting-ip": ip } }));
+
+  it("counts a whole IPv6 /64 as one caller, and a flood never locks others out of the basics", async () => {
+    const h = createApiHandler({ poincare, now: () => NOW, requestsPerMinute: 2 }); // ceiling: 50
+    expect((await from(h, "2001:db8:0:1::a")).status).toBe(200);
+    expect((await from(h, "2001:DB8::1:0:0:0:b")).status).toBe(200);
+    expect((await from(h, "2001:db8:0:1:ffff::c")).status).toBe(429);
+    expect((await from(h, "2001:db8:0:2::a")).status).toBe(200);
+    for (let i = 0; i < 100; i++) await from(h, `10.0.0.${i}`, "/nope"); // costs the ceiling nothing
+    expect((await from(h, "10.0.1.1")).status).toBe(200);
+    for (let i = 0; i < 100; i++) await from(h, `10.0.2.${i}`);
+    expect((await from(h, "10.0.1.2")).status).toBe(429);
+    expect((await from(h, "10.0.1.2", "/health")).status).toBe(200);
+  });
+
+  it("refuses a very long path at once", async () => {
+    const t = performance.now();
+    expect((await get("/".repeat(16_000) + "x")).status).toBe(414);
+    expect(performance.now() - t).toBeLessThan(20);
+  });
+
   const LEAK = "https://base-mainnet.g.alchemy.com/v2/SECRET-KEY";
   const broken = new Proxy({}, { get: () => () => Promise.reject(new Error(`HTTP request failed. URL: ${LEAK}`)) });
   const failing = createApiHandler({

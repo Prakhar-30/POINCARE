@@ -1,12 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { type PublicClient, zeroAddress } from "viem";
+import { type PublicClient, encodeAbiParameters, encodeEventTopics, parseAbi, zeroAddress } from "viem";
+import { entryPoint07Address } from "viem/account-abstraction";
 import { UNICHAIN_SEPOLIA } from "@poincaretrade/sdk";
 import { BASE_SHAPED } from "../../sdk/test/fixtures.js";
 import { indexPool, poolIdOf } from "../src/poolIndexer.js";
 
 const W = 10n ** 18n;
 const POOL = poolIdOf(UNICHAIN_SEPOLIA, { fee: 0x800000, tickSpacing: 60 });
-const USER = "0x00000000000000000000000000000000000000A1", ROUTER = "0x00000000000000000000000000000000000000B2";
+const USER = "0x00000000000000000000000000000000000000A1", ROUTER = "0x00000000000000000000000000000000000000b2";
 const tx = (n: number) => `0x${n.toString(16).padStart(64, "0")}` as const;
 
 type Log = Record<string, any>;
@@ -65,7 +66,7 @@ describe("indexPool", () => {
   it("reads the regime in force before the page when a swap comes before any sample", async () => {
     const c = client([{ ...swap(1, 100n * W, -W / 20n), blockNumber: 40n }], 100n, { kappa: W / 50n, trend: 2 }); // 2 reads as "up" on this deployment
     const r = await indexPool({ publicClient: c.client, deployment: UNICHAIN_SEPOLIA, poolId: POOL, fromBlock: 10n });
-    expect(c.reads).toEqual([["kappa", 9n], ["trend", 9n]]);
+    expect(c.reads).toEqual([["kappa", 39n], ["trend", 39n]]); // the block before the swap: the page may start before the hook existed
     expect(r.swaps[0]).toMatchObject({ kappa: 0.02, trend: "up", with_trend: true });
   });
 
@@ -90,6 +91,33 @@ describe("indexPool", () => {
     expect(r.lpEvents.map((e) => [e.kind, e.wallet, e.shares, e.amount0, e.amount1, e.value_usdc])).toEqual([
       ["add", USER.toLowerCase(), 44, 2000, 1, 4000], ["remove", USER.toLowerCase(), 22, 1000, 0.5, 2000],
     ]);
+  });
+
+  it("credits a smart wallet's swap to the wallet, not the bundler that sent it", async () => {
+    const op = (logIndex: number, sender: string, address: string = entryPoint07Address) => ({
+      address, logIndex, data: encodeAbiParameters([{ type: "uint256" }, { type: "bool" }, { type: "uint256" }, { type: "uint256" }], [0n, true, 0n, 0n]),
+      topics: encodeEventTopics({ abi: parseAbi(["event UserOperationEvent(bytes32 indexed userOpHash, address indexed sender, address indexed paymaster, uint256 nonce, bool success, uint256 actualGasCost, uint256 actualGasUsed)"]), args: { userOpHash: tx(1), sender: sender as `0x${string}`, paymaster: zeroAddress } }),
+    });
+    const go = async (to: string) => (await indexPool({ deployment: UNICHAIN_SEPOLIA, poolId: POOL, fromBlock: 1n, publicClient: {
+      ...client([swap(3, 100n * W, -W / 20n), swap(7, 100n * W, -W / 20n)]).client,
+      getTransaction: async () => ({ from: USER, to }), getTransactionReceipt: async () => ({ logs: [op(4, ROUTER, ROUTER), op(5, "0x00000000000000000000000000000000000000c1"), op(9, "0x00000000000000000000000000000000000000c2")] }),
+    } as unknown as PublicClient })).swaps.map((s) => s.trader.slice(-2));
+    expect(await go(entryPoint07Address)).toEqual(["c1", "c2"]);
+    expect(await go(ROUTER)).toEqual(["a1", "a1"]); // a contract that only pretends to be an entry point
+  });
+
+  it("never asks for plain LP-token transfers, which anyone can spam", async () => {
+    const asked: any[] = [];
+    const c = client([swap(3, W, -W)]).client;
+    await indexPool({ deployment: UNICHAIN_SEPOLIA, poolId: POOL, fromBlock: 1n, publicClient: { ...c, getLogs: async (q: any) => { asked.push(...(q.events ?? [q.event]).map((e: any) => e.name)); return c.getLogs(q); } } as unknown as PublicClient });
+    expect(asked).toEqual(["HookSwap", "HookModifyLiquidity", "DetectorSample"]);
+  });
+
+  it("reads past its own cursor however many rows that takes", async () => {
+    const c = { ...client([], 50_000n).client, getLogs: async ({ fromBlock }: { fromBlock: bigint }) => Array.from({ length: 500 }, (_, i) => swap(i, W, -W, { blockNumber: fromBlock })) } as unknown as PublicClient;
+    const go = (reach?: bigint) => indexPool({ publicClient: c, deployment: UNICHAIN_SEPOLIA, poolId: POOL, fromBlock: 0n, chunk: 100n, reach });
+    expect(await go()).toMatchObject({ toBlock: 99n, behind: true });
+    expect((await go(250n)).toBlock).toBe(299n);
   });
 
   it("reads Base's order and decimals (WETH is currency0, USDC has 6)", async () => {

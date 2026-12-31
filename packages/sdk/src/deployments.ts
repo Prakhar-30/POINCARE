@@ -38,6 +38,8 @@ export type PoincareDeployment = {
    * `minSlice0` / `minSlice1`). Undefined for a contract without minimums.
    */
   dcaMinSlice?: { usdc: bigint; weth: bigint };
+  /** The DCA contract has `executeSliceMin` (every deployment after the testnet one). */
+  dcaMinOut?: boolean;
 };
 
 /** The contracts script/DeployPoincareBase.s.sol deploys, from deployments/base*.json. */
@@ -75,6 +77,7 @@ export function baseDeployment(c: BaseContracts): PoincareDeployment {
     dca: c.dca && getAddress(c.dca),
     dcaDeployBlock: c.dcaDeployBlock,
     dcaMinSlice: c.dcaMinSlice,
+    dcaMinOut: true,
   };
 }
 

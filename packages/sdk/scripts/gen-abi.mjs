@@ -24,10 +24,18 @@ const HOOK_READS = new Set([
   "paused", "protocolRevenue", "protocolSpreadShareBps", "protocolFeeShareBps",
 ]);
 
+// The detector snapshot only ever grows at its end. Reading up to `mid`, which every deployed hook
+// returns, decodes old and new hooks alike; the longer struct would fail on the older ones.
+const sharedSnap = (x) => {
+  if (x.name !== "previewDetector") return x;
+  const [s] = x.outputs, end = s.components.findIndex((c) => c.name === "mid") + 1;
+  return { ...x, outputs: [{ ...s, components: s.components.slice(0, end) }] };
+};
+
 const files = {
   "hook.ts": ["hookAbi", abiOf("PoincareHook.sol", "PoincareHook").filter(
     (x) => (x.type === "function" && HOOK_READS.has(x.name)) || (x.type === "event" && x.name === "DetectorSample"),
-  )],
+  ).map(sharedSnap)],
   "lens.ts": ["lensAbi", abiOf("PoincareLens.sol", "PoincareLens").filter((x) => x.type === "function")],
   "dca.ts": ["dcaAbi", abiOf("PoincareDCA.sol", "PoincareDCA").filter((x) => ["function", "event", "error"].includes(x.type))],
 };

@@ -142,6 +142,10 @@ export function createServer(opts: ServerOptions): McpServer {
   /** Every answer names its network, so a testnet price is never passed on as a mainnet one. */
   const ok = (data: Record<string, unknown>) => result({ network: dep.name, chainId: dep.chainId, ...data });
   registerPrompts(server);
+  // an argument no tool knows (a misspelt "limit") is refused, never dropped in silence
+  const registerTool = server.registerTool.bind(server) as (name: string, config: { inputSchema?: z.ZodRawShape }, run: never) => unknown;
+  server.registerTool = ((name: string, config: { inputSchema?: z.ZodRawShape }, handler: never) =>
+    registerTool(name, { ...config, inputSchema: z.strictObject(config.inputSchema ?? {}) as never }, handler)) as typeof server.registerTool;
 
   type RunResult =
     | { sent: false; transactions: TxRequest[]; note: string }
@@ -157,19 +161,21 @@ export function createServer(opts: ServerOptions): McpServer {
 
   /**
    * Sending an order from the user's key takes two identical calls: the first returns a one-use
-   * code with what would happen, the second repeats it with the code. A changed argument, or a
+   * code with what would happen, the second repeats it with the code and gets back the very
+   * transactions that were previewed, whatever the price has done since. A changed argument, or a
    * single call slipped in by text the agent read, sends nothing.
    */
-  const pending = new Map<string, { args: string; expires: number }>();
-  const confirmed = (tool: string, { confirm, ...args }: { confirm?: string } & Record<string, unknown>): { confirmCode: string } | null => {
+  const pending = new Map<string, { args: string; expires: number; txs: TxRequest[] }>();
+  const confirmed = async (tool: string, { confirm, ...args }: { confirm?: string } & Record<string, unknown>, build: () => Promise<TxRequest[]>): Promise<{ confirmCode?: string; txs: TxRequest[] }> => {
     const key = JSON.stringify([tool, Object.entries(args).filter(([, v]) => v !== undefined).sort(([a], [b]) => (a < b ? -1 : 1))]);
     const hit = confirm === undefined ? undefined : pending.get(confirm);
     if (hit) pending.delete(confirm!);
-    if (hit && hit.args === key && hit.expires >= now()) return null;
+    if (hit && hit.args === key && hit.expires >= now()) return { txs: hit.txs };
     if (confirm !== undefined) throw new Error("this confirmCode is unknown, used, expired, or belongs to different arguments: preview again without it");
-    const code = crypto.randomUUID().slice(0, 8);
-    pending.set(code, { args: key, expires: now() + CONFIRM_TTL_SEC });
-    return { confirmCode: code };
+    const txs = await build();
+    const confirmCode = crypto.randomUUID().slice(0, 8);
+    pending.set(confirmCode, { args: key, expires: now() + CONFIRM_TTL_SEC, txs });
+    return { confirmCode, txs };
   };
 
   /** What an order sent from the configured key may never do, whoever asks. */
@@ -496,15 +502,20 @@ export function createServer(opts: ServerOptions): McpServer {
         const order = args as unknown as OrderArgs;
         const warnings = orderWarnings(from, order);
         if (args.send) await checkSendable({ ...order, budget: order.amount });
-        const txs = await poincare.dca.build.create(from, toInput(order));
-        const preview = args.send ? confirmed("dca_create_order", args) : null;
-        if (preview) return ok({ sent: false, owner: from, ...preview, warnings, transactions: txs, note: "Nothing was sent. Show this to the user; on their yes, repeat the call with confirm set to confirmCode." });
+        let limitPrice: number | null | undefined; // the limit these transactions carry, the automatic one included
+        const build = async () => {
+          const input = order.limitPrice === undefined ? withReferencePrice(toInput(order), (await poincare.regime()).price) : toInput(order);
+          limitPrice = minPriceWadToLimit(dep, order.side, buildOrderParams(dep, input, now()).minPriceWad);
+          return poincare.dca.build.create(from, input);
+        };
+        const { txs, confirmCode } = args.send ? await confirmed("dca_create_order", args, build) : { txs: await build(), confirmCode: undefined };
+        if (confirmCode) return ok({ sent: false, owner: from, confirmCode, limitPrice, warnings, transactions: txs, note: "Nothing was sent. Show this to the user, the limit price (USDC per WETH) included; on their yes, repeat the call with confirm set to confirmCode. Exactly these transactions are then sent." });
         const res = await run(txs, args.send);
         if (res.sent) {
           const id = orderIdFromReceipt(poincare.deployment, res.receipts[res.receipts.length - 1]);
           return ok({ sent: true, orderId: id, transactions: res.transactions });
         }
-        return ok({ owner: from, recipient: args.recipient ?? from, warnings, ...res });
+        return ok({ owner: from, recipient: args.recipient ?? from, limitPrice, warnings, ...res });
       } catch (e) {
         return fail(e);
       }
@@ -689,7 +700,7 @@ export function createServer(opts: ServerOptions): McpServer {
         const id = BigInt(a.id);
         const o = await ownedOpen(id, Boolean(a.send));
         if (a.send) await checkSendable({ side: o.side, budget: o.remaining, ...a });
-        const tx = await poincare.dca.build.edit(id, {
+        const build = async () => [await poincare.dca.build.edit(id, {
           slices: a.slices,
           interval: a.intervalSec,
           duration: a.durationSec,
@@ -699,10 +710,10 @@ export function createServer(opts: ServerOptions): McpServer {
           catchUp: a.catchUp,
           maxSlippageBps: a.maxSlippageBps,
           limitPrice: a.limitPrice === "none" ? null : a.limitPrice,
-        });
-        const preview = a.send ? confirmed("dca_edit_order", a) : null;
-        if (preview) return ok({ orderId: id, sent: false, ...preview, transactions: [tx], note: "Nothing was sent. Show this to the user; on their yes, repeat the call with confirm set to confirmCode." });
-        const res = await run([tx], a.send);
+        })];
+        const { txs, confirmCode } = a.send ? await confirmed("dca_edit_order", a, build) : { txs: await build(), confirmCode: undefined };
+        if (confirmCode) return ok({ orderId: id, sent: false, confirmCode, transactions: txs, note: "Nothing was sent. Show this to the user; on their yes, repeat the call with confirm set to confirmCode." });
+        const res = await run(txs, a.send);
         return ok({ orderId: id, sent: res.sent, transactions: res.transactions, ...(res.sent ? {} : { note: res.note }) });
       } catch (e) {
         return fail(e);

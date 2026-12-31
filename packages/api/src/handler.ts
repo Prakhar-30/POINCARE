@@ -36,6 +36,10 @@ const MAX_BODY_BYTES = 8_192;
 const MAX_ORDER_BPS = 1_000;
 /** Orders returned for one address, newest last. */
 const MAX_ORDERS = 100;
+/** Detector samples returned by /regime/history, newest last. */
+const MAX_SAMPLES = 1_000;
+/** Routes answered from a cache with a fixed number of entries: they cannot multiply RPC spend. */
+const CACHED_ROUTE = /^\/(?:health|regime(?:\/history)?)?$/;
 
 /**
  * The Poincaré HTTP API. Stateless: every answer is read from the chain at request time, and
@@ -88,7 +92,7 @@ export function createApiHandler(opts: { poincare: PoincareClient; now?: () => n
         const head = await poincare.publicClient.getBlockNumber();
         const from = head > BigInt(blocks) ? head - BigInt(blocks) : 0n;
         const samples = await poincare.history(from, head);
-        return { fromBlock: from, toBlock: head, sampleCount: samples.length, onsets: trendOnsets(samples), samples };
+        return { fromBlock: from, toBlock: head, sampleCount: samples.length, onsets: trendOnsets(samples), samples: samples.slice(-MAX_SAMPLES) };
       });
     }],
     ["GET", /^\/quote$/, async (_m, url) => {
@@ -123,12 +127,14 @@ export function createApiHandler(opts: { poincare: PoincareClient; now?: () => n
     ["GET", /^\/dca\/orders$/, async (_m, url) => {
       const owner = addressParam(url.searchParams.get("owner"), "owner");
       const limit = intParam(url, "limit", 20, 1, MAX_ORDERS);
-      // up to 2 + 2 x limit reads: shared for a few seconds per owner and page size
-      return cached(`orders:${owner.toLowerCase()}:${limit}`, 5_000, async () => {
-        const [count, orders] = await Promise.all([poincare.dca.orderCountOf(owner), poincare.dca.ordersOf(owner, limit)]);
+      // up to 2 + 2 x page reads, shared for a few seconds per owner: two page sizes serve every limit
+      const page = limit <= 20 ? 20 : MAX_ORDERS;
+      const r = await cached(`orders:${owner.toLowerCase()}:${page}`, 5_000, async () => {
+        const [count, orders] = await Promise.all([poincare.dca.orderCountOf(owner), poincare.dca.ordersOf(owner, page)]);
         const views = await Promise.all(orders.map(async (o) => ({ ...view(poincare.deployment, o), nextFill: (await poincare.dca.preview(o.id)).status })));
         return { owner, count, orders: views };
       });
+      return { ...r, orders: r.orders.slice(-limit) };
     }],
     ["GET", /^\/dca\/orders\/(\d{1,20})$/, async (m) => {
       const id = BigInt(m[1]);
@@ -212,11 +218,15 @@ export function createApiHandler(opts: { poincare: PoincareClient; now?: () => n
 
   return async function handle(req: Request): Promise<Response> {
     if (req.method === "OPTIONS") return new Response("ok", { headers: { ...corsOnly() } });
-    if (!allowed(clientIp(req)) || !overall("all")) return json({ error: "too many requests, slow down" }, 429, { "Retry-After": "60" });
+    const tooMany = () => json({ error: "too many requests, slow down" }, 429, { "Retry-After": "60" });
+    if (!allowed(clientIp(req))) return tooMany();
     const url = new URL(req.url);
     // Supabase serves the function at /functions/v1/<name>/...; route on what follows the name.
     const at = url.pathname.indexOf(base);
-    const path = (at >= 0 ? url.pathname.slice(at + base.length) : url.pathname).replace(/\/+$/, "") || "/";
+    let path = at >= 0 ? url.pathname.slice(at + base.length) : url.pathname;
+    if (path.length > 200) return json({ error: "path too long" }, 414);
+    while (path.endsWith("/")) path = path.slice(0, -1);
+    path ||= "/";
     let body: unknown;
     if (req.method === "POST") {
       try {
@@ -230,6 +240,7 @@ export function createApiHandler(opts: { poincare: PoincareClient; now?: () => n
       const m = path.match(pattern);
       if (!m) continue;
       if (req.method !== method) return json({ error: `${req.method} not allowed here` }, 405);
+      if (!CACHED_ROUTE.test(path) && !overall("all")) return tooMany();
       try {
         return json(await run(m, url, body));
       } catch (e) {

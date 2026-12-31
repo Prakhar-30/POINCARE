@@ -46,6 +46,7 @@ export const statusOf = (code: number): DcaStatus => DCA_STATUS[code] ?? "unknow
 
 export const MIN_INTERVAL = 60;
 export const MAX_SLICES = 10_000;
+const MAX_AHEAD_SEC = 5n * 365n * 86_400n;
 /** PoincareDCA v2 caps minPriceWad at 2^128 - 1 (larger values could overflow the limit check). */
 export const MAX_MIN_PRICE_WAD = (1n << 128n) - 1n;
 
@@ -203,6 +204,7 @@ export function minPriceWadToLimit(pool: PoolTokens, side: Side, minPriceWad: bi
 
 /** Build PoincareDCA.OrderParams from a human description, validated like the contract. */
 export function buildOrderParams(pool: PoolTokens, input: DcaOrderInput, nowSec: number | bigint = Math.floor(Date.now() / 1000)): DcaOrderParams {
+  if (input.side !== "buy" && input.side !== "sell") throw new DcaParamError("side", "must be buy or sell");
   const now = BigInt(nowSec);
   const startTime = input.startTime === undefined ? 0n : BigInt(input.startTime);
   const effectiveStart = startTime === 0n ? now : startTime;
@@ -263,6 +265,8 @@ export function validateOrderParams(p: DcaOrderParams, nowSec: bigint, dca?: Add
   if (p.amountIn < BigInt(p.slices)) throw new DcaParamError("amountIn below slices");
   if (!Number.isInteger(p.interval) || p.interval < MIN_INTERVAL) throw new DcaParamError("interval", `at least ${MIN_INTERVAL}s`);
   if (start < nowSec) throw new DcaParamError("startTime", "in the past");
+  // the contract allows any date; one this far out is milliseconds passed as seconds, and would lock the budget until cancelled
+  if (start > nowSec + MAX_AHEAD_SEC || p.deadline > nowSec + 2n * MAX_AHEAD_SEC) throw new DcaParamError("startTime", "more than 5 years ahead: dates are in seconds, not milliseconds");
   if (!inBps(p.maxSpreadBps) || !inBps(p.maxSlippageBps)) throw new DcaParamError("bps", "0..10000");
   if (dca && p.recipient.toLowerCase() === dca.toLowerCase()) throw new DcaParamError("recipient");
   const lastPlanned = start + BigInt(p.slices - 1) * BigInt(p.interval);

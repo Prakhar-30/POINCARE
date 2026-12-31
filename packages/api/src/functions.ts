@@ -1,7 +1,9 @@
-import { assertChain, createPoincareClient, readPoolKey, safeErrorText } from "@poincaretrade/sdk";
+import { DCA_GAS, assertChain, createPoincareClient, readPoolKey, safeErrorText } from "@poincaretrade/sdk";
+import { parseGwei } from "viem";
 import { type Db, type FunctionEnv, dbFromEnv } from "./db.js";
 import { type Env, connect, makeApi, makeIndexer, makeKeeper } from "./index.js";
 import { json } from "./json.js";
+import { KEEPER_DEFAULTS, type KeeperRun } from "./keeper.js";
 import { indexPool, poolIdOf } from "./poolIndexer.js";
 import { DEFAULT_MODELS, createReport } from "./report.js";
 
@@ -52,6 +54,7 @@ function cronJob(name: string, env: FunctionEnv, steps: Record<string, () => Pro
   const db = dbFromEnv(env);
   const sameNetwork = networkGuard(db, env.POINCARE_NETWORK);
   return async (req) => {
+    const holder = crypto.randomUUID(); // a run that outlives its lease must not free the next run's
     if (req.method !== "POST") return json({ error: "POST only" }, 405);
     if (secret.length < 32 || !sameSecret(req.headers.get("x-cron-secret") ?? "", secret)) return json({ error: "unauthorized" }, 401);
     const result: Record<string, unknown> = {};
@@ -59,7 +62,7 @@ function cronJob(name: string, env: FunctionEnv, steps: Record<string, () => Pro
     try {
       await sameNetwork(); // before anything is written, the lease included
       // longer than any run (the keeper's worst case is about 70 s); released when the run ends
-      if (!(await db.rpc<boolean>("try_lease", { lease: name, seconds: 120 }))) return json({ skipped: "already running" }, 409);
+      if (!(await db.rpc<boolean>("try_lease", { lease: name, seconds: 120, holder }))) return json({ skipped: "already running" }, 409);
       leased = true;
       for (const [step, run] of Object.entries(steps)) {
         try {
@@ -74,7 +77,7 @@ function cronJob(name: string, env: FunctionEnv, steps: Record<string, () => Pro
       failed = true;
       result.error = safeErrorText(e);
     } finally {
-      if (leased) await db.rpc("release_lease", { lease: name }).catch(() => {});
+      if (leased) await db.rpc("release_lease", { lease: name, holder }).catch(() => {});
     }
     // one heartbeat per job (HEARTBEAT_URL_INDEXER, HEARTBEAT_URL_DCA_KEEPER), so a healthy indexer never hides a dead keeper
     const beat = env[`HEARTBEAT_URL_${name.toUpperCase().replace(/-/g, "_")}`];
@@ -105,6 +108,9 @@ export function explain(env: FunctionEnv, extra?: Partial<Env>): Handler {
   };
 }
 
+/** Below this (wei) the keeper raises the alarm while it can still fill: about 10 slices at the default fee cap. */
+const MIN_KEEPER_GAS = 10n * DCA_GAS.executeSlice * parseGwei(String(KEEPER_DEFAULTS.maxFeeGwei));
+
 /** `dca-keeper`: fills due DCA slices with the keeper's key. */
 export function dcaKeeper(env: FunctionEnv, extra?: Partial<Env>): Handler {
   if (!env.KEEPER_PRIVATE_KEY) throw new Error("KEEPER_PRIVATE_KEY is not set");
@@ -116,7 +122,13 @@ export function dcaKeeper(env: FunctionEnv, extra?: Partial<Env>): Handler {
     maxTx: Number(env.KEEPER_MAX_TX) || undefined,
     maxFeeGwei: gwei,
   });
-  return cronJob("dca-keeper", env, { keeper });
+  // a dry wallet or a dead RPC fails order by order without throwing: that must stop the heartbeat too
+  const health = (r: KeeperRun) => {
+    if (r.errors.length > 0 && r.executed.length + r.refunded.length === 0) throw new Error(`nothing could be sent: ${r.errors[0].error}`);
+    if (r.gasBalance !== undefined && r.gasBalance < MIN_KEEPER_GAS) throw new Error(`the keeper wallet ${r.keeper} is low on gas: top it up`);
+    return r;
+  };
+  return cronJob("dca-keeper", env, { keeper: () => keeper().then(health) });
 }
 
 /** `indexer`: copies the pool's and the DCA contract's events into the database. */
@@ -127,39 +139,67 @@ export function indexer(env: FunctionEnv, extra?: Partial<Env>): Handler {
   const maxChunks = Number(env.INDEX_MAX_CHUNKS) || 10;
   const chunk = Number(env.INDEX_LOG_CHUNK) || 1_000;
   const overlap = blocks(60); // re-read the last minute, so a small reorg cannot leave a hole
+  if (BigInt(chunk) * BigInt(maxChunks) < 2n * overlap) throw new Error(`INDEX_LOG_CHUNK x INDEX_MAX_CHUNKS must cover at least ${2n * overlap} blocks, or the indexer never catches up`);
 
   /** Read on from a contract's cursor, store, then move the cursor: a failure repeats the range. */
-  const advance = async (contract: string, start: bigint, run: (from: bigint) => Promise<{ toBlock: bigint; rows: number }>) => {
+  const advance = async (contract: string, start: bigint, run: (from: bigint, reach?: bigint) => Promise<{ toBlock: bigint; rows: number; behind: boolean }>) => {
     const [cur] = await db.select<{ last_block: number }>("index_cursor", `select=last_block&contract=eq.${contract}`);
     const next = cur ? BigInt(cur.last_block) + 1n - overlap : start;
     const from = next > start ? next : start;
-    const { toBlock, rows } = await run(from);
+    const { toBlock, rows, behind } = await run(from, cur && BigInt(cur.last_block) + overlap); // at least a minute of new blocks, or it falls behind the chain
     // `from` is the cursor less a minute of blocks: reading nothing means the RPC is behind the cursor
     if (cur && toBlock < from) throw new Error(`no progress: the chain head is behind the cursor (${cur.last_block})`);
+    if (cur && behind && toBlock <= BigInt(cur.last_block)) throw new Error(`no progress: the run stopped at ${toBlock}, before the cursor (${cur.last_block})`);
     if (toBlock >= from && (!cur || toBlock > BigInt(cur.last_block))) await db.rpc("advance_cursor", { contract, block: Number(toBlock) });
     return { from, toBlock, rows };
+  };
+
+  type EventKey = { tx_hash: string; log_index: number; block_number: number };
+  /**
+   * Store a re-read range over what the table holds for it. A stored event missing from the new
+   * answer was dropped or moved by a reorg only if its block no longer holds its transaction;
+   * if it still does, the answer was incomplete, and the run fails before it erases real history.
+   * Returns the step that writes, so every table is checked before any is changed.
+   */
+  const replaceEvents = async (table: string, filter: string, rows: EventKey[], from: bigint, to: bigint) => {
+    const id = (r: EventKey) => `${r.tx_hash}:${r.log_index}`;
+    const keep = new Set(rows.map(id)), txs = new Set(rows.map((r) => `${r.tx_hash}:${r.block_number}`));
+    const gone: EventKey[] = [];
+    for (let offset = 0; ; ) {
+      const page = await db.select<EventKey>(table, `select=tx_hash,log_index,block_number&${filter}&block_number=gte.${from}&block_number=lte.${to}&order=block_number,log_index&limit=1000&offset=${offset}`);
+      gone.push(...page.filter((r) => !keep.has(id(r))));
+      if (page.length === 0) break;
+      offset += page.length;
+    }
+    for (const r of gone.filter((g) => !txs.has(`${g.tx_hash}:${g.block_number}`))) {
+      const { transactions } = await publicClient.getBlock({ blockNumber: BigInt(r.block_number) });
+      if ((transactions as string[]).includes(r.tx_hash)) throw new Error(`the RPC left out a stored event (${r.tx_hash}): nothing was changed`);
+    }
+    return async () => {
+      await db.upsert(table, rows, "tx_hash,log_index");
+      for (const r of gone) await db.remove(table, `tx_hash=eq.${r.tx_hash}&log_index=eq.${r.log_index}`);
+    };
   };
 
   const pool = async () => {
     await assertChain(publicClient, deployment);
     const poolId = poolIdOf(deployment, await readPoolKey(publicClient, deployment));
     const hook = deployment.hook.toLowerCase();
-    return advance(hook, deployment.deployBlock, async (fromBlock) => {
-      const r = await indexPool({ publicClient, deployment, poolId, fromBlock, chunk: BigInt(chunk), maxChunks, confirmations: blocks(10) });
-      if (r.toBlock < fromBlock) return { toBlock: r.toBlock, rows: 0 };
-      // the re-read range replaces what was stored for it: an event a reorg dropped or moved leaves no ghost
-      const range = `hook=eq.${hook}&block_number=gte.${fromBlock}&block_number=lte.${r.toBlock}`;
-      for (const t of ["swaps", "lp_events", "detector_samples"]) await db.remove(t, range);
+    return advance(hook, deployment.deployBlock, async (fromBlock, reach) => {
+      const r = await indexPool({ publicClient, deployment, poolId, fromBlock, chunk: BigInt(chunk), maxChunks, confirmations: blocks(10), reach });
+      if (r.toBlock < fromBlock) return { toBlock: r.toBlock, rows: 0, behind: r.behind };
       // a row the table's checks would refuse must not stall every later one: log it and go on
       const inBounds = (v: number) => Number.isFinite(v) && v >= 0 && v < 1e12;
       const swaps = r.swaps.filter((s) => inBounds(s.notional_usdc)), lpEvents = r.lpEvents.filter((l) => inBounds(l.value_usdc));
       for (const x of [...r.swaps.filter((s) => !swaps.includes(s)), ...r.lpEvents.filter((l) => !lpEvents.includes(l))]) console.error("indexer: row outside table bounds skipped", x.tx_hash, x.log_index);
+      const store = [await replaceEvents("lp_events", `hook=eq.${hook}`, lpEvents, fromBlock, r.toBlock), await replaceEvents("swaps", `hook=eq.${hook}`, swaps, fromBlock, r.toBlock)];
+      for (const write of store) await write();
+      // a sample is always part of a swap or a deposit, so the checks above cover these too
+      await db.remove("detector_samples", `hook=eq.${hook}&block_number=gte.${fromBlock}&block_number=lte.${r.toBlock}`);
       await db.upsert("detector_samples", r.samples, "hook,block_number");
-      await db.upsert("lp_events", lpEvents, "tx_hash,log_index");
-      await db.upsert("swaps", swaps, "tx_hash,log_index");
       const day = new Date(Number((await publicClient.getBlock({ blockNumber: fromBlock })).timestamp) * 1000).toISOString().slice(0, 10);
       await db.rpc("refresh_pool_daily", { for_hook: hook, from_day: day });
-      return { toBlock: r.toBlock, rows: swaps.length + lpEvents.length + r.samples.length };
+      return { toBlock: r.toBlock, behind: r.behind, rows: swaps.length + lpEvents.length + r.samples.length };
     });
   };
 
@@ -173,8 +213,8 @@ export function indexer(env: FunctionEnv, extra?: Partial<Env>): Handler {
       const known = r.orders.filter((o) => o.created_block !== null);
       const unknown = r.orders.filter((o) => o.created_block === null).map(({ created_block: _, ...o }) => o);
       for (const rows of [known, unknown]) await db.upsert("dca_orders", rows.map((o) => ({ ...o, updated_at })), "dca,order_id");
-      await db.upsert("dca_fills", r.fills, "tx_hash,log_index");
-      return { toBlock: r.toBlock, rows: r.orders.length + r.fills.length };
+      if (r.toBlock >= from) await (await replaceEvents("dca_fills", `dca=eq.${contract}`, r.fills, from, r.toBlock))();
+      return { toBlock: r.toBlock, behind: r.behind, rows: r.orders.length + r.fills.length };
     });
   };
 

@@ -13,6 +13,10 @@
 -- Do NOT store anything sensitive here.
 -- ============================================================================
 
+do $$ begin
+  if to_regclass('public.network') is not null then raise exception 'this database is already set up: schema.sql is only for a new testnet project'; end if;
+end $$;
+
 -- ---- wallets: identity across sessions -------------------------------------
 create table if not exists public.wallets (
   address     text primary key,                 -- lowercased 0x address

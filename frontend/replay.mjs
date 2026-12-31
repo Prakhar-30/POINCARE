@@ -43,6 +43,15 @@ if (!env.SUPABASE_SERVICE_ROLE_KEY) console.warn("No SUPABASE_SERVICE_ROLE_KEY i
 // a legacy JWT key goes in both headers; the newer sb_* keys belong in `apikey` only
 const SB_AUTH = SB_KEY?.startsWith("eyJ") ? { apikey: SB_KEY, Authorization: `Bearer ${SB_KEY}` } : { apikey: SB_KEY };
 
+// replayed testnet rows must never reach the mainnet database
+if (SB_URL && !DRY) {
+  const rows = await fetch(`${SB_URL}/rest/v1/network?select=name`, { headers: SB_AUTH }).then((r) => r.json()).catch(() => null);
+  if (rows?.[0]?.name !== "unichain-sepolia") {
+    console.error(`ABORT: the database is for ${rows?.[0]?.name ?? "an unknown network"}, not unichain-sepolia (it needs the service key and migration_011).`);
+    process.exit(1);
+  }
+}
+
 const C = {
   hook: dep.poincareHook,
   router: dep.router || CH.router,

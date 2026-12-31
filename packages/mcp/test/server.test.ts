@@ -352,6 +352,22 @@ describe("writes are unsigned unless explicitly sent", () => {
     expect(r.structuredContent!.orderId).toBe("5");
   });
 
+  it("sends exactly what was previewed, with its limit shown, even if the price moves in between", async () => {
+    const sent: TxRequest[] = [];
+    const c = await connect({ address: OWNER, send: async (tx) => { sent.push(tx); return createdReceipt(); } });
+    const args = { side: "sell", amount: "1", slices: 4, intervalSec: 3600, send: true };
+    const p = (await call(c, "dca_create_order", args)).structuredContent!;
+    expect(p.limitPrice).toBeGreaterThan(0);
+    await call(c, "dca_create_order", { ...args, confirm: p.confirmCode });
+    expect(sent.map((t) => t.data)).toEqual((p.transactions as TxRequest[]).map((t) => t.data));
+  });
+
+  it("refuses an argument it does not know instead of dropping it", async () => {
+    const r = await call(await connect(), "dca_create_order", { side: "sell", amount: "1", slices: 4, intervalSec: 3600, owner: OWNER, limit: "2000" });
+    expect(r.isError).toBe(true);
+    expect(r.content[0].text).toMatch(/limit/);
+  });
+
   it("a key never opens an order that pays a stranger, has no limit, or tops the cap", async () => {
     let sent = 0;
     const signer: Signer = { address: OWNER, maxOrderUsdc: 1_000, send: async () => { sent++; return createdReceipt(); } };

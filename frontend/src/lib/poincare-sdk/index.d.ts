@@ -847,6 +847,24 @@ declare const dcaAbi: readonly [{
     readonly stateMutability: "nonpayable";
 }, {
     readonly type: "function";
+    readonly name: "executeSliceMin";
+    readonly inputs: readonly [{
+        readonly name: "id";
+        readonly type: "uint256";
+        readonly internalType: "uint256";
+    }, {
+        readonly name: "minOut";
+        readonly type: "uint256";
+        readonly internalType: "uint256";
+    }];
+    readonly outputs: readonly [{
+        readonly name: "amountOut";
+        readonly type: "uint256";
+        readonly internalType: "uint256";
+    }];
+    readonly stateMutability: "nonpayable";
+}, {
+    readonly type: "function";
     readonly name: "getOrder";
     readonly inputs: readonly [{
         readonly name: "id";
@@ -1133,7 +1151,7 @@ declare const dcaAbi: readonly [{
     readonly name: "renounceOwnership";
     readonly inputs: readonly [];
     readonly outputs: readonly [];
-    readonly stateMutability: "nonpayable";
+    readonly stateMutability: "pure";
 }, {
     readonly type: "function";
     readonly name: "resume";
@@ -1788,6 +1806,8 @@ type PoincareDeployment = {
         usdc: bigint;
         weth: bigint;
     };
+    /** The DCA contract has `executeSliceMin` (every deployment after the testnet one). */
+    dcaMinOut?: boolean;
 };
 /** The contracts script/DeployPoincareBase.s.sol deploys, from deployments/base*.json. */
 type BaseContracts = {
@@ -2356,8 +2376,9 @@ declare function allowanceFor(client: PublicClient, dep: PoincareDeployment, own
 /** Approve exactly the order budget (never an unlimited allowance). */
 declare function buildApproveTx(dep: PoincareDeployment, side: Side, amount: bigint): TxRequest;
 declare function buildCreateOrderTx(dep: PoincareDeployment, p: DcaOrderParams): TxRequest;
-/** Fill the current slot's slice. Only a keeper or the order's owner may send it. */
-declare const buildExecuteSliceTx: (dep: PoincareDeployment, id: bigint) => TxRequest;
+/** Fill the current slot's slice. Only a keeper or the order's owner may send it. With `minOut` (the
+ *  `minOut` of a `previewSlice`), the fill reverts if the pool is pushed between that read and it. */
+declare const buildExecuteSliceTx: (dep: PoincareDeployment, id: bigint, minOut?: bigint) => TxRequest;
 /** Cancel and refund. Only the order's owner may send it. */
 declare const buildCancelTx: (dep: PoincareDeployment, id: bigint) => TxRequest;
 /** Hold the order. Only the order's owner may send it. */

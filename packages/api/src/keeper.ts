@@ -1,6 +1,8 @@
 import {
   type DcaStatus,
   type PoincareDeployment,
+  type SlicePreview,
+  type TxRequest,
   buildCloseExpiredTx,
   buildExecuteSliceTx,
   dcaAbi,
@@ -109,7 +111,8 @@ export async function runKeeper(opts: {
   // 1. Ask the contract about every open order.
   const ids = await getOpenOrderIds(publicClient, deployment);
   const expired: bigint[] = [];
-  const ready: { id: bigint; amountIn: bigint; spreadBps: number }[] = [];
+  type Ready = Pick<SlicePreview, "amountIn" | "spreadBps" | "minOut"> & { id: bigint };
+  const ready: Ready[] = [];
   // Start somewhere else each minute: if there are too many orders for one pass, all get a turn.
   const start = ids.length > SCAN_PAGE ? (Math.floor(startedAt / 60_000) * SCAN_PAGE) % ids.length : 0;
   const queue = [...ids.slice(start), ...ids.slice(0, start)];
@@ -123,7 +126,7 @@ export async function runKeeper(opts: {
       try {
         const p = await previewSlice(publicClient, deployment, id);
         if (p.status === "expired") expired.push(id);
-        else if (p.status === "ready") ready.push({ id, amountIn: p.amountIn, spreadBps: p.spreadBps });
+        else if (p.status === "ready") ready.push({ id, amountIn: p.amountIn, spreadBps: p.spreadBps, minOut: p.minOut });
         else hold(p.status);
       } catch (e) {
         run.errors.push({ id, error: safeErrorText(e) });
@@ -132,7 +135,7 @@ export async function runKeeper(opts: {
   }
 
   // 2. Keeper-side checks on the ready slices: price guard, dust floor, size order.
-  let fill: { id: bigint; amountIn: bigint; spreadBps: number; usdc: bigint }[] = [];
+  let fill: (Ready & { usdc: bigint })[] = [];
   if (ready.length > 0) {
     let mid: bigint | undefined;
     try {
@@ -173,12 +176,11 @@ export async function runKeeper(opts: {
   ]);
   let blocked = pendingNonce > latestNonce, reverts = 0;
   let sent = 0, refunds = 0;
-  const attempt = async (id: bigint, build: typeof buildExecuteSliceTx): Promise<Hash | undefined> => {
+  const attempt = async (id: bigint, tx: TxRequest): Promise<Hash | undefined> => {
     if (tooDear) return void hold("gas-price");
     if (blocked) return void hold("pending-tx");
     if (reverts >= 3) return void hold("halted");
     if (sent >= maxTx || outOfTime()) return void run.deferred++;
-    const tx = build(deployment, id);
     try {
       await publicClient.call({ account, to: tx.to, data: tx.data });
     } catch {
@@ -195,7 +197,8 @@ export async function runKeeper(opts: {
     }
   };
   for (const f of fill) {
-    const hash = await attempt(f.id, buildExecuteSliceTx);
+    // `minOut` was read before the price guard passed: a push after that makes the fill revert
+    const hash = await attempt(f.id, buildExecuteSliceTx(deployment, f.id, f.minOut));
     if (hash) run.executed.push({ id: f.id, hash, amountIn: f.amountIn, spreadBps: f.spreadBps });
   }
   for (const id of expired) {
@@ -203,7 +206,7 @@ export async function runKeeper(opts: {
       run.deferred++;
       continue;
     }
-    const hash = await attempt(id, buildCloseExpiredTx);
+    const hash = await attempt(id, buildCloseExpiredTx(deployment, id));
     if (hash) {
       refunds++;
       run.refunded.push({ id, hash });

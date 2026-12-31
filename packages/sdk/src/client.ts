@@ -1,6 +1,6 @@
 import { createPublicClient, http, type Address, type Chain, type PublicClient, type TransactionReceipt, type WalletClient } from "viem";
 import { base, unichainSepolia } from "viem/chains";
-import { type DcaEditInput, type DcaOrder, type DcaOrderInput, buildEditParams, buildOrderParams, withReferencePrice } from "./dca.js";
+import { DcaParamError, type DcaEditInput, type DcaOrder, type DcaOrderInput, buildEditParams, buildOrderParams, withReferencePrice } from "./dca.js";
 import * as dca from "./dcaClient.js";
 import { type PoincareDeployment, UNICHAIN_SEPOLIA } from "./deployments.js";
 import { quoteExactInput } from "./quote.js";
@@ -53,11 +53,17 @@ export function createPoincareClient(opts: PoincareClientOptions = {}) {
     if (lastBlock === undefined || r.blockNumber > lastBlock) lastBlock = r.blockNumber;
     return r;
   };
+  const livePrice = async (): Promise<number> => {
+    const { price } = await readRegime(publicClient, deployment);
+    // an order must never lose its automatic limit because the RPC had no price to give
+    if (!Number.isFinite(price) || price <= 0) throw new DcaParamError("limitPrice", "the pool price could not be read: try again, or set a limit");
+    return price;
+  };
   // F-3: an order with no limit of its own gets the auto limit around the current price.
   const withAutoLimit = async (input: DcaOrderInput): Promise<DcaOrderInput> =>
     input.limitPrice !== undefined || input.referencePrice !== undefined
       ? input
-      : withReferencePrice(input, (await readRegime(publicClient, deployment)).price);
+      : withReferencePrice(input, await livePrice());
   const owner = (): Address => {
     const a = needWallet().account?.address;
     if (!a) throw new Error("the wallet client has no account");

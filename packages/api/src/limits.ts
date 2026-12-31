@@ -35,15 +35,23 @@ export function createRateLimit(max: number, windowMs: number, now: () => number
 }
 
 const IP = /^[0-9a-fA-F.:]{2,45}$/;
+/** One home or server usually owns a whole IPv6 /64, so that is one caller. */
+function callerKey(ip: string): string {
+  if (!ip.includes(":") || ip.includes(".")) return ip.toLowerCase();
+  const [head, tail] = ip.toLowerCase().split("::").map((h) => h.split(":").filter(Boolean));
+  const groups = tail ? [...head, ...Array(Math.max(0, 8 - head.length - tail.length)).fill("0"), ...tail] : head;
+  return groups.slice(0, 4).map((g) => g.replace(/^0+(?=.)/, "")).join(":") + "::/64";
+}
+
 /** The caller's address as the platform's proxy reports it, and only if it reads as an IP, so a
  *  header can never become an 8 KB map key. Which header the platform overwrites (rather than
  *  passes through from the client) must be checked on one deployed request: see SECURITY-BACKEND.md.
  *  The handler also keeps a global per-instance ceiling, so rotating made-up addresses is bounded. */
 export function clientIp(req: Request): string {
   const cf = req.headers.get("cf-connecting-ip")?.trim();
-  if (cf && IP.test(cf)) return cf;
+  if (cf && IP.test(cf)) return callerKey(cf);
   const first = req.headers.get("x-forwarded-for")?.split(",")[0].trim();
-  return first && IP.test(first) ? first : "unknown";
+  return first && IP.test(first) ? callerKey(first) : "unknown";
 }
 
 /** Read a JSON body of at most `maxBytes`; throws RangeError when it is larger. */

@@ -182,7 +182,8 @@ create table public.usage_slots (
 );
 create table public.leases (
   lease      text primary key,
-  held_until timestamptz not null
+  held_until timestamptz not null,
+  holder     uuid
 );
 
 -- True while `slot` has been taken at most `max_uses` times in the current window. One atomic
@@ -197,20 +198,21 @@ returns boolean language sql security definer set search_path = '' as $$
 $$;
 
 -- True if nobody holds `lease`; then it is ours for `seconds`, so two runs never overlap.
-create function public.try_lease(lease text, seconds integer)
+create function public.try_lease(lease text, seconds integer, holder uuid default null)
 returns boolean language sql security definer set search_path = '' as $$
   with taken as (
-    insert into public.leases as l (lease, held_until)
-    values (try_lease.lease, now() + make_interval(secs => least(greatest(seconds, 1), 600)))
-    on conflict (lease) do update set held_until = excluded.held_until where l.held_until < now()
+    insert into public.leases as l (lease, held_until, holder)
+    values (try_lease.lease, now() + make_interval(secs => least(greatest(seconds, 1), 600)), try_lease.holder)
+    on conflict (lease) do update set held_until = excluded.held_until, holder = excluded.holder where l.held_until < now()
     returning 1)
   select exists (select 1 from taken);
 $$;
 
--- Frees a run's lease when it ends, so a retry right after a failure is not skipped.
-create function public.release_lease(lease text)
+-- Frees a run's lease when it ends, so a retry right after a failure is not skipped. Only the run
+-- that holds it can: one that outlived its lease must not free the next run's.
+create function public.release_lease(lease text, holder uuid)
 returns void language sql security definer set search_path = '' as $$
-  delete from public.leases l where l.lease = release_lease.lease;
+  delete from public.leases l where l.lease = release_lease.lease and l.holder = release_lease.holder;
 $$;
 
 -- The indexer's cursor only moves forward, whatever order overlapping runs finish in.
