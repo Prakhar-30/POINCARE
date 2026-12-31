@@ -21,6 +21,11 @@ const created = new Set(run.transactions.flatMap((t) => [t.contractAddress, ...(
 for (const [name, a] of [["hook", pool.poincareHook], ["lens", pool.poincareLens], ["router", router.router], ["dca", dca.poincareDCA]]) {
   if (!a || !created.has(a.toLowerCase())) throw new Error(`${name} ${a} is not in ${runFile}: the JSON files come from another run`);
 }
+// these values are written into source files, so take nothing but addresses and whole numbers
+const { usdc, weth } = JSON.parse(fs.readFileSync("deployments/base-uniswap.json", "utf8"));
+if (pool.usdc !== usdc || pool.weth !== weth) throw new Error("base.json does not name Base's USDC and WETH");
+for (const a of [pool.poincareHook, pool.poincareLens, router.router, dca.poincareDCA, gov.launchFactory]) if (!/^0x[0-9a-fA-F]{40}$/.test(a)) throw new Error(`not an address: ${a}`);
+for (const n of [pool.deployBlock, dca.deployBlock, dca.minSlice0, dca.minSlice1]) if (!Number.isSafeInteger(n)) throw new Error(`not a whole number: ${n}`);
 const [minUsdc, minWeth] = pool.currency0 === pool.usdc ? [dca.minSlice0, dca.minSlice1] : [dca.minSlice1, dca.minSlice0];
 const factory = /^0x0+$/.test(gov.launchFactory) ? "" : gov.launchFactory;
 

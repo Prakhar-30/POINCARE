@@ -156,7 +156,9 @@ battle test; with a 1% cap the worst was 41 bps (a 2% cap let a 234 bps loss thr
 therefore defaults `maxSpreadBps` to 100 and, given the current price, sets a limit 10% from it (`DEFAULT_MAX_SPREAD_BPS`,
 `DEFAULT_LIMIT_TOLERANCE_BPS`, `withReferencePrice`; `limitPrice: null` and
 `maxSpreadBps: 10000` opt out). `isUnprotectedAcrossBlocks(params)` flags an order with neither.
-A keeper should simulate `executeSlice` before sending it: an order whose recipient the token
+A keeper should fill with `executeSliceMin(id, minOut)`, passing the `minOut` it read from
+`canExecute`: a push between the read and the fill then reverts instead of filling
+(`buildExecuteSliceTx(deployment, id, minOut)` in the SDK). It should also simulate the call first: an order whose recipient the token
 blacklists reads `Ready` in `canExecute` but every fill reverts (the SDK API keeper skips it as
 `would-revert`). `openOrders(offset, limit)` accepts any `limit`, `type(uint256).max` included.
 

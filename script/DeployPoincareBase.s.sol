@@ -31,6 +31,49 @@ import {PoincareLaunchFactoryDeployer} from "./DeployPoincareLaunchFactory.s.sol
 interface ISafeLike {
     function getThreshold() external view returns (uint256);
     function isOwner(address owner) external view returns (bool);
+    function getOwners() external view returns (address[] memory);
+}
+
+/// @dev The Chainlink ETH / USD feed on Base, read only by this script's checks.
+interface IPriceFeed {
+    function latestRoundData() external view returns (uint80, int256 answer, uint256, uint256 updatedAt, uint80);
+}
+
+/// @title PoolOpener: opens the pool and makes the first deposit in one transaction
+/// @notice The hook accepts `initialize` from this contract alone, so nobody can deposit between the
+///         two calls and set the first price. The shares can only ever go to `receiver` (the Safe):
+///         anyone may send them there once the hook's lock on fresh deposits has passed.
+contract PoolOpener {
+    address public immutable deployer;
+    address public immutable receiver;
+
+    constructor(address deployer_, address receiver_) {
+        (deployer, receiver) = (deployer_, receiver_);
+    }
+
+    /// @dev Exact minimums. The curve prices off reserves, not slot0: the sqrtPrice is cosmetic.
+    function open(PoincareHook hook, PoolKey calldata key, uint256 amount0, uint256 amount1) external {
+        require(msg.sender == deployer, "PoolOpener: deployer only");
+        hook.poolManager().initialize(key, Constants.SQRT_PRICE_1_1);
+        if (amount0 == 0) return;
+        _pull(key.currency0, hook, amount0);
+        _pull(key.currency1, hook, amount1);
+        int24 fullRange = 887220; // largest multiple of 60 inside the v4 tick range
+        hook.addLiquidity(
+            BaseCustomAccounting.AddLiquidityParams(
+                amount0, amount1, amount0, amount1, block.timestamp, -fullRange, fullRange, bytes32(0)
+            )
+        );
+    }
+
+    function release(PoincareHook hook) external {
+        require(hook.transfer(receiver, hook.balanceOf(address(this))), "PoolOpener: transfer");
+    }
+
+    function _pull(Currency currency, PoincareHook hook, uint256 amount) private {
+        IERC20Metadata token = IERC20Metadata(Currency.unwrap(currency));
+        require(token.transferFrom(msg.sender, address(this), amount) && token.approve(address(hook), amount), "PoolOpener: pull");
+    }
 }
 
 /// @title DeployPoincareBase: the whole Poincaré set on Base mainnet, governed from the first block
@@ -39,7 +82,8 @@ interface ISafeLike {
 ///              `test/DeployedConfig.t.sol`), bound to the USDC/WETH dynamic-fee pool (tick spacing
 ///              60) on the canonical Base PoolManager; protocol cut 0.3% of the spread, none of the fee
 ///           2. PoincareLens on it
-///           3. initialize the pool
+///           3. open the pool through a PoolOpener: initialize and the SEED_USDC / SEED_WETH deposit in
+///              one transaction, so nobody can deposit first and set the price
 ///           4. PoincareRouter on the PoolManager (never hookmate's Base router: finding F-2)
 ///           5. PoincareDCA on that Lens and router, 6-decimal USDC minimums, optional KEEPER
 ///           6. governance: the hook to a TimelockController (Safe sole proposer/canceller/executor,
@@ -47,10 +91,8 @@ interface ISafeLike {
 ///              to the Safe (Ownable2Step: the Safe must call acceptOwnership, see MAINNET.md)
 ///           7. PoincareLaunchFactory (unless DEPLOY_LAUNCH_FACTORY=false), handed to its own
 ///              timelock in the same way, the Safe as guardian
-///           8. seed hook-owned liquidity with SEED_USDC / SEED_WETH, after the handover (exact
-///              approvals, exact minimums: a deposit landed first makes the seed revert instead of
-///              joining at someone else's price)
-///         The deployer keeps no role anywhere; it holds the seed LP shares (locked 10 blocks).
+///         The deployer keeps no role anywhere and never holds the seed's LP shares: the PoolOpener
+///         does, and can only send them to the Safe (`release`, 25 blocks after the deposit).
 ///
 ///         Env (addresses checksummed or not; amounts in base units):
 ///           required  CONFIRM_MAINNET=1, DEPLOYER, SAFE, SEED_USDC, SEED_WETH
@@ -76,9 +118,11 @@ contract DeployPoincareBase is PoincareHookDeployer, PoincareLaunchFactoryDeploy
 
     uint24 internal constant FEE = LPFeeLibrary.DYNAMIC_FEE_FLAG;
     int24 internal constant TICK_SPACING = 60;
-    int24 internal constant FULL_RANGE = 887220; // largest multiple of 60 inside the v4 tick range
     uint256 internal constant DEFAULT_DELAY = 2 days;
     uint256 internal constant MIN_DELAY = 1 days;
+    uint256 internal constant MAX_DELAY = 30 days; // milliseconds by mistake would lock a pause in for years
+    /// @dev Chainlink ETH / USD on Base, 8 decimals. The seed must be within 3% of it, and the open pool within 5%.
+    IPriceFeed internal constant ETH_USD = IPriceFeed(0x71041dddad3595F9CEd3DcCFBe3D1F4b0a16Bb70);
     /// @dev Seed sanity band, USDC per WETH. Catches a decimals slip (18-decimal USDC amounts on a
     ///      6-decimal token are off by 1e12), not a stale price.
     uint256 internal constant MIN_SEED_PRICE = 500;
@@ -96,7 +140,8 @@ contract DeployPoincareBase is PoincareHookDeployer, PoincareLaunchFactoryDeploy
     //   K 1.4e-3             the slack scaled by ~sqrt(2) with the interval. Unscaled, 2 s
     //                        leaned into 57% of trend flow but also into 25% of flat-market
     //                        flow; scaled, 7%. Longer intervals with the same false-alarm
-    //                        rate captured less (3 s: 31%, 5 s: 27%).
+    //                        rate captured less (3 s: 31%, 5 s: 27%). On real ETH prices the spread
+    //                        rarely switches on at these values: BASE-TIMING.md section 4.
     //   LP_LOCK 25 blocks    5 s on Base, the 5 s band at which the swept JIT attacker was
     //                        profitable in the fewest episodes (37%; 47% at 10 blocks = 2 s).
     uint256 internal constant BASE_SAMPLE_INTERVAL = 2;
@@ -134,6 +179,7 @@ contract DeployPoincareBase is PoincareHookDeployer, PoincareLaunchFactoryDeploy
         TimelockController hookTimelock;
         PoincareLaunchFactory factory;
         TimelockController factoryTimelock;
+        PoolOpener opener;
         PoolKey key;
         uint256 minSlice0;
         uint256 minSlice1;
@@ -212,8 +258,11 @@ contract DeployPoincareBase is PoincareHookDeployer, PoincareLaunchFactoryDeploy
         require(abi.decode(ret, (uint256)) >= 2, "SAFE must need at least 2 signatures");
         require(!ISafeLike(p.safe).isOwner(p.deployer), "DEPLOYER must not be a SAFE owner");
         require(p.recipient != address(0), "PROTOCOL_RECIPIENT is zero");
+        require(p.recipient != p.deployer && p.recipient != BaseAddresses.USDC && p.recipient != BaseAddresses.WETH, "PROTOCOL_RECIPIENT is the deployer or a token");
         require(p.delay >= MIN_DELAY, "TIMELOCK_DELAY below 1 day");
-        require(p.minSliceUsdc > 0 && p.minSliceWeth > 0, "DCA minimum slices must be positive");
+        require(p.delay <= MAX_DELAY, "TIMELOCK_DELAY above 30 days (it is in seconds)");
+        require(p.minSliceUsdc >= 1e5 && p.minSliceUsdc <= 1e9, "MIN_SLICE_USDC outside 0.1..1000 USDC (6 decimals)");
+        require(p.minSliceWeth >= 1e13 && p.minSliceWeth <= 1e18, "MIN_SLICE_WETH outside 0.00001..1 WETH (18 decimals)");
 
         require(BaseAddresses.POOL_MANAGER.code.length > 0, "no PoolManager at the Base address");
         require(IERC20Metadata(BaseAddresses.USDC).decimals() == 6, "USDC is not 6 decimals");
@@ -223,12 +272,22 @@ contract DeployPoincareBase is PoincareHookDeployer, PoincareLaunchFactoryDeploy
         require(IERC20Metadata(BaseAddresses.WETH).balanceOf(p.deployer) >= p.seedWeth, "DEPLOYER: WETH below SEED_WETH");
     }
 
-    function _checkSeed(uint256 seedUsdc, uint256 seedWeth) internal pure {
+    function _checkSeed(uint256 seedUsdc, uint256 seedWeth) internal view {
         if (seedUsdc == 0 && seedWeth == 0) return; // unseeded: readParams required ALLOW_UNSEEDED=1
         require(seedUsdc > 0 && seedWeth > 0, "set both SEED_USDC and SEED_WETH, or neither");
         // USDC per WETH from base units: USDC has 6 decimals, WETH 18 (checked above).
         uint256 price = seedUsdc * 1e12 / seedWeth;
         require(price >= MIN_SEED_PRICE && price <= MAX_SEED_PRICE, "seed price outside 500..100000 USDC/WETH");
+        require(_offMarketBps(seedUsdc, seedWeth) <= 300, "seed price more than 3% from Chainlink");
+    }
+
+    /// @dev How far USDC per WETH in these base units is from Chainlink's ETH / USD, in bps.
+    function _offMarketBps(uint256 usdc, uint256 weth) internal view returns (uint256) {
+        (, int256 answer,, uint256 updatedAt,) = ETH_USD.latestRoundData();
+        require(answer > 0 && updatedAt + 3 hours > block.timestamp, "Chainlink ETH / USD is stale");
+        uint256 market = uint256(answer);
+        uint256 price = usdc * 1e20 / weth; // 6 decimals and 18, to the feed's 8
+        return (price > market ? price - market : market - price) * 10_000 / market;
     }
 
     // ------------------------------------------------------------------ check a finished deploy
@@ -255,13 +314,25 @@ contract DeployPoincareBase is PoincareHookDeployer, PoincareLaunchFactoryDeploy
         p.recipient = vm.parseJsonAddress(g, ".protocolRecipient");
         p.keeper = vm.parseJsonAddress(d, ".keeper");
         p.delay = vm.parseJsonUint(g, ".timelockDelay");
+        r.opener = PoolOpener(vm.parseJsonAddress(g, ".poolOpener"));
         p.withFactory = address(r.factory) != address(0);
 
         verify(r, p);
         require(r.dca.owner() == p.safe, "the Safe has not accepted the DCA yet");
         require(!r.hook.paused() && !r.dca.paused(), "something is paused");
-        console2.log("Every contract, owner and role matches deployments/base*.json");
-        console2.log("LP shares still on the deployer key (move them to the Safe):", r.hook.balanceOf(p.deployer));
+        require(p.keeper == p.deployer || !r.dca.isKeeper(p.deployer), "the deployer is a DCA keeper");
+        _checkPool(r, p);
+        console2.log("Every contract, owner and role matches deployments/base*.json, and the pool is funded at the market price");
+    }
+
+    /// @dev The pool holds real money at the market price, and no launch-time address still holds its shares.
+    function _checkPool(Result memory r, Params memory p) internal view {
+        (uint256 r0, uint256 r1) = r.hook.reserves();
+        (uint256 usdc, uint256 weth) = Currency.unwrap(r.hook.poolKey().currency0) == BaseAddresses.USDC ? (r0, r1) : (r1, r0);
+        require(usdc >= 100e6 && weth > 0, "the pool holds less than 100 USDC");
+        require(_offMarketBps(usdc, weth) <= 500, "the pool price is more than 5% from Chainlink");
+        require(r.hook.balanceOf(address(r.opener)) == 0, "the seed's LP shares are still in the PoolOpener: call release()");
+        require(r.hook.balanceOf(p.deployer) == 0, "the deployer still holds LP shares: send them to the Safe");
     }
 
     // ------------------------------------------------------------------ deploy
@@ -277,14 +348,14 @@ contract DeployPoincareBase is PoincareHookDeployer, PoincareLaunchFactoryDeploy
             : (Currency.wrap(BaseAddresses.USDC), Currency.wrap(BaseAddresses.WETH));
         r.key = PoolKey(c0, c1, FEE, TICK_SPACING, IHooks(address(0)));
 
-        // The deployer initializes and owns the hook until the handover below, in this run.
-        r.hook = _deployHookFor(r.poolManager, r.key, p.deployer, p.deployer);
+        // The opener alone can initialize; the deployer owns the hook until the handover below, in this run.
+        r.opener = new PoolOpener(p.deployer, p.safe);
+        r.hook = _deployHookFor(r.poolManager, r.key, address(r.opener), p.deployer);
         r.lens = new PoincareLens(r.hook);
         r.hook.setProtocolShares(PROTOCOL_SPREAD_SHARE_BPS, PROTOCOL_FEE_SHARE_BPS);
 
-        // The curve prices off reserves, not slot0: the starting sqrtPrice is cosmetic (as on testnet).
         r.key.hooks = IHooks(r.hook);
-        r.poolManager.initialize(r.key, Constants.SQRT_PRICE_1_1);
+        _open(r, p);
         require(
             PoolId.unwrap(r.hook.poolKey().toId()) == PoolId.unwrap(r.hook.expectedPoolId()), "hook bound to wrong pool"
         );
@@ -301,21 +372,17 @@ contract DeployPoincareBase is PoincareHookDeployer, PoincareLaunchFactoryDeploy
             (r.factory, r.factoryTimelock) =
                 _deployFactory(r.poolManager, p.safe, p.quotes, p.recipient, p.delay, p.deployer);
         }
-        // Money goes in last, when the deployer key no longer controls anything it could touch.
-        if (p.seedUsdc > 0) _seed(r, p);
     }
 
-    /// @dev Exact approvals and exact minimums, amounts in the pool's sorted order.
-    function _seed(Result memory r, Params memory p) internal {
+    /// @dev Exact approvals to the opener, amounts in the pool's sorted order.
+    function _open(Result memory r, Params memory p) internal {
         bool usdcIs0 = Currency.unwrap(r.key.currency0) == BaseAddresses.USDC;
         (uint256 amt0, uint256 amt1) = usdcIs0 ? (p.seedUsdc, p.seedWeth) : (p.seedWeth, p.seedUsdc);
-        IERC20Metadata(BaseAddresses.USDC).approve(address(r.hook), p.seedUsdc);
-        IERC20Metadata(BaseAddresses.WETH).approve(address(r.hook), p.seedWeth);
-        r.hook.addLiquidity(
-            BaseCustomAccounting.AddLiquidityParams(
-                amt0, amt1, amt0, amt1, block.timestamp + 1 hours, -FULL_RANGE, FULL_RANGE, bytes32(0)
-            )
-        );
+        if (p.seedUsdc > 0) {
+            IERC20Metadata(BaseAddresses.USDC).approve(address(r.opener), p.seedUsdc);
+            IERC20Metadata(BaseAddresses.WETH).approve(address(r.opener), p.seedWeth);
+        }
+        r.opener.open(r.hook, r.key, amt0, amt1);
     }
 
     // ------------------------------------------------------------------ read-back
@@ -324,6 +391,7 @@ contract DeployPoincareBase is PoincareHookDeployer, PoincareLaunchFactoryDeploy
     function verify(Result memory r, Params memory p) public view {
         uint160 hookBits = uint160(address(r.hook)) & Hooks.ALL_HOOK_MASK;
         require(hookBits == HOOK_FLAGS, "hook address flags");
+        require(r.hook.initializer() == address(r.opener) && r.opener.receiver() == p.safe, "pool opener");
         require(address(r.hook.poolManager()) == address(r.poolManager), "hook PoolManager");
         require(address(r.lens.hook()) == address(r.hook), "lens hook");
         require(address(r.router.poolManager()) == address(r.poolManager), "router PoolManager");
@@ -364,7 +432,7 @@ contract DeployPoincareBase is PoincareHookDeployer, PoincareLaunchFactoryDeploy
 
     // ------------------------------------------------------------------ output
 
-    function _log(Result memory r, Params memory p) internal pure {
+    function _log(Result memory r, Params memory p) internal view {
         console2.log("PoolManager       ", address(r.poolManager));
         console2.log("PoincareHook      ", address(r.hook));
         console2.log("PoincareLens      ", address(r.lens));
@@ -375,9 +443,12 @@ contract DeployPoincareBase is PoincareHookDeployer, PoincareLaunchFactoryDeploy
         console2.log("factory timelock  ", address(r.factoryTimelock));
         console2.log("currency0         ", Currency.unwrap(r.key.currency0));
         console2.log("currency1         ", Currency.unwrap(r.key.currency1));
+        console2.log("pool opener       ", address(r.opener));
         console2.log("Safe (guardian)   ", p.safe);
+        address[] memory owners = ISafeLike(p.safe).getOwners();
+        for (uint256 i; i < owners.length; ++i) console2.log("  Safe owner      ", owners[i]);
         console2.log("revenue recipient ", p.recipient);
-        console2.log("NEXT: the Safe calls PoincareDCA.acceptOwnership(), then run check() (MAINNET.md)");
+        console2.log("NEXT: the Safe calls PoincareDCA.acceptOwnership(), anyone calls PoolOpener.release(hook), then run check() (MAINNET.md)");
     }
 
     function _persist(Result memory r, Params memory p) internal {
@@ -421,6 +492,7 @@ contract DeployPoincareBase is PoincareHookDeployer, PoincareLaunchFactoryDeploy
         vm.serializeAddress(o, "hookTimelock", address(r.hookTimelock));
         vm.serializeAddress(o, "launchFactory", address(r.factory));
         vm.serializeAddress(o, "factoryTimelock", address(r.factoryTimelock));
+        vm.serializeAddress(o, "poolOpener", address(r.opener));
         vm.serializeUint(o, "timelockDelay", p.delay);
         vm.writeJson(vm.serializeUint(o, "deployBlock", r.deployBlock), "./deployments/base-governance.json");
     }

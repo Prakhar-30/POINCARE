@@ -13,7 +13,8 @@ import {Ownable2Step} from "@openzeppelin/contracts/access/Ownable2Step.sol";
 ///         The hook and the launch factory need no Safe step: their TimelockController accepts
 ///         ownership inside the deploy run (`PoincareGovernance._toTimelock`).
 ///
-///         Reads no chain and sends nothing: it only writes a file. Inputs, from env:
+///         Sends nothing: it only writes a file. For Base it first checks on chain that the DCA is
+///         really offered to SAFE, so it needs --rpc-url there. Inputs, from env:
 ///           NETWORK   deployments/<NETWORK>-dca.json to read `poincareDCA` and `chainId` from
 ///                     (default unichain-sepolia)
 ///           DCA       overrides the DCA address from that file
@@ -21,12 +22,17 @@ import {Ownable2Step} from "@openzeppelin/contracts/access/Ownable2Step.sol";
 ///           SAFE      optional, recorded as meta.createdFromSafeAddress (the Safe that must sign)
 ///
 ///   NETWORK=unichain-sepolia SAFE=0x... forge script script/SafeAcceptOwnershipBatch.s.sol
-///   NETWORK=base SAFE=0x... forge script script/SafeAcceptOwnershipBatch.s.sol   (after the Base deploy)
+///   NETWORK=base SAFE=0x... forge script script/SafeAcceptOwnershipBatch.s.sol --rpc-url $BASE_RPC   (after the Base deploy)
 contract SafeAcceptOwnershipBatch is Script {
     function run() external returns (string memory path, string memory json) {
         string memory network = vm.envOr("NETWORK", string("unichain-sepolia"));
         (address dca, uint256 chainId) = _inputs(network);
         address safe = vm.envOr("SAFE", address(0));
+        // the JSON files can come from a run that never finished: a call to an address without code "succeeds"
+        if (chainId == 8453) {
+            require(dca.code.length > 0, "no DCA at that address: pass --rpc-url $BASE_RPC, and check the deploy finished");
+            require(Ownable2Step(dca).pendingOwner() == safe, "this DCA is not offered to SAFE");
+        }
         json = batchJson(chainId, safe, dca, vm.unixTime());
         path = string.concat("./deployments/safe/", network, "-dca-accept-ownership.json");
         vm.writeFile(path, json);

@@ -298,6 +298,17 @@ contract PoincareDCA is Ownable2Step, ReentrancyGuard {
 
     /// @notice Fill the order's slice for the current slot. Keeper or the order's owner only.
     function executeSlice(uint256 id) external nonReentrant returns (uint256 amountOut) {
+        amountOut = _executeSlice(id, 0);
+    }
+
+    /// @notice `executeSlice` that also reverts below `minOut`. The order's own slippage is measured
+    ///         from the price the slice's block opened at; a caller that passes the `minOut` it read
+    ///         from `canExecute` also covers a push in the blocks between its read and the fill.
+    function executeSliceMin(uint256 id, uint256 minOut) external nonReentrant returns (uint256 amountOut) {
+        amountOut = _executeSlice(id, minOut);
+    }
+
+    function _executeSlice(uint256 id, uint256 minOut) internal returns (uint256 amountOut) {
         Order storage o = _orders[id];
         if (o.owner == address(0)) revert UnknownOrder();
         if (!isKeeper[msg.sender] && msg.sender != o.owner) revert NotAuthorized();
@@ -321,7 +332,7 @@ contract PoincareDCA is Ownable2Step, ReentrancyGuard {
         tokenIn.forceApprove(address(router), pv.amountIn);
         router.swapExactTokensForTokens({
             amountIn: pv.amountIn,
-            amountOutMin: pv.minOut,
+            amountOutMin: minOut > pv.minOut ? minOut : pv.minOut,
             zeroForOne: o.zeroForOne,
             poolKey: _poolKey(),
             hookData: "",

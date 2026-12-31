@@ -683,6 +683,8 @@ fails on the old code and passes on the new.
 | A-7 | Low | The DCA owner could renounce ownership, which would freeze the keeper list and the pause | Fixed: `renounceOwnership` reverts. `test_renounceOwnershipIsDisabled` |
 | A-8 | Info | In v1 mode (no flip guard) the trend label stays on its last side after the spread has fallen to zero | Acknowledged: both shipped settings run the flip guard, which recomputes the label every block, and the DCA no longer reads the label |
 | A-9 | Info | The LP lock is per address, so an LP who already holds unlocked shares can deposit from a second address and withdraw the old shares in the same block | Acknowledged: the extra depth during the swap is the LP's own unlocked stake, so this is the JIT case of SFS-Labs N-8, not a way around the lock for new capital |
+| A-10 | Low | A slice's slippage is measured from its own block's opening price, so a push in the block before the fill moved the reference too, between the keeper's read and its fill | Fixed: `executeSliceMin(id, minOut)` reverts below the output the keeper read; the API keeper uses it. `test/dca/PoincareDCAV2.t.sol` |
+| A-11 | Low | The Base deployment opened the pool and deposited the seed in separate transactions, so a dust deposit between them could set the price | Fixed: `PoolOpener` does both in one transaction, only for the deployer, at a price within 3% of Chainlink; it can only send its LP shares to the Safe. `test/BaseDeploy.t.sol` |
 
 **One behaviour change.** `maxSlippageBps` now also bounds the slice's own price impact. Set it
 above the expected impact of one slice: an order with `maxSlippageBps = 0` would not fill. The

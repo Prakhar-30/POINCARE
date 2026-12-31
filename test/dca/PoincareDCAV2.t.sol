@@ -162,6 +162,34 @@ contract PoincareDCAV2Test is PoincareTestBase {
         assertEq(uint8(_status(id)), uint8(PoincareDCA.Status.Ready));
     }
 
+    /// @dev What the keeper sends: the minOut it read before the push. The fill then reverts, and an
+    ///      undisturbed one goes through. A caller's floor only ever tightens the order's own.
+    function test_executeSliceMin_refusesAPushFromAnEarlierBlock() public {
+        uint256 id = _create(_params(true, 100_000e18, 10));
+        uint256 minOut = dca.canExecute(id).minOut;
+        uint256 s = vm.snapshotState();
+        _swap(attacker, 60_000e18, true);
+        vm.roll(block.number + 1);
+        vm.startPrank(keeper);
+        vm.expectRevert();
+        dca.executeSliceMin(id, minOut);
+        dca.executeSlice(id); // without the floor it fills at the pushed price
+        vm.revertToState(s);
+        assertGe(dca.executeSliceMin(id, minOut), minOut);
+        vm.stopPrank();
+    }
+
+    function test_executeSliceMin_keepsTheOrdersOwnRules() public {
+        uint256 id = _create(_params(true, 100_000e18, 10));
+        vm.prank(attacker);
+        vm.expectRevert(PoincareDCA.NotAuthorized.selector);
+        dca.executeSliceMin(id, 0);
+        _swap(attacker, 60_000e18, true); // same block: the order's own guard, whatever the caller passes
+        vm.prank(keeper);
+        vm.expectRevert(abi.encodeWithSelector(PoincareDCA.NotExecutable.selector, PoincareDCA.Status.PriceMoved));
+        dca.executeSliceMin(id, 0);
+    }
+
     /// @dev What an attacker can still take: push the mid just inside the 1% tolerance, let the
     ///      slice fill, unwind. The slice still gets at least ~98% of what it would have got at
     ///      the opening price (v1: about 51% in the simulation).

@@ -15,7 +15,7 @@ import {V4PoolManagerDeployer} from "hookmate/artifacts/V4PoolManager.sol";
 import {PoincareHook, PoincareConfig} from "../src/PoincareHook.sol";
 import {PoincareRouter} from "../src/periphery/PoincareRouter.sol";
 import {BaseAddresses} from "../script/BaseAddresses.sol";
-import {DeployPoincareBase} from "../script/DeployPoincareBase.s.sol";
+import {DeployPoincareBase, PoolOpener} from "../script/DeployPoincareBase.s.sol";
 import {DeployPoincareUnichain} from "../script/DeployPoincareUnichain.s.sol";
 import {SafeAcceptOwnershipBatch} from "../script/SafeAcceptOwnershipBatch.s.sol";
 
@@ -26,6 +26,11 @@ contract MockSafe {
 
     constructor(uint256 threshold, address owner_) {
         (getThreshold, owner) = (threshold, owner_);
+    }
+
+    function getOwners() external view returns (address[] memory o) {
+        o = new address[](1);
+        o[0] = owner;
     }
 
     function isOwner(address who) external view returns (bool) {
@@ -43,6 +48,8 @@ contract BaseDeployTest is Test {
     uint256 constant SEED_USDC = 300_000e6; // 300k USDC
     uint256 constant SEED_WETH = 100e18; // 100 WETH: 3000 USDC/WETH
 
+    address constant ETH_USD = 0x71041dddad3595F9CEd3DcCFBe3D1F4b0a16Bb70;
+
     DeployPoincareBase script;
     address deployer = makeAddr("deployer");
     address keeper = makeAddr("keeper");
@@ -58,6 +65,11 @@ contract BaseDeployTest is Test {
         MockERC20(BaseAddresses.WETH).mint(deployer, SEED_WETH);
         safe = address(new MockSafe(2, makeAddr("safe owner")));
         script = new DeployPoincareBase();
+        _market(3000e8);
+    }
+
+    function _market(int256 usd) internal {
+        vm.mockCall(ETH_USD, abi.encodeWithSignature("latestRoundData()"), abi.encode(uint80(1), usd, uint256(0), block.timestamp, uint80(1)));
     }
 
     /// @dev Run `initcode` as if deployed at `where`, so immutables like NoDelegateCall's are `where`.
@@ -130,13 +142,22 @@ contract BaseDeployTest is Test {
         assertEq(r.hook.protocolSpreadShareBps(), 30);
         assertEq(r.hook.protocolFeeShareBps(), 0);
 
-        // seeded at 3000 USDC/WETH in sorted order; the deployer holds the LP shares, no allowance left
+        // seeded at 3000 USDC/WETH in sorted order; the opener holds the LP shares, no allowance left
         (uint256 r0, uint256 r1) = r.hook.reserves();
         assertEq(r0, SEED_WETH);
         assertEq(r1, SEED_USDC);
-        assertGt(r.hook.balanceOf(deployer), 0, "seed LP shares");
-        assertEq(MockERC20(BaseAddresses.USDC).allowance(deployer, address(r.hook)), 0);
-        assertEq(MockERC20(BaseAddresses.WETH).allowance(deployer, address(r.hook)), 0);
+        uint256 shares = r.hook.balanceOf(address(r.opener));
+        assertGt(shares, 0, "seed LP shares");
+        assertEq(r.hook.balanceOf(deployer), 0, "none on the deployer key");
+        assertEq(MockERC20(BaseAddresses.USDC).allowance(deployer, address(r.opener)), 0);
+        assertEq(MockERC20(BaseAddresses.WETH).allowance(deployer, address(r.opener)), 0);
+
+        // anyone can send them to the Safe once the lock has passed, and nowhere else
+        vm.expectRevert();
+        r.opener.release(r.hook);
+        vm.roll(block.number + 25);
+        r.opener.release(r.hook);
+        assertEq(r.hook.balanceOf(safe), shares);
 
         // lens, router, DCA
         assertEq(address(r.lens.hook()), address(r.hook));
@@ -171,6 +192,40 @@ contract BaseDeployTest is Test {
         vm.prank(safe);
         r.dca.acceptOwnership();
         assertEq(r.dca.owner(), safe);
+    }
+
+    /// @dev Only the opener can initialize the pool, and only the deployer can use the opener.
+    function test_opener_nobodyElseCanOpenThePool() public {
+        PoolOpener opener = new PoolOpener(deployer, safe);
+        PoolKey memory k;
+        vm.expectRevert(bytes("PoolOpener: deployer only"));
+        opener.open(PoincareHook(payable(address(1))), k, 0, 0);
+    }
+
+    function test_deploy_refusesSeedOffTheMarket() public {
+        DeployPoincareBase.Params memory p = _params();
+        _market(1641e8); // the seed says 3000
+        vm.expectRevert(bytes("seed price more than 3% from Chainlink"));
+        script.deploy(p);
+        _market(3000e8);
+        vm.warp(block.timestamp + 4 hours);
+        vm.expectRevert(bytes("Chainlink ETH / USD is stale"));
+        script.deploy(p);
+    }
+
+    function test_deploy_refusesOwnerSlips() public {
+        DeployPoincareBase.Params memory p = _params();
+        p.delay = 172_800_000; // milliseconds
+        vm.expectRevert(bytes("TIMELOCK_DELAY above 30 days (it is in seconds)"));
+        script.deploy(p);
+        p = _params();
+        p.recipient = BaseAddresses.USDC;
+        vm.expectRevert(bytes("PROTOCOL_RECIPIENT is the deployer or a token"));
+        script.deploy(p);
+        p = _params();
+        p.minSliceUsdc = 1;
+        vm.expectRevert(bytes("MIN_SLICE_USDC outside 0.1..1000 USDC (6 decimals)"));
+        script.deploy(p);
     }
 
     function test_deploy_withoutFactoryOrKeeper() public {

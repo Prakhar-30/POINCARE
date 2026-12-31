@@ -160,6 +160,12 @@ skips one that would revert (`would-revert`), without spending gas or a slot of 
 the order stays open until its owner cancels or its deadline refunds it. A keeper that batches
 slices without a per-slice try/catch would revert as a whole.
 
+**A push between the keeper's read and its fill.** An order's own slippage is measured from the price
+at which the slice's block opened, so a push one block earlier moves that reference too.
+`executeSliceMin(id, minOut)` also reverts below `minOut`. The API keeper passes the output it read in
+`canExecute`, before its price guard ran, so a push after the read makes the fill revert and the order
+waits for the next pass. `executeSlice(id)` is unchanged, for owners who fill their own slices.
+
 **Paging (F-5).** `openOrders(offset, limit)` used to revert (Panic 0x11) for
 `limit = type(uint256).max` and an offset in [1, n); the page end now saturates at the list
 length (`test_openOrders_unboundedLimitSaturates`).
